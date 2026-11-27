@@ -221,6 +221,28 @@ def get_msgs(conversation_id: int, limit: int = Query(100, ge=1, le=500), offset
     return [_msg_to_response(m) for m in msgs]
 
 
+@router.get("/conversations/{conversation_id}/messages/{message_id}/discovery")
+def get_discovery(conversation_id: int, message_id: int, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db), user: User = Depends(require_user)):
+    conv = get_conversation(db, user.id, conversation_id)
+    if conv is None:
+        raise HTTPException(status_code=404, detail="conversation_not_found")
+    msg = db.execute(
+        __import__("sqlalchemy").select(MentorMessage).where(MentorMessage.id == message_id).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if msg is None or msg.user_id != user.id or msg.conversation_id != conversation_id:
+        raise HTTPException(status_code=404, detail="message_not_found")
+    # Resolve source user message.
+    user_msg = None
+    if getattr(msg, "source_user_message_id", None):
+        src = db.get(MentorMessage, msg.source_user_message_id)
+        if src is not None and src.user_id == user.id and src.conversation_id == conversation_id and src.role == "user":
+            user_msg = src
+    if user_msg is None:
+        raise HTTPException(status_code=400, detail="no_source_user_message")
+    discovery = run_discovery(db, user_msg.content, date.today(), limit=page_size, offset=(page - 1) * page_size)
+    return _discovery_to_payload(discovery)
+
+
 @router.post("/conversations/{conversation_id}/messages")
 def send_msg(conversation_id: int, payload: MentorSendMessageRequest, request: Request, db: Session = Depends(get_db), user: User = Depends(require_user)):
     _same_origin_guard(request)
