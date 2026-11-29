@@ -434,9 +434,9 @@ def verify_manifest_artifact(
         )
 
     meta_date = meta.get("reference_date")
-    if meta_date != expected_manifest_reference_date:
+    if meta_date != expected_reference_date:
         raise ProvenanceVerificationError(
-            f"manifest reference date mismatch: artifact={meta_date} != expected={expected_manifest_reference_date}"
+            f"manifest reference date mismatch: artifact={meta_date} != expected={expected_reference_date}"
         )
 
 
