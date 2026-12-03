@@ -130,6 +130,12 @@ class ProfessorProfile(Base):
     #: One of ProfessorProfileStatus. Never hard-deleted; retirement keeps
     #: historical relationships and foreign keys resolvable.
     profile_status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    #: Faculty entity classification. Only REAL_PERSON_FACULTY may be surfaced as
+    #: faculty/supervisor. INSTITUTIONAL_RESOURCE, ADMINISTRATIVE_CONTACT, and
+    #: UNKNOWN are preserved but excluded from faculty metrics and UI.
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False, default="UNKNOWN")
+    entity_type_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entity_type_classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_verification_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -392,13 +398,64 @@ class OfficialContact(Base):
     )
 
 
+
+class ScholarshipSupervisorApplicability(Base):
+    __tablename__ = "scholarship_supervisor_applicability"
+    __table_args__ = (
+        UniqueConstraint("scholarship_id", name="uq_supervisor_applicability_scholarship"),
+        Index("ix_supervisor_applicability_status", "applicability_status"),
+        Index("ix_supervisor_applicability_scholarship_id", "scholarship_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scholarship_id: Mapped[int] = mapped_column(Integer, ForeignKey("scholarships.id"), nullable=False)
+    applicability_status: Mapped[str] = mapped_column(String(32), nullable=False, default="APPLICABILITY_UNKNOWN")
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    policy_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retrieval_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    classification_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewer_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unreviewed")
+    confidence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ProfessorProfileEntityAudit(Base):
+    """Audit trail for faculty entity-type classification decisions."""
+
+    __tablename__ = "professor_profile_entity_audit"
+    __table_args__ = (
+        Index("ix_prof_profile_entity_audit_profile", "professor_profile_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    professor_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("professor_profiles.id"), nullable=False
+    )
+    previous_entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    new_entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    classified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    processing_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewer_or_process: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
 __all__ = [
     "ContactTemplate",
     "OfficialContact",
     "ProfessorAvailability",
     "ProfessorOutreachRecord",
     "ProfessorProfile",
+    "ProfessorProfileEntityAudit",
     "ScholarshipProfessorLink",
     "ScholarshipSupervisorCoverage",
+    "ScholarshipSupervisorApplicability",
     "SupervisorSourceEvidence",
 ]

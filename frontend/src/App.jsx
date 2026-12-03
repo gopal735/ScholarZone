@@ -18,6 +18,7 @@ const UnifiedAIPage = lazy(() => import('./pages/UnifiedAIPage'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
 const ItalyDsuGuidePage = lazy(() => import('./pages/ItalyDsuGuidePage'))
 const StudyPlannerPage = lazy(() => import('./pages/StudyPlannerPage'))
+const SupervisorsPage = lazy(() => import('./pages/SupervisorsPage'))
 const MentorConversationsPage = lazy(() => import('./pages/MentorConversationsPage'))
 
 function App() {
@@ -37,6 +38,7 @@ function App() {
         <Route path="/applications" element={<ApplicationsPage />} />
         <Route path="/applications/:applicationId" element={<ApplicationsPage />} />
         <Route path="/study-planner" element={<StudyPlannerPage />} />
+<Route path="/supervisors" element={<SupervisorsPage />} />
         <Route path="/assistant" element={<UnifiedAIPage />} />
         <Route path="/mentor" element={<Navigate to="/assistant" replace />} />
         <Route path="/mentor/conversations" element={<MentorConversationsPage />} />
