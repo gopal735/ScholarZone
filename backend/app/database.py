@@ -1345,7 +1345,9 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
                 connection.execute(text(_stmt))
             except Exception:
                 pass
-        # Add entity_type columns to professor_profiles if missing
+        # Create supervisor tables first (includes professor_profiles)
+        _create_supervisor_tables(connection)
+        # Then add entity_type columns to professor_profiles if missing
         prof_cols = {c["name"] for c in inspect(connection).get_columns("professor_profiles")} if inspect(connection).has_table("professor_profiles") else set()
         if "entity_type" not in prof_cols:
             connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN'"))
@@ -1353,7 +1355,6 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
             connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type_evidence TEXT"))
         if "entity_type_classified_at" not in prof_cols:
             connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type_classified_at DATETIME"))
-        _create_supervisor_tables(connection)
         # Same audit instrumentation as PostgreSQL, so a local or test database
         # exercises the identical trigger semantics rather than a stub.
         create_image_audit_schema(connection)
