@@ -76,11 +76,14 @@ from ..models import (
     ApplicationRecord,
 )
 from ..models_supervisor import (
+    FacultyDirectoryResearch,
+    OfficialContact,
     ProfessorOutreachRecord,
+    ScholarshipInstitutionRelationship,
     ScholarshipProfessorLink,
+    ScholarshipSupervisorApplicability,
     ScholarshipSupervisorCoverage,
     SupervisorSourceEvidence,
-    OfficialContact,
 )
 from ..repositories.scholarships import public_visibility_conditions
 from .auto_delete_policy import (
@@ -295,6 +298,27 @@ REFERENCE_INTEGRITY: dict[str, dict[str, str]] = {
             "candidate; permanent deletion archives it first via closed_deletion."
         ),
     },
+    "ScholarshipInstitutionRelationship": {
+        "table": "scholarship_institution_relationships",
+        "disposition": "PRESERVE",
+        "rationale": (
+            "A scholarship's evidenced relationship to an institution. Removing the "
+            "scholarship would destroy or orphan the relationship record, and the "
+            "foreign key refuses the parent delete. Any record carrying an institution "
+            "relationship is never a deletion candidate."
+        ),
+    },
+    "FacultyDirectoryResearch": {
+        "table": "faculty_directory_research",
+        "disposition": "PRESERVE",
+        "rationale": (
+            "A faculty-directory research attempt linked to a scholarship. The record "
+            "is audit/provenance evidence of discovery work performed; removing the "
+            "scholarship would orphan or destroy that evidence, and the foreign key "
+            "refuses the parent delete when present. Any record carrying faculty-"
+            "directory research is never a deletion candidate."
+        ),
+    },
     "StudyPlan": {
         "table": "study_plans",
         "disposition": "PRESERVE",
@@ -311,6 +335,16 @@ REFERENCE_INTEGRITY: dict[str, dict[str, str]] = {
             "A task within a user-owned study plan linked to a scholarship. Removing the "
             "scholarship would destroy or orphan the task, so any record carrying a "
             "study plan task is never a deletion candidate."
+        ),
+    },
+    "ScholarshipSupervisorApplicability": {
+        "table": "scholarship_supervisor_applicability",
+        "disposition": "PRESERVE",
+        "rationale": (
+            "The supervisor applicability assessment for a scholarship. Removing the "
+            "scholarship would destroy the applicability record, and the foreign key "
+            "refuses the parent delete. Any record carrying supervisor applicability is "
+            "never a deletion candidate."
         ),
     },
 }
@@ -351,8 +385,11 @@ DEPENDENT_MODELS: Mapping[str, type] = {
     "ProfessorOutreachRecord": ProfessorOutreachRecord,
     "OfficialContact": OfficialContact,
     "ScholarshipEvidence": ScholarshipEvidence,
+    "ScholarshipInstitutionRelationship": ScholarshipInstitutionRelationship,
+    "FacultyDirectoryResearch": FacultyDirectoryResearch,
     "StudyPlan": StudyPlan,
     "StudyPlanTask": StudyPlanTask,
+    "ScholarshipSupervisorApplicability": ScholarshipSupervisorApplicability,
 }
 
 #: Actual scholarship-linking column for each dependent model.
