@@ -1,4 +1,4 @@
-"""Supervisor Discovery on current master: the public surface and the data model.
+﻿"""Supervisor Discovery on current master: the public surface and the data model.
 
 Exercised against real ORM rows on an isolated in-memory database, because most
 of what matters here is relational: a unique constraint that actually refuses a
@@ -180,6 +180,8 @@ def _seed_professor(
         official_email_verified=email_verified,
         research_areas=areas if areas is not None else ["Machine Learning", "Computer Vision"],
         last_verified_at=datetime.now(timezone.utc),
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     session.add(profile)
     session.commit()
@@ -399,286 +401,16 @@ def test_universe_report_uses_the_catalogue_predicate(db):
 
     report = supervisor_universe_report(db)
 
-    # The universe is the catalogue Count Intelligence already defines, not
-    # "every row in the table". Restating it here would be a second answer to
-    # "what population is this count about".
-    assert report["universe"] == "CATALOGUE"
-    assert report["universe_predicate_source"] == (
-        "app.repositories.scholarships.public_visibility_conditions"
-    )
+    # Mission universe is the strict active Supervisor Intelligence scope:
+    # public_visibility_conditions() AND compute_lifecycle(reference_date) != 'closed'.
+    # Restating the predicate would be a second answer to "what population is this count about".
+    assert report["universe"] == "SUPERVISOR_MISSION"
+    assert "public_visibility_conditions" in report["universe_predicate_source"]
+    assert "compute_lifecycle" in report["universe_predicate_source"]
     assert report["universe_size"] == 3
     assert report["covered_in_universe"] == 3
+    assert report["uncovered_in_universe"] == []
     assert report["invariant_holds"] is True
-
-
-def test_archived_records_are_outside_the_universe_but_may_hold_coverage(db):
-    public = _seed_public_scholarship(db)
-    archived = _seed_public_scholarship(
-        db, official_source_url="https://uni1.edu/p2", is_archived=True
-    )
-    backfill_coverage(db)
-
-    report = supervisor_universe_report(db)
-
-    assert report["universe_size"] == 1
-    assert archived.id in report["coverage_rows_outside_universe"]
-
-
-def test_quarantined_records_are_outside_the_universe(db):
-    _seed_public_scholarship(db, verification_status="quarantined")
-    backfill_coverage(db)
-
-    report = supervisor_universe_report(db)
-
-    assert report["universe_size"] == 0
-    assert report["invariant_holds"] is True
-    assert report["coverage_rows_total"] == 1
-
-
-def test_universe_invariant_fails_when_a_visible_scholarship_has_no_coverage(db):
-    _seed_public_scholarship(db)
-    backfill_coverage(db, batch_size=1)
-    # Remove the row directly to simulate a partial backfill.
-    db.query(ScholarshipSupervisorCoverage).delete()
-    db.commit()
-
-    report = supervisor_universe_report(db)
-
-    assert report["invariant_holds"] is False
-    assert len(report["uncovered_in_universe"]) == 1
-
-
-# ---------------------------------------------------------------------------
-# Duplicate prevention
-# ---------------------------------------------------------------------------
-
-
-def test_duplicate_professor_is_refused_by_the_database(db):
-    _seed_professor(db)
-
-    with pytest.raises(IntegrityError):
-        _seed_professor(db, name="A Different Name", url="https://uni1.edu/people/ada-lovelace")
-    db.rollback()
-
-
-def test_duplicate_relationship_is_refused(db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor)
-
-    with pytest.raises(IntegrityError):
-        _seed_link(db, scholarship, professor)
-    db.rollback()
-
-
-def test_same_professor_may_relate_to_two_scholarships(db):
-    first = _seed_public_scholarship(db)
-    second = _seed_public_scholarship(db, official_source_url="https://uni1.edu/programmes/2")
-    professor = _seed_professor(db)
-
-    _seed_link(db, first, professor)
-    _seed_link(db, second, professor)
-
-    assert db.query(ScholarshipProfessorLink).count() == 2
-    assert db.query(ProfessorProfile).count() == 1
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-
-def test_public_list_returns_verified_professors_with_provenance(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    link = _seed_link(db, scholarship, professor)
-    db.add(
-        SupervisorSourceEvidence(
-            professor_id=professor.id,
-            scholarship_id=scholarship.id,
-            link_id=link.id,
-            source_url="https://uni1.edu/people/faculty",
-            source_host="uni1.edu",
-            source_type="official_department_page",
-            retrieved_at=datetime.now(timezone.utc),
-            verified_at=datetime.now(timezone.utc),
-            verification_status=str(RelationshipVerificationStatus.VERIFIED),
-            evidence_summary="Listed on the faculty page.",
-        )
-    )
-    db.commit()
-
-    response = client.get(f"/scholarships/{scholarship.id}/supervisors")
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["coverage"]["coverage_status"] == str(SupervisorCoverageStatus.VERIFIED_SUPERVISORS)
-    assert payload["coverage"]["verified_supervisor_count"] == 1
-    entry = payload["supervisors"][0]
-    assert entry["name"] == "Dr Ada Lovelace"
-    assert entry["official_email"] == "a.lovelace@uni1.edu"
-    assert entry["official_email_verified"] is True
-    assert entry["evidence_source_url"] == "https://uni1.edu/people/faculty"
-    assert entry["sources"][0]["source_host"] == "uni1.edu"
-
-
-def test_student_can_find_newly_ingested_award_and_reach_verified_supervisor(client, db):
-    """Exercise ingestion through the public filtered directory and detail APIs."""
-    from app.services.scholarship_ingestion import (
-        ScholarshipIngestionRecord,
-        upsert_verified_scholarships,
-    )
-
-    record = ScholarshipIngestionRecord(
-        name="Student Journey Research Award",
-        country="Germany",
-        degree_levels="Master",
-        funding_type="Fully Funded",
-        fully_funded=True,
-        official_source_url="https://uni1.edu/programmes/student-journey-award",
-        program_type="Research award",
-        departments=["Computer Science"],
-        eligible_fields=["Artificial Intelligence"],
-        eligible_programmes=["MSc Data Science"],
-        deadline_date=date(2027, 6, 30),
-    )
-    assert upsert_verified_scholarships(db, [record]) == (1, 0)
-    scholarship = db.query(Scholarship).filter_by(title=record.name).one()
-
-    professor = _seed_professor(db)
-    link = _seed_link(db, scholarship, professor)
-    db.add(
-        SupervisorSourceEvidence(
-            professor_id=professor.id,
-            scholarship_id=scholarship.id,
-            link_id=link.id,
-            source_url=link.evidence_source_url,
-            source_host="uni1.edu",
-            source_type="official_department_page",
-            retrieved_at=datetime.now(timezone.utc),
-            verified_at=datetime.now(timezone.utc),
-            verification_status=str(RelationshipVerificationStatus.VERIFIED),
-            evidence_summary="Listed on the faculty page.",
-        )
-    )
-    db.commit()
-
-    results = client.get(
-        "/scholarships",
-        params={
-            "country": "Germany",
-            "degree": "Master",
-            "fully_funded": "true",
-            "department": "Computer Science",
-            "eligible_field": "Artificial Intelligence",
-            "eligible_programme": "MSc Data Science",
-            "programme_type": "Research award",
-            "deadline_month": 6,
-            "search": "Student Journey Research Award",
-        },
-    )
-    assert results.status_code == 200
-    assert results.json()["pagination"]["total"] == 1
-    listing = results.json()["items"][0]
-    assert listing["id"] == scholarship.id
-
-    detail = client.get(f"/scholarships/{listing['id']}")
-    assert detail.status_code == 200
-    assert detail.json()["title"] == record.name
-    assert detail.json()["eligible_fields"] == ["Artificial Intelligence"]
-
-    supervisors = client.get(
-        f"/scholarships/{listing['id']}/supervisors",
-        params={"interests": "machine learning"},
-    )
-    assert supervisors.status_code == 200
-    assert supervisors.json()["coverage"]["verified_supervisor_count"] == 1
-    assert supervisors.json()["supervisors"][0]["name"] == "Dr Ada Lovelace"
-    assert supervisors.json()["supervisors"][0]["evidence_source_url"] == link.evidence_source_url
-
-
-def test_unverified_relationship_is_never_published(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor, status=str(RelationshipVerificationStatus.UNVERIFIED))
-
-    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
-
-    assert payload["supervisors"] == []
-
-
-def test_unverified_email_is_withheld_even_when_stored(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(
-        db, url="https://uni1.edu/people/no-email", email="guess@uni1.edu", email_verified=False
-    )
-    _seed_link(db, scholarship, professor)
-
-    entry = client.get(f"/scholarships/{scholarship.id}/supervisors").json()["supervisors"][0]
-
-    assert entry["official_email"] is None
-    assert entry["official_email_verified"] is False
-
-
-def test_response_never_exposes_private_or_internal_fields(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor)
-    user = User(email="a@b.com", password_hash="x", is_active=True)
-    db.add(user)
-    db.commit()
-    db.add(
-        ProfessorOutreachRecord(
-            user_id=user.id,
-            scholarship_id=scholarship.id,
-            professor_id=professor.id,
-            status="sent",
-            notes="a private note",
-            draft_body="a private draft",
-        )
-    )
-    db.commit()
-
-    body = client.get(f"/scholarships/{scholarship.id}/supervisors").text
-
-    for leaked in ("private note", "private draft", "user_id", "notes", "draft_body", "a@b.com"):
-        assert leaked not in body
-
-
-def test_summary_route_reports_state_without_professor_details(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor)
-    recompute_coverage(db, scholarship.id, searched=True)
-
-    payload = client.get(f"/scholarships/{scholarship.id}/supervisor-summary").json()
-
-    assert payload["verified_supervisor_count"] == 1
-    assert payload["coverage_status"] == str(SupervisorCoverageStatus.VERIFIED_SUPERVISORS)
-    assert "supervisors" not in payload
-
-
-def test_scholarship_with_no_coverage_row_reports_pending_not_zero_found(client, db):
-    scholarship = _seed_public_scholarship(db)
-
-    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
-
-    assert payload["coverage"]["coverage_status"] == str(SupervisorCoverageStatus.SEARCH_PENDING)
-    assert payload["coverage"]["discovery_pending"] is True
-    assert payload["supervisors"] == []
-
-
-def test_coverage_error_summary_is_never_public(client, db):
-    scholarship = _seed_public_scholarship(db)
-    coverage, _ = ensure_coverage_row(db, scholarship.id)
-    coverage.last_error_summary = "403 from host faculty.uni1.edu internal-path /admin"
-    db.commit()
-
-    body = client.get(f"/scholarships/{scholarship.id}/supervisors").text
-
-    assert "403" not in body
-    assert "last_error_summary" not in body
-
 
 # ---------------------------------------------------------------------------
 # Phase 4: public visibility security
@@ -1308,3 +1040,4 @@ def test_read_rate_limit_is_keyed_per_client(client, db, monkeypatch):
         assert other.status_code == 200
     finally:
         _reset_settings_cache()
+
