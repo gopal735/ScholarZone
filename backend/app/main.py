@@ -3,15 +3,17 @@ import logging
 import os
 import re
 import sys
+import time
 from threading import Lock, Thread
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from .core.config import get_settings
+from .core.rate_limit import client_identifier, public_api_key, public_api_limiter, public_stats_limiter, RateLimitExceeded
 from .build_provenance import ProvenanceError, read_embedded_revision
 from . import build_provenance
 from .database import close_database, get_engine, init_database
@@ -24,8 +26,14 @@ from .routers.auth import router as auth_router
 from .routers.dashboard import router as dashboard_router
 from .routers.applications import router as applications_router
 from .routers.mentor import router as mentor_router
+from .routers.mentor_conversations import router as mentor_conversations_router
+from .routers.study_planner import router as study_planner_router
 from .routers.supervisors import router as supervisors_router
+from .routers.supervisors_global import router as supervisors_global_router
+from .routers.outreach import router as outreach_router
+from .routers.supervisor_email import router as supervisor_email_router
 from .routers.countries import router as countries_router
+from .routers.ai import router as ai_router
 from .services.application_workspace import WorkspaceError
 from .seed import seed_database
 
@@ -111,6 +119,27 @@ def _run_init() -> None:
             logger.info("Production: verifying database connectivity, not migrating schema")
             with get_engine().connect() as conn:
                 conn.execute(text("SELECT 1"))
+                # Verify required Study Planner schema is present without
+                # creating or migrating anything. Missing tables/columns must
+                # leave readiness false so routes do not appear operational.
+                from sqlalchemy import inspect as _sa_inspect
+
+                inspector = _sa_inspect(conn)
+                tables = set(inspector.get_table_names())
+                required_tables = {"study_plans", "study_plan_tasks", "mentor_conversations", "mentor_messages"}
+                if not required_tables.issubset(tables):
+                    raise RuntimeError(
+                        "study planner schema not ready: missing tables "
+                        + ", ".join(sorted(required_tables - tables))
+                    )
+                plan_cols = {c["name"] for c in inspector.get_columns("study_plans")}
+                task_cols = {c["name"] for c in inspector.get_columns("study_plan_tasks")}
+                required_plan_cols = {"id", "user_id", "title", "status", "version"}
+                required_task_cols = {"id", "plan_id", "title", "status", "version", "related_scholarship_id"}
+                if not required_plan_cols.issubset(plan_cols):
+                    raise RuntimeError("study planner schema not ready: missing study_plans columns")
+                if not required_task_cols.issubset(task_cols):
+                    raise RuntimeError("study planner schema not ready: missing study_plan_tasks columns")
             _db_ready = True
             logger.info("Production: database reachable")
             return
@@ -132,7 +161,18 @@ def _run_init() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # Single-worker enforcement: the in-flight cancellation registry is
+    # process-local. Refuse to boot with multiple workers unless an explicit
+    # override is provided, so deployment cannot silently scale.
+    _workers_raw = os.getenv("WEB_CONCURRENCY") or os.getenv("UVICORN_WORKERS") or "1"
+    try:
+        _workers = int(str(_workers_raw).strip())
+    except (TypeError, ValueError):
+        _workers = 1
     settings = get_settings()
+    if _workers > 1 and settings.environment != "test" and not os.getenv("SCHOLARZONE_ALLOW_MULTI_WORKER"):
+        logger.critical("Multi-worker deployment (%s) is incompatible with process-local cancellation. Aborting.", _workers)
+        raise RuntimeError("single_worker_required_for_process_local_cancellation")
     if settings.environment == "test":
         _run_init()
         yield
@@ -162,12 +202,59 @@ if allowed_origins:
         # GET and POST cover the read-only public catalogue plus the stateless
         # Match endpoint. PUT and DELETE were added for the student dashboard's
         # own state - saving a scholarship and moving an application forward -
-        # which are the first authenticated writes this API has. The method list
-        # is still explicit rather than a wildcard, and the origin list is
-        # unchanged.
-        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        # which are the first authenticated writes this API has. PATCH carries
+        # the supervisor outreach tracker's optimistic-concurrency update, where
+        # sending the version the client read is what lets the server refuse a
+        # stale overwrite with 409.
+        #
+        # The method list is still explicit rather than a wildcard, and the
+        # origin list is unchanged.
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Accept", "Content-Type"],
     )
+
+# Public API rate limiting middleware
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    """Rate limiting for public API endpoints.
+
+    Applies generous limits to /scholarships and /scholarships/stats endpoints.
+    Other endpoints (private, health, etc.) are not rate limited.
+    """
+    path = request.url.path
+
+    # Skip rate limiting for non-public paths
+    if not (path.startswith("/scholarships") or path.startswith("/api/scholarships")):
+        return await call_next(request)
+
+    # Skip rate limiting for health check
+    if path in ("/health", "/"):
+        return await call_next(request)
+
+    # Determine which limiter to use
+    if path.endswith("/stats") or path.endswith("/api/scholarships/stats"):
+        limiter = public_stats_limiter
+    else:
+        limiter = public_api_limiter
+
+    # Use the caller identity as the key. ``X-Forwarded-For`` is honoured only
+    # when the immediate peer is a configured trusted proxy; otherwise the
+    # actual request client address is used, so a caller cannot forge its way
+    # into another caller's budget.
+    client_ip = client_identifier(request, get_settings().trusted_proxies)
+    key = public_api_key(client_ip, path)
+
+    try:
+        limiter.check(key)
+    except RateLimitExceeded as e:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Rate limit exceeded. Please try again later."},
+            headers={"Retry-After": str(e.retry_after_seconds)},
+        )
+
+    return await call_next(request)
+
 
 # Added last so it runs outermost: it has to see the path as the platform sent
 # it, before anything else inspects it.
@@ -302,8 +389,12 @@ app.include_router(counts_router)
 # registering it first makes that independence structural rather than dependent on
 # scan order.
 app.include_router(supervisors_router)
+app.include_router(supervisors_global_router)
 app.include_router(scholarships_router)
 app.include_router(admin_dashboard_router)
+# Public AI Assistant endpoints. No external provider is required; when
+# unavailable they return 503 so clients use grounded catalogue fallback.
+app.include_router(ai_router)
 # The student dashboard is registered last and behind a session dependency, so
 # it cannot shadow a public route and it resolves the caller from the session
 # cookie rather than from anything the browser sends.
@@ -319,48 +410,19 @@ app.include_router(applications_router)
 # dependent on scan order, which is the same discipline the match router uses
 # for /scholarships/match.
 app.include_router(mentor_router)
+app.include_router(mentor_conversations_router)
+app.include_router(study_planner_router)
+# Supervisor outreach and email drafting sit behind the same session dependency
+# as the dashboard and workspace. Their prefixes are /outreach and
+# /supervisor-email with no public counterpart, so registering them last cannot
+# shadow anything. No authentication router is added here: the existing /auth
+# router remains the only identity surface.
+app.include_router(outreach_router)
+app.include_router(supervisor_email_router)
 
 app.include_router(countries_router)
 
 
 
 
-@app.get("/debug/fix-null-lists")
-def debug_fix_null_lists_main():
-    # This writes to the production database, on a GET, with no authentication.
-    # That was survivable only while the API was not internet-facing from a
-    # platform anyone could reach; on a public serverless runtime it is an
-    # unauthenticated write endpoint. It is reachable outside production only.
-    if get_settings().environment == "production":
-        raise HTTPException(status_code=404, detail="Not found.")
-    from sqlalchemy import text
-    from app.database import get_session_factory
-    session_factory = get_session_factory()
-    session = session_factory()
-    try:
-        null_eligibility = session.execute(
-            text("SELECT id FROM scholarships WHERE eligibility IS NULL")
-        ).fetchall()
-        null_application_method = session.execute(
-            text("SELECT id FROM scholarships WHERE application_method IS NULL")
-        ).fetchall()
 
-        fixed = []
-        for row in null_eligibility + null_application_method:
-            sid = row[0]
-            from app.models import Scholarship
-            scholarship = session.get(Scholarship, sid)
-            if scholarship.eligibility is None:
-                scholarship.eligibility = []
-            if scholarship.application_method is None:
-                scholarship.application_method = []
-            fixed.append(sid)
-
-        session.commit()
-        return {
-            "fixed_ids": fixed,
-            "null_eligibility_count": len(null_eligibility),
-            "null_application_method_count": len(null_application_method),
-        }
-    finally:
-        session.close()

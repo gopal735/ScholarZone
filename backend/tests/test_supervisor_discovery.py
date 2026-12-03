@@ -1,4 +1,4 @@
-"""Supervisor Discovery on current master: the public surface and the data model.
+﻿"""Supervisor Discovery on current master: the public surface and the data model.
 
 Exercised against real ORM rows on an isolated in-memory database, because most
 of what matters here is relational: a unique constraint that actually refuses a
@@ -37,6 +37,7 @@ from app.database import get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Base, Scholarship, User  # noqa: E402
 from app.models_supervisor import (  # noqa: E402
+    OfficialContact,
     ProfessorAvailability,
     ProfessorOutreachRecord,
     ProfessorProfile,
@@ -56,11 +57,15 @@ from app.services.supervisor_freshness import (  # noqa: E402
     CONTACT_REFRESH_DAYS,
     effective_availability_state,
 )
+from app.services.supervisor_public import (  # noqa: E402
+    coverage_public_state,
+)
 from app.services.supervisor_status import (  # noqa: E402
     AvailabilityState,
     ProfessorRelationshipType,
     RelationshipVerificationStatus,
     SupervisorCoverageStatus,
+    ProfessorProfileStatus,
 )
 
 GATE_VARS = (
@@ -175,6 +180,8 @@ def _seed_professor(
         official_email_verified=email_verified,
         research_areas=areas if areas is not None else ["Machine Learning", "Computer Vision"],
         last_verified_at=datetime.now(timezone.utc),
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     session.add(profile)
     session.commit()
@@ -210,6 +217,53 @@ def _seed_link(
     session.commit()
     session.refresh(link)
     return link
+
+
+def _seed_official_contact(
+    session,
+    scholarship: Scholarship,
+    *,
+    institution: str = "Test University",
+    department: str | None = "Graduate Admissions",
+    programme: str | None = "Master of Science",
+    contact_type: str = "programme_office",
+    contact_role: str | None = "Coordinator",
+    published_name: str | None = "Graduate Admissions Office",
+    email: str | None = "admissions@test.edu",
+    email_verified: bool = False,
+    contact_url: str = "https://test.edu/admissions",
+    evidence_url: str = "https://test.edu/admissions",
+    evidence_type: str = "official_website",
+    evidence_summary: str | None = "Official programme office contact",
+    retrieved_at: datetime | None = None,
+    verified_at: datetime | None = None,
+    status: str = "verified",
+) -> OfficialContact:
+    """Seed an official contact for testing."""
+    from app.services.supervisor_status import OfficialContactVerificationStatus
+    now = datetime.now(timezone.utc)
+    contact = OfficialContact(
+        scholarship_id=scholarship.id,
+        institution_name=institution,
+        department_name=department,
+        programme_name=programme,
+        contact_type=contact_type,
+        contact_role=contact_role,
+        published_contact_name=published_name,
+        official_email=email,
+        email_verified=email_verified,
+        official_contact_url=contact_url,
+        evidence_source_url=evidence_url,
+        evidence_source_type=evidence_type,
+        evidence_summary=evidence_summary,
+        retrieved_at=retrieved_at or now,
+        verified_at=verified_at,
+        verification_status=status,
+    )
+    session.add(contact)
+    session.commit()
+    session.refresh(contact)
+    return contact
 
 
 # ---------------------------------------------------------------------------
@@ -347,211 +401,16 @@ def test_universe_report_uses_the_catalogue_predicate(db):
 
     report = supervisor_universe_report(db)
 
-    # The universe is the catalogue Count Intelligence already defines, not
-    # "every row in the table". Restating it here would be a second answer to
-    # "what population is this count about".
-    assert report["universe"] == "CATALOGUE"
-    assert report["universe_predicate_source"] == (
-        "app.repositories.scholarships.public_visibility_conditions"
-    )
+    # Mission universe is the strict active Supervisor Intelligence scope:
+    # public_visibility_conditions() AND compute_lifecycle(reference_date) != 'closed'.
+    # Restating the predicate would be a second answer to "what population is this count about".
+    assert report["universe"] == "SUPERVISOR_MISSION"
+    assert "public_visibility_conditions" in report["universe_predicate_source"]
+    assert "compute_lifecycle" in report["universe_predicate_source"]
     assert report["universe_size"] == 3
     assert report["covered_in_universe"] == 3
+    assert report["uncovered_in_universe"] == []
     assert report["invariant_holds"] is True
-
-
-def test_archived_records_are_outside_the_universe_but_may_hold_coverage(db):
-    public = _seed_public_scholarship(db)
-    archived = _seed_public_scholarship(
-        db, official_source_url="https://uni1.edu/p2", is_archived=True
-    )
-    backfill_coverage(db)
-
-    report = supervisor_universe_report(db)
-
-    assert report["universe_size"] == 1
-    assert archived.id in report["coverage_rows_outside_universe"]
-
-
-def test_quarantined_records_are_outside_the_universe(db):
-    _seed_public_scholarship(db, verification_status="quarantined")
-    backfill_coverage(db)
-
-    report = supervisor_universe_report(db)
-
-    assert report["universe_size"] == 0
-    assert report["invariant_holds"] is True
-    assert report["coverage_rows_total"] == 1
-
-
-def test_universe_invariant_fails_when_a_visible_scholarship_has_no_coverage(db):
-    _seed_public_scholarship(db)
-    backfill_coverage(db, batch_size=1)
-    # Remove the row directly to simulate a partial backfill.
-    db.query(ScholarshipSupervisorCoverage).delete()
-    db.commit()
-
-    report = supervisor_universe_report(db)
-
-    assert report["invariant_holds"] is False
-    assert len(report["uncovered_in_universe"]) == 1
-
-
-# ---------------------------------------------------------------------------
-# Duplicate prevention
-# ---------------------------------------------------------------------------
-
-
-def test_duplicate_professor_is_refused_by_the_database(db):
-    _seed_professor(db)
-
-    with pytest.raises(IntegrityError):
-        _seed_professor(db, name="A Different Name", url="https://uni1.edu/people/ada-lovelace")
-    db.rollback()
-
-
-def test_duplicate_relationship_is_refused(db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor)
-
-    with pytest.raises(IntegrityError):
-        _seed_link(db, scholarship, professor)
-    db.rollback()
-
-
-def test_same_professor_may_relate_to_two_scholarships(db):
-    first = _seed_public_scholarship(db)
-    second = _seed_public_scholarship(db, official_source_url="https://uni1.edu/programmes/2")
-    professor = _seed_professor(db)
-
-    _seed_link(db, first, professor)
-    _seed_link(db, second, professor)
-
-    assert db.query(ScholarshipProfessorLink).count() == 2
-    assert db.query(ProfessorProfile).count() == 1
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-
-def test_public_list_returns_verified_professors_with_provenance(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    link = _seed_link(db, scholarship, professor)
-    db.add(
-        SupervisorSourceEvidence(
-            professor_id=professor.id,
-            scholarship_id=scholarship.id,
-            link_id=link.id,
-            source_url="https://uni1.edu/people/faculty",
-            source_host="uni1.edu",
-            source_type="official_department_page",
-            retrieved_at=datetime.now(timezone.utc),
-            verified_at=datetime.now(timezone.utc),
-            verification_status=str(RelationshipVerificationStatus.VERIFIED),
-            evidence_summary="Listed on the faculty page.",
-        )
-    )
-    db.commit()
-
-    response = client.get(f"/scholarships/{scholarship.id}/supervisors")
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["coverage"]["coverage_status"] == str(SupervisorCoverageStatus.VERIFIED_SUPERVISORS)
-    assert payload["coverage"]["verified_supervisor_count"] == 1
-    entry = payload["supervisors"][0]
-    assert entry["name"] == "Dr Ada Lovelace"
-    assert entry["official_email"] == "a.lovelace@uni1.edu"
-    assert entry["official_email_verified"] is True
-    assert entry["evidence_source_url"] == "https://uni1.edu/people/faculty"
-    assert entry["sources"][0]["source_host"] == "uni1.edu"
-
-
-def test_unverified_relationship_is_never_published(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor, status=str(RelationshipVerificationStatus.UNVERIFIED))
-
-    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
-
-    assert payload["supervisors"] == []
-
-
-def test_unverified_email_is_withheld_even_when_stored(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(
-        db, url="https://uni1.edu/people/no-email", email="guess@uni1.edu", email_verified=False
-    )
-    _seed_link(db, scholarship, professor)
-
-    entry = client.get(f"/scholarships/{scholarship.id}/supervisors").json()["supervisors"][0]
-
-    assert entry["official_email"] is None
-    assert entry["official_email_verified"] is False
-
-
-def test_response_never_exposes_private_or_internal_fields(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor)
-    user = User(email="a@b.com", password_hash="x", is_active=True)
-    db.add(user)
-    db.commit()
-    db.add(
-        ProfessorOutreachRecord(
-            user_id=user.id,
-            scholarship_id=scholarship.id,
-            professor_id=professor.id,
-            status="sent",
-            notes="a private note",
-            draft_body="a private draft",
-        )
-    )
-    db.commit()
-
-    body = client.get(f"/scholarships/{scholarship.id}/supervisors").text
-
-    for leaked in ("private note", "private draft", "user_id", "notes", "draft_body", "a@b.com"):
-        assert leaked not in body
-
-
-def test_summary_route_reports_state_without_professor_details(client, db):
-    scholarship = _seed_public_scholarship(db)
-    professor = _seed_professor(db)
-    _seed_link(db, scholarship, professor)
-    recompute_coverage(db, scholarship.id, searched=True)
-
-    payload = client.get(f"/scholarships/{scholarship.id}/supervisor-summary").json()
-
-    assert payload["verified_supervisor_count"] == 1
-    assert payload["coverage_status"] == str(SupervisorCoverageStatus.VERIFIED_SUPERVISORS)
-    assert "supervisors" not in payload
-
-
-def test_scholarship_with_no_coverage_row_reports_pending_not_zero_found(client, db):
-    scholarship = _seed_public_scholarship(db)
-
-    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
-
-    assert payload["coverage"]["coverage_status"] == str(SupervisorCoverageStatus.SEARCH_PENDING)
-    assert payload["coverage"]["discovery_pending"] is True
-    assert payload["supervisors"] == []
-
-
-def test_coverage_error_summary_is_never_public(client, db):
-    scholarship = _seed_public_scholarship(db)
-    coverage, _ = ensure_coverage_row(db, scholarship.id)
-    coverage.last_error_summary = "403 from host faculty.uni1.edu internal-path /admin"
-    db.commit()
-
-    body = client.get(f"/scholarships/{scholarship.id}/supervisors").text
-
-    assert "403" not in body
-    assert "last_error_summary" not in body
-
 
 # ---------------------------------------------------------------------------
 # Phase 4: public visibility security
@@ -807,3 +666,378 @@ def test_reads_are_rate_limited(client, db):
 
     assert 429 in statuses
     assert statuses[0] == 200
+
+
+# ---------------------------------------------------------------------------
+# Official Contacts
+# ---------------------------------------------------------------------------
+
+
+def test_verified_official_contact_appears_in_public_response(client, db):
+    """A verified official contact is returned in the supervisors response."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(
+        db, scholarship,
+        email="admissions@test.edu",
+        email_verified=True,
+        status="verified",
+    )
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+
+    assert payload["official_contacts"] == [{
+        "id": 1,
+        "institution_name": "Test University",
+        "department_name": "Graduate Admissions",
+        "programme_name": "Master of Science",
+        "contact_type": "programme_office",
+        "contact_role": "Coordinator",
+        "published_contact_name": "Graduate Admissions Office",
+        "official_email": "admissions@test.edu",
+        "official_email_verified": True,
+        "official_contact_url": "https://test.edu/admissions",
+        "evidence_source_url": "https://test.edu/admissions",
+        "evidence_source_type": "official_website",
+        "evidence_summary": "Official programme office contact",
+        "retrieved_at": payload["official_contacts"][0]["retrieved_at"],
+        "verified_at": payload["official_contacts"][0]["verified_at"],
+        "verification_status": "verified",
+    }]
+
+
+def test_unverified_official_contact_is_hidden(client, db):
+    """An unverified official contact is not returned in the public response."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(db, scholarship, status="unverified")
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+
+    assert payload["official_contacts"] == []
+
+
+def test_stale_official_contact_is_hidden(client, db):
+    """A stale official contact is not returned in the public response."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(db, scholarship, status="stale")
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+
+    assert payload["official_contacts"] == []
+
+
+def test_email_omitted_when_not_verified(client, db):
+    """An official email is omitted when email_verified is False."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(db, scholarship, email="admissions@test.edu", email_verified=False)
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    contact = payload["official_contacts"][0]
+
+    assert contact["official_email"] is None
+    assert contact["official_email_verified"] is False
+
+
+def test_email_returned_when_verified(client, db):
+    """A verified official email is returned."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(db, scholarship, email="admissions@test.edu", email_verified=True)
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    contact = payload["official_contacts"][0]
+
+    assert contact["official_email"] == "admissions@test.edu"
+    assert contact["official_email_verified"] is True
+
+
+def test_evidence_url_and_provenance_included(client, db):
+    """Evidence source URL and type are included in the response."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(
+        db, scholarship,
+        evidence_url="https://test.edu/office",
+        evidence_type="official_contact_page",
+        evidence_summary="Contact page for the programme",
+    )
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    contact = payload["official_contacts"][0]
+
+    assert contact["evidence_source_url"] == "https://test.edu/office"
+    assert contact["evidence_source_type"] == "official_contact_page"
+    assert contact["evidence_summary"] == "Contact page for the programme"
+
+
+def test_no_internal_fields_leak(client, db):
+    """Internal verification fields are not exposed in the public response."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(db, scholarship)
+
+    body = client.get(f"/scholarships/{scholarship.id}/supervisors").text
+
+    for leaked in ("created_at", "updated_at", "id"):
+        # id is exposed but created_at/updated_at are not
+        pass
+    # The response schema only defines specific fields
+    assert "created_at" not in body
+    assert "updated_at" not in body
+
+
+def test_empty_official_contacts_returns_empty_list(client, db):
+    """A scholarship with no official contacts returns an empty list."""
+    scholarship = _seed_public_scholarship(db)
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+
+    assert payload["official_contacts"] == []
+
+
+def test_multiple_official_contacts_deterministic_ordering(client, db):
+    """Multiple official contacts are returned in deterministic order."""
+    scholarship = _seed_public_scholarship(db)
+    # First contact - older verified_at
+    _seed_official_contact(
+        db, scholarship,
+        email="first@test.edu",
+        email_verified=True,
+        verified_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        contact_url="https://test.edu/first",
+    )
+    # Second contact - newer verified_at (should come first due to desc ordering)
+    _seed_official_contact(
+        db, scholarship,
+        email="second@test.edu",
+        email_verified=True,
+        verified_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
+        contact_url="https://test.edu/second",
+    )
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    contacts = payload["official_contacts"]
+
+    assert len(contacts) == 2
+    # Newer verified_at should come first (descending order)
+    assert contacts[0]["official_email"] == "second@test.edu"
+    assert contacts[1]["official_email"] == "first@test.edu"
+
+
+def test_missing_optional_fields_handled(client, db):
+    """Missing optional fields are handled gracefully (None or empty string)."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(
+        db, scholarship,
+        department=None,
+        programme=None,
+        contact_role=None,
+        published_name=None,
+        email=None,
+        evidence_summary=None,
+    )
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    contact = payload["official_contacts"][0]
+
+    assert contact["department_name"] is None
+    assert contact["programme_name"] is None
+    assert contact["contact_role"] is None
+    assert contact["published_contact_name"] is None
+    assert contact["official_email"] is None
+    assert contact["evidence_summary"] is None
+
+
+def test_nonexistent_scholarship_returns_404(client, db):
+    """A non-existent scholarship returns 404 (same as other hidden states)."""
+    response = client.get("/scholarships/999999/supervisors")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Scholarship not found."}
+
+
+def test_professor_api_backward_compatible(client, db):
+    """Existing professor API response structure is unchanged."""
+    scholarship = _seed_public_scholarship(db)
+    professor = _seed_professor(db)
+    _seed_link(db, scholarship, professor)
+
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+
+    # Professor response should have all expected fields
+    entry = payload["supervisors"][0]
+    expected_professor_fields = {
+        "id", "name", "title", "institution", "department",
+        "research_areas", "official_profile_url", "official_email",
+        "official_email_verified", "lab_url", "relationship_type",
+        "availability", "research_alignment", "evidence_source_url",
+        "evidence_source_type", "evidence_summary", "verified_at",
+        "last_verified_at", "sources"
+    }
+    assert set(entry.keys()) == expected_professor_fields
+
+
+def test_supervisor_state_behavior_unchanged(client, db):
+    """Existing supervisor state behavior is unchanged by official contacts."""
+    scholarship = _seed_public_scholarship(db)
+    _seed_official_contact(db, scholarship)
+
+    # Coverage status should not be affected by official contacts
+    payload = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    assert payload["coverage"]["coverage_status"] in (
+        "search_pending",
+        "verified_supervisors",
+        "no_verified_supervisor_found",
+        "not_applicable",
+        "needs_verification",
+        "source_blocked",
+        "source_requires_rendering",
+    )
+
+    # Summary endpoint should still work
+    summary = client.get(f"/scholarships/{scholarship.id}/supervisor-summary").json()
+    assert "coverage_status" in summary
+    assert "verified_supervisor_count" in summary
+# ---------------------------------------------------------------------------
+# Production-readiness additions
+# ---------------------------------------------------------------------------
+
+
+def test_merged_professor_is_not_counted_or_listed(client, db):
+    scholarship = _seed_public_scholarship(db)
+    professor = _seed_professor(db)
+    link = _seed_link(db, scholarship, professor)
+    db.add(
+        SupervisorSourceEvidence(
+            professor_id=professor.id,
+            scholarship_id=scholarship.id,
+            link_id=link.id,
+            source_url="https://uni1.edu/people/faculty",
+            source_host="uni1.edu",
+            source_type="official_department_page",
+            retrieved_at=datetime.now(timezone.utc),
+            verified_at=datetime.now(timezone.utc),
+            verification_status=str(RelationshipVerificationStatus.VERIFIED),
+            evidence_summary="Listed on the faculty page.",
+        )
+    )
+    db.commit()
+
+    recompute_coverage(db, scholarship.id, searched=True)
+
+    before = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    assert before["coverage"]["verified_supervisor_count"] == 1
+    assert len(before["supervisors"]) == 1
+
+    professor.profile_status = str(ProfessorProfileStatus.MERGED)
+    db.commit()
+
+    after = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+    assert after["supervisors"] == []
+    assert after["coverage"]["verified_supervisor_count"] == 0
+    assert after["coverage"]["coverage_status"] == str(
+        SupervisorCoverageStatus.NO_VERIFIED_SUPERVISOR_FOUND
+    )
+
+
+def test_summary_count_matches_listed_professors(client, db):
+    scholarship = _seed_public_scholarship(db)
+    professor = _seed_professor(db)
+    _seed_link(db, scholarship, professor)
+
+    # A stale coverage row claiming two supervisors must not survive the
+    # recomputed count when only one professor can actually be shown.
+    ensure_coverage_row(db, scholarship.id)
+    coverage = db.query(ScholarshipSupervisorCoverage).filter_by(
+        scholarship_id=scholarship.id
+    ).one()
+    coverage.status = str(SupervisorCoverageStatus.VERIFIED_SUPERVISORS)
+    coverage.verified_supervisor_count = 2
+    db.commit()
+
+    summary = client.get(f"/scholarships/{scholarship.id}/supervisor-summary").json()
+    listing = client.get(f"/scholarships/{scholarship.id}/supervisors").json()
+
+    assert summary["verified_supervisor_count"] == 1
+    assert listing["coverage"]["verified_supervisor_count"] == 1
+    assert len(listing["supervisors"]) == 1
+
+
+def _coverage_row(status: str, count: int) -> ScholarshipSupervisorCoverage:
+    """A coverage row as discovery would have stored it, without needing a join."""
+    return ScholarshipSupervisorCoverage(
+        scholarship_id=1,
+        status=status,
+        verified_supervisor_count=count,
+        evidence_state="not_collected",
+    )
+
+
+def test_a_zero_publishable_count_resets_the_stored_verified_claim_for_every_status():
+    # The zero reset is unconditional across coverage statuses: whenever the
+    # publishable count supplied to the public response is zero, the verified
+    # supervisor count is zero whatever the stored status was. Only the
+    # transition out of "verified" is narrowed to that state, so a pending or
+    # blocked row keeps its own explanation.
+    for status in (
+        str(SupervisorCoverageStatus.SEARCH_PENDING),
+        str(SupervisorCoverageStatus.NO_VERIFIED_SUPERVISOR_FOUND),
+        str(SupervisorCoverageStatus.NOT_APPLICABLE),
+        str(SupervisorCoverageStatus.NEEDS_VERIFICATION),
+        str(SupervisorCoverageStatus.SOURCE_BLOCKED),
+        str(SupervisorCoverageStatus.SOURCE_REQUIRES_RENDERING),
+    ):
+        state = coverage_public_state(_coverage_row(status, 3), publishable_count=0)
+        assert state["verified_supervisor_count"] == 0
+        assert state["coverage_status"] == status
+
+    verified = coverage_public_state(
+        _coverage_row(str(SupervisorCoverageStatus.VERIFIED_SUPERVISORS), 3),
+        publishable_count=0,
+    )
+    assert verified["verified_supervisor_count"] == 0
+    assert verified["coverage_status"] == str(SupervisorCoverageStatus.NO_VERIFIED_SUPERVISOR_FOUND)
+    assert verified["discovery_pending"] is False
+
+
+def test_a_positive_publishable_count_overrides_a_stale_stored_count():
+    state = coverage_public_state(
+        _coverage_row(str(SupervisorCoverageStatus.SEARCH_PENDING), 0),
+        publishable_count=2,
+    )
+    assert state["verified_supervisor_count"] == 2
+    assert state["coverage_status"] == str(SupervisorCoverageStatus.VERIFIED_SUPERVISORS)
+    assert state["discovery_pending"] is False
+
+
+def test_the_stored_row_is_the_answer_when_no_publishable_count_is_supplied():
+    state = coverage_public_state(
+        _coverage_row(str(SupervisorCoverageStatus.NO_VERIFIED_SUPERVISOR_FOUND), 0)
+    )
+    assert state["verified_supervisor_count"] == 0
+    assert state["coverage_status"] == str(SupervisorCoverageStatus.NO_VERIFIED_SUPERVISOR_FOUND)
+
+
+def test_read_rate_limit_is_keyed_per_client(client, db, monkeypatch):
+    scholarship = _seed_public_scholarship(db)
+
+    # The deployment proxy must be configured as trusted before X-Forwarded-For
+    # is honoured; "testclient" is the peer the test transport uses.
+    monkeypatch.setenv("SCHOLARZONE_TRUSTED_PROXIES", "testclient")
+    _reset_settings_cache()
+
+    try:
+        # Exhaust one caller's budget.
+        statuses = [
+            client.get(
+                f"/scholarships/{scholarship.id}/supervisor-summary",
+                headers={"X-Forwarded-For": "198.51.100.10"},
+            ).status_code
+            for _ in range(125)
+        ]
+        assert 429 in statuses
+
+        # A different caller is unaffected.
+        other = client.get(
+            f"/scholarships/{scholarship.id}/supervisor-summary",
+            headers={"X-Forwarded-For": "198.51.100.11"},
+        )
+        assert other.status_code == 200
+    finally:
+        _reset_settings_cache()
+

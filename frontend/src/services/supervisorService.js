@@ -100,8 +100,10 @@ export function fetchContactTemplates({ signal } = {}) {
 
 /* ── Private ───────────────────────────────────────────────────────────── */
 
-export function fetchOutreach({ status, signal } = {}) {
-  return request('/outreach', { signal, searchParams: { status } })
+export function fetchOutreach({ status, scholarshipId, signal } = {}) {
+  // The tracker scopes its list to the scholarship on screen, so pagination
+  // can never skip a record that belongs to another scholarship.
+  return request('/outreach', { signal, searchParams: { status, scholarship_id: scholarshipId } })
 }
 
 export function fetchOutreachSummary({ signal } = {}) {
@@ -147,10 +149,49 @@ export function fetchEmailDraft({ scholarshipId, professorId, templateKey, inter
   })
 }
 
+export function fetchGlobalSupervisors({
+  research_interests = [],
+  degree_levels = [],
+  lifecycle = [],
+  country,
+  subject,
+  institution,
+  contact_types = [],
+  verified_email_only = false,
+  scholarship_id,
+  page = 1,
+  page_size = 20,
+  signal,
+} = {}) {
+  return request('/supervisors/search', {
+    method: 'POST',
+    signal,
+    body: {
+      research_interests,
+      degree_levels,
+      lifecycle,
+      country: country || undefined,
+      subject: subject || undefined,
+      institution: institution || undefined,
+      contact_types,
+      verified_email_only,
+      scholarship_id: scholarship_id || undefined,
+      page,
+      page_size,
+    },
+  })
+}
+
+export function fetchCoverageReport({ signal } = {}) {
+  return request('/supervisors/coverage-report', { signal })
+}
+
 export default {
   fetchSupervisors,
   fetchSupervisorSummary,
   fetchContactTemplates,
+  fetchGlobalSupervisors,
+  fetchCoverageReport,
   fetchOutreach,
   fetchOutreachSummary,
   startOutreach,

@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from ..models import Scholarship
-from ..models_supervisor import ScholarshipProfessorLink, ScholarshipSupervisorCoverage
+from ..models_supervisor import ProfessorProfile, ScholarshipProfessorLink, ScholarshipSupervisorCoverage
+from .lifecycle_classification import compute_lifecycle
 from .supervisor_status import (
     PUBLIC_RELATIONSHIP_STATUSES,
     RelationshipVerificationStatus,
@@ -35,6 +37,51 @@ logger = logging.getLogger(__name__)
 #: Bounded so a backfill over a large catalogue makes bounded progress per call
 #: and can be interrupted without losing its place.
 DEFAULT_BATCH_SIZE = 200
+
+
+def mission_reference_date(reference_date: date | None = None) -> date:
+    return reference_date or datetime.now(timezone.utc).date()
+
+
+def mission_eligible_scholarships(
+    db: Session,
+    *,
+    reference_date: date | None = None,
+) -> list[Scholarship]:
+    """Return the canonical Supervisor mission universe.
+
+    Mission eligibility is stricter than raw public visibility: a record must
+    satisfy ``public_visibility_conditions()`` AND must not be lifecycle-closed
+    at the reference date under ``compute_lifecycle()``. CLOSED, archived,
+    quarantined, and non-public records are excluded from active Supervisor
+    Intelligence calculations.
+    """
+    from ..repositories.scholarships import public_visibility_conditions
+
+    ref = mission_reference_date(reference_date)
+    rows = (
+        db.execute(
+            select(Scholarship)
+            .where(*public_visibility_conditions())
+            .order_by(Scholarship.id)
+        )
+        .scalars()
+        .all()
+    )
+    eligible: list[Scholarship] = []
+    for row in rows:
+        try:
+            lifecycle = compute_lifecycle(row, ref)
+        except Exception:
+            lifecycle = "unknown"
+        if str(lifecycle).lower() == "closed":
+            continue
+        eligible.append(row)
+    return eligible
+
+
+def mission_eligible_ids(db: Session, *, reference_date: date | None = None) -> list[int]:
+    return [s.id for s in mission_eligible_scholarships(db, reference_date=reference_date)]
 
 
 @dataclass
@@ -140,11 +187,22 @@ def backfill_coverage(
 
 
 def count_publishable_links(db: Session, scholarship_id: int) -> int:
-    """Count relationships that may be shown publicly for one scholarship."""
+    """Count relationships that may be shown publicly for one scholarship.
+
+    A publishable faculty link requires a verified relationship to a non-merged
+    REAL_PERSON_FACULTY profile. Institutional resources and administrative
+    contacts are preserved but excluded from faculty counts.
+    """
     return db.execute(
-        select(func.count(ScholarshipProfessorLink.id)).where(
-            ScholarshipProfessorLink.scholarship_id == scholarship_id,
-            ScholarshipProfessorLink.verification_status.in_(PUBLIC_RELATIONSHIP_STATUSES),
+        select(func.count(ScholarshipProfessorLink.id))
+        .join(ProfessorProfile, ProfessorProfile.id == ScholarshipProfessorLink.professor_id)
+        .where(
+            and_(
+                ScholarshipProfessorLink.scholarship_id == scholarship_id,
+                ScholarshipProfessorLink.verification_status.in_(PUBLIC_RELATIONSHIP_STATUSES),
+                ProfessorProfile.profile_status != "merged",
+                ProfessorProfile.entity_type == "REAL_PERSON_FACULTY",
+            )
         )
     ).scalar_one()
 
@@ -210,30 +268,31 @@ def mark_not_applicable(db: Session, scholarship_id: int, reason: str) -> None:
     db.commit()
 
 
-def supervisor_universe_report(db: Session) -> dict:
-    """Measure coverage against the canonical public Supervisor universe.
+def supervisor_universe_report(db: Session, *, reference_date: date | None = None) -> dict:
+    """Measure coverage against the canonical Supervisor mission universe.
 
-    The universe is deliberately *not* "every row in the table". It is the
-    catalogue universe Count Intelligence already defines - every record
-    ``public_visibility_conditions()`` permits to be shown - so that "every
-    scholarship has supervisor discovery" is a claim about the same population
-    the catalogue total describes, and cannot quietly become a claim about
-    archived or quarantined rows instead.
-
-    Backfill covers a superset of this universe (every row, archived included),
-    which is safe because coverage is not a publication decision. The public API
-    applies the visibility predicate independently, so a coverage row can never
-    make a hidden scholarship readable. That independence is asserted separately
-    rather than assumed here.
+    The mission universe is the strict set: records that satisfy
+    ``public_visibility_conditions()`` and are NOT lifecycle-closed at
+    ``reference_date`` per ``compute_lifecycle()``. CLOSED/archived/quarantined/
+    non-public rows are excluded from active calculations. Historical coverage
+    rows outside this universe are reported but not deleted.
     """
     from ..repositories.scholarships import public_visibility_conditions
 
-    universe_ids = [
+    ref = mission_reference_date(reference_date)
+    visibility_ids = [
         row[0]
         for row in db.execute(
             select(Scholarship.id).where(*public_visibility_conditions()).order_by(Scholarship.id)
         ).all()
     ]
+    visibility_set = set(visibility_ids)
+
+    eligible_rows = mission_eligible_scholarships(db, reference_date=ref)
+    universe_ids = [s.id for s in eligible_rows]
+    universe_set = set(universe_ids)
+    lifecycle_closed_excluded = sorted(visibility_set - universe_set)
+
     covered_ids = {
         row[0]
         for row in db.execute(select(ScholarshipSupervisorCoverage.scholarship_id)).all()
@@ -241,20 +300,33 @@ def supervisor_universe_report(db: Session) -> dict:
 
     uncovered = [sid for sid in universe_ids if sid not in covered_ids]
     covered_in_universe = sum(1 for sid in universe_ids if sid in covered_ids)
-    # Coverage rows for records outside the universe are counted, not deleted:
-    # they are historical facts about what was searched.
-    outside_universe = sorted(covered_ids - set(universe_ids))
+    outside_universe = sorted(covered_ids - universe_set)
+
+    # status counts over universe only
+    status_rows = db.execute(
+        select(ScholarshipSupervisorCoverage.status, func.count(ScholarshipSupervisorCoverage.id))
+        .where(ScholarshipSupervisorCoverage.scholarship_id.in_(universe_ids) if universe_ids else False)
+        .group_by(ScholarshipSupervisorCoverage.status)
+    ).all() if universe_ids else []
+    by_status = {str(s): int(c) for s, c in status_rows}
 
     return {
-        "universe": "CATALOGUE",
+        "universe": "SUPERVISOR_MISSION",
         "universe_predicate_source": (
-            "app.repositories.scholarships.public_visibility_conditions"
+            "app.repositories.scholarships.public_visibility_conditions + "
+            "app.services.lifecycle_classification.compute_lifecycle(reference_date) != 'closed'"
         ),
+        "reference_date": ref.isoformat(),
+        "visibility_eligible_count": len(visibility_ids),
+        "lifecycle_closed_excluded_ids": lifecycle_closed_excluded,
+        "lifecycle_closed_excluded_count": len(lifecycle_closed_excluded),
         "universe_size": len(universe_ids),
+        "eligible_ids": universe_ids,
         "covered_in_universe": covered_in_universe,
         "uncovered_in_universe": uncovered,
         "coverage_rows_total": len(covered_ids),
         "coverage_rows_outside_universe": outside_universe,
+        "coverage_by_status_in_universe": by_status,
         "invariant_holds": not uncovered,
     }
 
@@ -298,13 +370,15 @@ def coverage_invariant_report(db: Session) -> dict:
 
     # A correlated subquery so the stored count is compared against the rows that
     # actually exist for the same scholarship, rather than being recomputed per
-    # row in Python.
+    # row in Python. Count only REAL_PERSON_FACULTY, non-merged, verified links.
     publishable_for_row = (
         select(func.count(ScholarshipProfessorLink.id))
+        .join(ProfessorProfile, ProfessorProfile.id == ScholarshipProfessorLink.professor_id)
         .where(
-            ScholarshipProfessorLink.scholarship_id
-            == ScholarshipSupervisorCoverage.scholarship_id,
+            ScholarshipProfessorLink.scholarship_id == ScholarshipSupervisorCoverage.scholarship_id,
             ScholarshipProfessorLink.verification_status.in_(PUBLIC_RELATIONSHIP_STATUSES),
+            ProfessorProfile.profile_status != "merged",
+            ProfessorProfile.entity_type == "REAL_PERSON_FACULTY",
         )
         .correlate(ScholarshipSupervisorCoverage)
         .scalar_subquery()

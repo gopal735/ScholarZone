@@ -90,6 +90,9 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             research_areas JSON NOT NULL DEFAULT '[]',
             research_keywords JSON NOT NULL DEFAULT '[]',
             profile_status VARCHAR(32) NOT NULL DEFAULT 'active',
+            entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN',
+            entity_type_evidence TEXT,
+            entity_type_classified_at TIMESTAMPTZ,
             last_verified_at TIMESTAMPTZ,
             next_verification_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -110,6 +113,9 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             research_areas JSON NOT NULL DEFAULT '[]',
             research_keywords JSON NOT NULL DEFAULT '[]',
             profile_status VARCHAR(32) NOT NULL DEFAULT 'active',
+            entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN',
+            entity_type_evidence TEXT,
+            entity_type_classified_at DATETIME,
             last_verified_at DATETIME,
             next_verification_at DATETIME,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -261,7 +267,168 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
                 UNIQUE (user_id, scholarship_id, professor_id)
         """,
     },
+    "official_contacts": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id) ON DELETE RESTRICT,
+            institution_name VARCHAR(255) NOT NULL,
+            department_name VARCHAR(255),
+            programme_name VARCHAR(255),
+            contact_type VARCHAR(64) NOT NULL DEFAULT 'programme_office',
+            contact_role VARCHAR(120),
+            published_contact_name VARCHAR(255),
+            official_email VARCHAR(320),
+            email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+            official_contact_url VARCHAR(2048) NOT NULL,
+            evidence_source_url VARCHAR(2048) NOT NULL,
+            evidence_source_type VARCHAR(32) NOT NULL,
+            evidence_summary TEXT,
+            retrieved_at TIMESTAMPTZ NOT NULL,
+            verified_at TIMESTAMPTZ,
+            verification_status VARCHAR(24) NOT NULL DEFAULT 'unverified',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_official_contact_scholarship_url UNIQUE (scholarship_id, official_contact_url)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id) ON DELETE RESTRICT,
+            institution_name VARCHAR(255) NOT NULL,
+            department_name VARCHAR(255),
+            programme_name VARCHAR(255),
+            contact_type VARCHAR(64) NOT NULL DEFAULT 'programme_office',
+            contact_role VARCHAR(120),
+            published_contact_name VARCHAR(255),
+            official_email VARCHAR(320),
+            email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+            official_contact_url VARCHAR(2048) NOT NULL,
+            evidence_source_url VARCHAR(2048) NOT NULL,
+            evidence_source_type VARCHAR(32) NOT NULL,
+            evidence_summary TEXT,
+            retrieved_at DATETIME NOT NULL,
+            verified_at DATETIME,
+            verification_status VARCHAR(24) NOT NULL DEFAULT 'unverified',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_official_contact_scholarship_url UNIQUE (scholarship_id, official_contact_url)
+        """,
+    },
+    "study_plans": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            title VARCHAR(255) NOT NULL,
+            goal TEXT,
+            scholarship_id INTEGER REFERENCES scholarships(id),
+            status VARCHAR(16) NOT NULL DEFAULT 'active',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            title VARCHAR(255) NOT NULL,
+            goal TEXT,
+            scholarship_id INTEGER REFERENCES scholarships(id),
+            status VARCHAR(16) NOT NULL DEFAULT 'active',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        """,
+    },
+    "study_plan_tasks": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            plan_id INTEGER NOT NULL REFERENCES study_plans(id) ON DELETE CASCADE,
+            title VARCHAR(255) NOT NULL,
+            description TEXT,
+            priority VARCHAR(16) NOT NULL DEFAULT 'medium',
+            due_date DATE,
+            status VARCHAR(16) NOT NULL DEFAULT 'open',
+            rationale TEXT,
+            related_scholarship_id INTEGER REFERENCES scholarships(id),
+            position INTEGER NOT NULL DEFAULT 0,
+            version INTEGER NOT NULL DEFAULT 1,
+            completed_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_study_plan_task_plan_position UNIQUE (plan_id, position)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_id INTEGER NOT NULL REFERENCES study_plans(id) ON DELETE CASCADE,
+            title VARCHAR(255) NOT NULL,
+            description TEXT,
+            priority VARCHAR(16) NOT NULL DEFAULT 'medium',
+            due_date DATE,
+            status VARCHAR(16) NOT NULL DEFAULT 'open',
+            rationale TEXT,
+            related_scholarship_id INTEGER REFERENCES scholarships(id),
+            position INTEGER NOT NULL DEFAULT 0,
+            version INTEGER NOT NULL DEFAULT 1,
+            completed_at DATETIME,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_study_plan_task_plan_position UNIQUE (plan_id, position)
+        """,
+    },
+"scholarship_supervisor_applicability": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            applicability_status VARCHAR(32) NOT NULL DEFAULT 'APPLICABILITY_UNKNOWN',
+            source_url VARCHAR(2048),
+            policy_evidence TEXT,
+            retrieval_timestamp TIMESTAMPTZ,
+            classification_method VARCHAR(64),
+            reviewer_status VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            confidence INTEGER,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_supervisor_applicability_scholarship UNIQUE (scholarship_id)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            applicability_status VARCHAR(32) NOT NULL DEFAULT 'APPLICABILITY_UNKNOWN',
+            source_url VARCHAR(2048),
+            policy_evidence TEXT,
+            retrieval_timestamp DATETIME,
+            classification_method VARCHAR(64),
+            reviewer_status VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            confidence INTEGER,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_supervisor_applicability_scholarship UNIQUE (scholarship_id)
+        """,
+    },
+    "professor_profile_entity_audit": {
+        "postgresql": """
+            id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            professor_profile_id INTEGER NOT NULL REFERENCES professor_profiles(id),
+            previous_entity_type VARCHAR(40),
+            new_entity_type VARCHAR(40) NOT NULL,
+            evidence TEXT,
+            reason TEXT,
+            classified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            processing_version VARCHAR(64),
+            reviewer_or_process VARCHAR(128)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            professor_profile_id INTEGER NOT NULL REFERENCES professor_profiles(id),
+            previous_entity_type VARCHAR(40),
+            new_entity_type VARCHAR(40) NOT NULL,
+            evidence TEXT,
+            reason TEXT,
+            classified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            processing_version VARCHAR(64),
+            reviewer_or_process VARCHAR(128)
+        """,
+    },
 }
+
 
 #: Index definitions as ``name ON table (columns)``, without the CREATE prefix.
 #: migrate_schema.py splits on " ON " to recover the index name when it decides
@@ -280,6 +447,7 @@ NEW_TABLE_INDEXES: dict[str, list[str]] = {
         "ix_professor_institution_department ON professor_profiles (institution_name, department_name)",
         "ix_professor_canonical_name ON professor_profiles (canonical_name)",
         "ix_professor_profile_status ON professor_profiles (profile_status)",
+        "ix_professor_entity_type ON professor_profiles (entity_type)",
         "ix_professor_next_verification_at ON professor_profiles (next_verification_at)",
     ],
     "scholarship_professor_links": [
@@ -301,6 +469,24 @@ NEW_TABLE_INDEXES: dict[str, list[str]] = {
         "ix_outreach_user_follow_up ON professor_outreach_records (user_id, follow_up_due_at)",
         "ix_outreach_professor_id ON professor_outreach_records (professor_id)",
         "ix_outreach_scholarship_id ON professor_outreach_records (scholarship_id)",
+    ],
+    "scholarship_supervisor_applicability": [
+        "ix_supervisor_applicability_status ON scholarship_supervisor_applicability (applicability_status)",
+        "ix_supervisor_applicability_scholarship_id ON scholarship_supervisor_applicability (scholarship_id)",
+    ],
+    "professor_profile_entity_audit": [
+        "ix_prof_profile_entity_audit_profile ON professor_profile_entity_audit (professor_profile_id)",
+    ],
+    "official_contacts": [
+        "ix_official_contacts_scholarship_id ON official_contacts (scholarship_id)",
+        "ix_official_contacts_institution ON official_contacts (institution_name)",
+        "ix_official_contacts_verification ON official_contacts (verification_status)",
+    ],
+    "study_plans": [
+        "ix_study_plans_user_updated ON study_plans (user_id, updated_at)",
+    ],
+    "study_plan_tasks": [
+        "ix_study_plan_tasks_plan_status ON study_plan_tasks (plan_id, status)",
     ],
 }
 

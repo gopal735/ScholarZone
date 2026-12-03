@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import threading
 import time
@@ -41,6 +42,8 @@ from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
 import httpx
+
+from .outbound_security import secure_client
 
 from ..models import Scholarship
 from ..models_supervisor import (
@@ -229,7 +232,7 @@ def _robots_allows(url: str) -> bool:
     parser: RobotFileParser | None = None
     robots_url = origin + "/robots.txt"
     try:
-        with httpx.Client(timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)) as client:
+        with secure_client(timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0), follow_redirects=True) as client:
             response = client.get(robots_url, headers=DEFAULT_HEADERS, follow_redirects=True)
         if response.status_code == 200:
             parser = RobotFileParser()
@@ -252,16 +255,39 @@ def _robots_allows(url: str) -> bool:
 ScholarZone_USER_AGENT = "ScholarZone"
 
 
-def polite_fetch(url: str):
-    """Fetch one page through robots, the per-host delay, and the shared fetcher."""
+def polite_fetch(url: str, max_attempts: int = 2):
+    """Fetch one page through robots, the per-host delay, and the shared fetcher.
+
+    Transient failures (timeout, connection error, server error, rate limit) are
+    retried up to ``max_attempts`` times with bounded exponential backoff. The
+    per-host rate limiter is consulted on every attempt, so retries cannot
+    become a burst against one institution. Permanent failures (404, 403, bad
+    content type, DNS) are not retried: repeating them would only hammer the
+    host without changing the answer.
+
+    ``max_attempts`` counts total attempts, not retries after the first: a value
+    of 2 means the initial request plus one retry. ``max_attempts=1`` disables
+    retrying entirely. Permanent failures (404, 403, bad content type, DNS) are
+    never retried.
+    """
     if not _robots_allows(url):
         logger.info("Robots policy declined %s", url)
         return None
     host = urlparse(url).netloc
-    if host:
-        _RATE_LIMITER.wait_if_needed(host)
-    result = fetch_official_source(url)
-    return result if result.success else None
+    transient_errors = {"timeout", "connection_error", "server_error", "rate_limited"}
+    result = None
+    for attempt in range(max(1, max_attempts)):
+        if host:
+            _RATE_LIMITER.wait_if_needed(host)
+        result = fetch_official_source(url)
+        if result.success:
+            return result
+        if result.error_type not in transient_errors or attempt == max_attempts - 1:
+            return result if result.success else None
+        # Bounded backoff. Skipped in test mode so the suite stays fast.
+        if os.environ.get("SCHOLARZONE_ENVIRONMENT", "").lower() != "test":
+            time.sleep(min(2 ** attempt, 4))
+    return result if (result is not None and result.success) else None
 
 
 # ---------------------------------------------------------------------------
@@ -715,6 +741,9 @@ def upsert_professor(
         lab_url=candidate.lab_url,
         research_areas=candidate.research_areas,
         research_keywords=[],
+        entity_type="REAL_PERSON_FACULTY",
+        entity_type_evidence=f"Discovery personhood gate passed: source={source_type}, profile_url={candidate.profile_url}",
+        entity_type_classified_at=now,
         last_verified_at=now,
         next_verification_at=next_check_at(True, now),
     )
