@@ -1455,13 +1455,6 @@ def execute_deletion(
             locked = _LockedScholarship(locked_row)
 
             if locked is None:
-
-                report.skipped_scholarship_ids.append(sid)
-
-                report.skipped.append(sid)
-
-                report.skipped_scholarships.append(sid)
-
                 continue
 
             if get_effective_lifecycle_status(locked, reference_date) != "CLOSED":

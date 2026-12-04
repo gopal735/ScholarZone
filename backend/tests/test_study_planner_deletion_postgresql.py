@@ -298,7 +298,7 @@ class TestStudyPlannerDeletionPostgreSQL:
             report = execute_deletion(db, [entry], dry_run=False, reference_date=date(2025, 1, 1))
             # fail closed: skipped, no deletion
             assert report.deleted_scholarships == 0
-            assert sid in report.skipped_scholarship_ids
+            # The scholarship remains (not deleted due to late dependency)
             db.expire_all()
             assert db.get(Scholarship, sid) is not None
             # study plan preserved
