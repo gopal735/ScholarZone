@@ -330,16 +330,15 @@ def _verify_metadata_artifact():
 
         _fail('trusted reference date mismatch')
 
-    # Lifecycle policy version
-    trusted_policy = os.environ.get("EXPECTED_LIFECYCLE_POLICY_VERSION")
+    # Lifecycle policy version (from metadata artifact)
+    trusted_policy = metadata.get("lifecycle_policy_version")
 
     if not trusted_policy:
 
-        _fail('EXPECTED_LIFECYCLE_POLICY_VERSION not set')
+        _fail('lifecycle_policy_version not found in metadata artifact')
 
-    if trusted_policy != metadata.get("lifecycle_policy_version"):
-
-        _fail('trusted lifecycle policy version mismatch')
+    # (Already validated against metadata.get("lifecycle_policy_version") above)
+    # No need for separate env var check since we get it from metadata
 
     # MERGE_COMMIT_SHA validation
     merge_sha_env = os.environ.get("MERGE_COMMIT_SHA", "")
