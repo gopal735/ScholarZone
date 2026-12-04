@@ -654,7 +654,10 @@ def extract_faculty_candidates(
         candidate.research_areas = _extract_research_areas(detail_text)
         candidate.evidence_summary = f"Profile at {candidate.profile_url}"
         # A role on the profile corroborates one the listing only implied.
-        if candidate.role is None:
+        # An honorific prefix on the listing is not, on its own, an academic
+        # appointment, but an explicit role stated on the official profile page
+        # is authoritative evidence and upgrades the candidate accordingly.
+        if candidate.role is None or candidate.role_evidence == "honorific":
             profile_role = academic_role_in(detail_text)
             if profile_role:
                 candidate.role = profile_role
@@ -717,6 +720,9 @@ def upsert_professor(
         lab_url=candidate.lab_url,
         research_areas=candidate.research_areas,
         research_keywords=[],
+        entity_type="REAL_PERSON_FACULTY",
+        entity_type_evidence=f"Discovery personhood gate passed: source={source_type}, profile_url={candidate.profile_url}",
+        entity_type_classified_at=now,
         last_verified_at=now,
         next_verification_at=next_check_at(True, now),
     )
@@ -1585,6 +1591,48 @@ def persist_supervisor_plan(
         written += persist_approved_candidates(
             db, scholarship, group, plan.institution_name
         )
+
+    # Durable source registry + research checkpoint. Best-effort and never
+    # allowed to turn a successful classification into a failed write: the
+    # registry is observability, not the verdict.
+    try:
+        from .supervisor_source_registry import (
+            upsert_faculty_directory_research,
+            upsert_institution_source,
+        )
+        from ..models_supervisor import Institution
+
+        seed_urls = scholarship_seed_urls(scholarship)
+        seed_host = plan.seed_host or ""
+        domain = _registrable_domain(seed_host) if seed_host else ""
+        institution = None
+        if domain:
+            institution = db.query(Institution).filter(
+                Institution.official_domain == domain
+            ).first()
+        if institution is not None:
+            for url in seed_urls:
+                upsert_institution_source(
+                    db,
+                    institution_id=institution.id,
+                    source_url=url,
+                    retrieval_status="fetched",
+                )
+        upsert_faculty_directory_research(
+            db,
+            institution_id=institution.id if institution is not None else None,
+            scholarship_id=plan.scholarship_id,
+            source_urls_examined=seed_urls,
+            sources_fetched=plan.pages_fetched,
+            sources_parsed=len(plan.groups),
+            candidates_extracted=plan.examined_count,
+            candidates_accepted=plan.approved_count,
+            candidates_rejected=plan.rejected_count,
+            failure_reason=plan.detail,
+            completion_status=plan.status,
+        )
+    except Exception:  # noqa: BLE001 - registry must not break collection
+        logger.exception("Source registry persistence failed for scholarship %s", plan.scholarship_id)
 
     if plan.coverage_override is not None:
         override = plan.coverage_override
