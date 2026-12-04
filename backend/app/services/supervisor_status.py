@@ -298,6 +298,40 @@ def outreach_transition_is_legal(current: str, requested: str) -> bool:
         return True
     return requested in OUTREACH_TRANSITIONS.get(current, frozenset())
 
+# ---------------------------------------------------------------------------
+# Institution resolution vocabulary
+# ---------------------------------------------------------------------------
+
+class InstitutionRelationshipType(StrEnum):
+    SINGLE_HOST_INSTITUTION = "single_host_institution"
+    MULTIPLE_HOST_INSTITUTIONS = "multiple_host_institutions"
+    APPROVED_INSTITUTION_NETWORK = "approved_institution_network"
+    STUDENT_SELECTED_INSTITUTION = "student_selected_institution"
+    FOUNDATION_OR_SPONSOR_FUNDED = "foundation_or_sponsor_funded"
+    GOVERNMENT_OR_PROGRAMME_FUNDED = "government_or_programme_funded"
+    INSTITUTION_NOT_YET_IDENTIFIED = "institution_not_yet_identified"
+    NO_FIXED_HOST_INSTITUTION = "no_fixed_host_institution"
+    UNIVERSITY_ASSIGNMENT_PENDING = "university_assignment_pending"
+    CONFLICTING_INSTITUTION_EVIDENCE = "conflicting_institution_evidence"
+    INSTITUTION_SOURCE_BLOCKED = "institution_source_blocked"
+
+
+class FacultyResearchState(StrEnum):
+    DIRECTORY_NOT_SEARCHED = "directory_not_searched"
+    DIRECTORY_SEARCH_QUEUED = "directory_search_queued"
+    DIRECTORY_SEARCH_IN_PROGRESS = "directory_search_in_progress"
+    OFFICIAL_DIRECTORY_FOUND = "official_directory_found"
+    OFFICIAL_DEPARTMENT_SOURCE_FOUND = "official_department_source_found"
+    FACULTY_PROFILE_SOURCES_FOUND = "faculty_profile_sources_found"
+    SOURCES_SEARCHED_NO_CANDIDATES = "sources_searched_no_candidates"
+    SOURCE_ACCESS_BLOCKED = "source_access_blocked"
+    DIRECTORY_NOT_PUBLICLY_AVAILABLE = "directory_not_publicly_available"
+    INSTITUTION_UNRESOLVED = "institution_unresolved"
+    SOURCE_CLASSIFICATION_REVIEW = "source_classification_review"
+    RESEARCH_FAILED = "research_failed"
+    MANUAL_REVIEW_REQUIRED = "manual_review_required"
+
+
 __all__ = [
     "AUTHORITATIVE_SOURCE_TYPES",
     "CLOSED_OUTREACH_STATUSES",
@@ -310,6 +344,8 @@ __all__ = [
     "AvailabilityScope",
     "AvailabilityState",
     "CoverageEvidenceState",
+    "FacultyResearchState",
+    "InstitutionRelationshipType",
     "OfficialContactVerificationStatus",
     "OutreachStatus",
     "ProfessorProfileStatus",
