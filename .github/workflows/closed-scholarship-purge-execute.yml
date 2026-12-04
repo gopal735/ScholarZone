@@ -114,8 +114,6 @@ jobs:
           SUPPLIED_METADATA_SCHEMA_VERSION: ${{ inputs.metadata_schema_version }}
           SUPPLIED_METADATA_HASH: ${{ inputs.metadata_hash }}
           SUPPLIED_REFERENCE_DATE: ${{ inputs.reference_date }}
-          SUPPLIED_LIFECYCLE_POLICY_VERSION: ${{ inputs.lifecycle_policy_version }}
-          EXPECTED_WORKFLOW_ID: ${{ inputs.expected_workflow_id }}
         run: |
           python .github/scripts/verify_preflight_provenance.py
           echo "should_execute=true" >> "$GITHUB_OUTPUT"
@@ -141,7 +139,6 @@ jobs:
       EXPECTED_METADATA_SCHEMA_VERSION: ${{ inputs.metadata_schema_version }}
       EXPECTED_METADATA_HASH: ${{ inputs.metadata_hash }}
       EXPECTED_REFERENCE_DATE: ${{ inputs.reference_date }}
-      EXPECTED_LIFECYCLE_POLICY_VERSION: ${{ inputs.lifecycle_policy_version }}
       MERGE_COMMIT_SHA: ${{ inputs.merge_commit_sha }}
     steps:
       - name: Checkout repository
