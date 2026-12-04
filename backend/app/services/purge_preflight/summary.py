@@ -23,7 +23,7 @@ GATE_NAMES = {
     "gate1": "Gate 1 - Atomicity and Rollback",
     "gate2": "Gate 2 - Production Identity",
     "gate3": "Gate 3 - Dependencies",
-    "gate4": "Gate 4 - Backup & Restore",
+    "gate4": "Gate 4 - No-Backup Compliance",
     "gate5": "Gate 5 - Classification",
     "gate6": "Gate 6 - Cycle Validation",
     "gate7": "Gate 7 - Git Safety",
@@ -196,11 +196,13 @@ def extract_key_evidence(gate_id: str, result: dict) -> dict:
         }
     elif gate_id == "gate4":
         evidence = {
-            "backup_verified": result.get("backup_verified"),
-            "checksum_verified": result.get("checksum_verified"),
-            "gpg_fingerprint_verified": result.get("gpg_fingerprint_verified"),
-            "restore_test_passed": result.get("restore_test_passed"),
-            "pitr_status": result.get("pitr_status"),
+            "no_backup_verified": result.get("no_backup_verified"),
+            "workflow_scan_clean": result.get("workflow_scan_clean"),
+            "scripts_scan_clean": result.get("scripts_clean"),
+            "models_scan_clean": result.get("models_clean"),
+            "service_scan_clean": result.get("service_clean"),
+            "execute_scan_clean": result.get("execute_clean"),
+            "report_scan_clean": result.get("report_clean"),
         }
     elif gate_id == "gate5":
         evidence = {

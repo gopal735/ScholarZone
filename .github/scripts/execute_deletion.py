@@ -10,19 +10,17 @@ sys.path.insert(0, 'backend')
 
 from app.database import get_session_factory
 
-from app.services.closed_deletion import execute_deletion, save_report, ClosedScholarshipManifest
+from app.services.closed_deletion import execute_deletion, save_report, load_deletion_manifest
 
 from app.models import PurgeExecutionLedger
 
 from sqlalchemy import select, text, inspect
 
 
-
 SCHEMA_VERSION_SUPPORTED = "1.0"
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-
 
 
 def _fail(msg):
@@ -34,7 +32,6 @@ def _verify_write_identity(db):
     required = ["EXPECTED_NEON_PROJECT_ID", "EXPECTED_NEON_BRANCH_ID",
 
                 "EXPECTED_NEON_BRANCH_NAME", "EXPECTED_DATABASE_NAME",
-
                 "EXPECTED_DATABASE_HOST"]
 
     for var in required:
@@ -42,7 +39,6 @@ def _verify_write_identity(db):
         if not os.environ.get(var):
 
             _fail('missing required env ' + var)
-
 
 
     write_url = os.environ.get("SCHOLARZONE_DATABASE_URL", "")
@@ -68,25 +64,17 @@ def _verify_write_identity(db):
         _fail('database host mismatch')
 
 
-
     try:
 
         row = db.execute(text("""
 
             SELECT current_database() AS db_name,
-
                    current_user AS db_user,
-
                    inet_server_addr() AS server_addr,
-
                    inet_server_port() AS server_port,
-
                    current_setting('neon.project_id', true) AS project_id,
-
                    current_setting('neon.branch_id', true) AS branch_id,
-
                    current_setting('neon.branch_name', true) AS branch_name,
-
                    version() AS pg_version
 
         """)).mappings().first()
@@ -96,37 +84,29 @@ def _verify_write_identity(db):
         _fail('cannot read DB identity: ' + str(e))
 
 
-
     if row is None:
 
         _fail('cannot read DB identity')
 
 
-
     if row["db_name"] != os.environ["EXPECTED_DATABASE_NAME"]:
 
         _fail('database mismatch')
-
     if expected_user and row["db_user"] != expected_user:
 
         _fail('database user mismatch')
-
     if not row["project_id"] or row["project_id"] != os.environ["EXPECTED_NEON_PROJECT_ID"]:
 
         _fail('neon project mismatch')
-
     if not row["branch_id"] or row["branch_id"] != os.environ["EXPECTED_NEON_BRANCH_ID"]:
 
         _fail('neon branch mismatch')
-
     if not row["branch_name"] or row["branch_name"] != os.environ["EXPECTED_NEON_BRANCH_NAME"]:
 
         _fail('neon branch name mismatch')
-
     if row["server_addr"] is None or str(row["server_addr"]).strip() == "":
 
         _fail('database host identity unavailable')
-
 
 
 def _verify_ledger_schema(db):
@@ -225,112 +205,73 @@ def _verify_ledger_schema(db):
         _fail('purge_execution_ledger columns missing')
 
 
+def _verify_metadata_artifact():
 
-def _verify_manifest_artifact():
+    metadata_path = "artifacts/deletion_metadata.json"
 
-    manifest_path = "artifacts/deletion_manifest.json"
+    if not os.path.exists(metadata_path):
 
-    metadata_path = "artifacts/manifest_metadata.json"
+        _fail('metadata artifact missing')
 
-    if not os.path.exists(manifest_path) or not os.path.exists(metadata_path):
-
-        _fail('manifest artifact missing')
-
-    with open(manifest_path, "rb") as f:
+    with open(metadata_path, "rb") as f:
 
         raw = f.read()
 
     try:
 
-        manifest_data = json.loads(raw.decode("utf-8"))
+        metadata = json.loads(raw.decode("utf-8"))
 
     except Exception:
 
-        _fail('invalid manifest JSON')
+        _fail('invalid metadata JSON')
 
-    try:
+    if not isinstance(metadata, dict):
 
-        with open(metadata_path) as f:
-
-            metadata = json.load(f)
-
-    except Exception:
-
-        _fail('invalid manifest metadata JSON')
-
-    if not isinstance(manifest_data, list):
-
-        _fail('manifest must be a list')
-
-    if not manifest_data:
-
-        _fail('NO_TARGETS: empty manifest cannot authorize deletion')
-
-    # IDs
-
-    ids = []
-
-    for rec in manifest_data:
-
-        if not isinstance(rec, dict):
-
-            _fail('invalid manifest record')
-
-        if "scholarship_id" not in rec:
-
-            _fail('missing scholarship_id')
-
-        sid = rec["scholarship_id"]
-
-        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
-
-            _fail('invalid scholarship_id')
-
-        ids.append(sid)
-
-    if len(ids) != len(set(ids)):
-
-        _fail('duplicate scholarship_id in manifest')
+        _fail('metadata must be a JSON object')
 
     # Schema version
-
     schema_version = metadata.get("schema_version")
-
     if not schema_version or schema_version != SCHEMA_VERSION_SUPPORTED:
 
         _fail('unsupported or missing schema version')
 
     # Hash
-
     calculated = hashlib.sha256(raw).hexdigest()
 
-    meta_hash = metadata.get("manifest_hash")
+    meta_hash = metadata.get("metadata_hash")
 
     if not meta_hash or calculated != meta_hash:
 
-        _fail('manifest hash mismatch')
+        _fail('metadata hash mismatch')
+
+    # Required fields
+    required = ["total_scholarships", "lifecycle_counts", "closed_candidate_count",
+                "candidate_digest", "database_identity", "reference_date",
+                "timezone", "lifecycle_policy_version"]
+    for field in required:
+        if field not in metadata:
+            _fail(f'missing required metadata field: {field}')
 
     # Trusted outputs (MANDATORY - no optional bypass)
+    trusted_digest = os.environ.get("EXPECTED_CANDIDATE_DIGEST")
 
-    trusted_hash = os.environ.get("EXPECTED_MANIFEST_SHA256")
+    if not trusted_digest:
 
-    if not trusted_hash:
+        _fail('EXPECTED_CANDIDATE_DIGEST not set')
 
-        _fail('EXPECTED_MANIFEST_SHA256 not set')
+    if not SHA256_RE.fullmatch(trusted_digest.strip().lower()):
 
-    if not SHA256_RE.fullmatch(trusted_hash.strip().lower()):
+        _fail('invalid EXPECTED_CANDIDATE_DIGEST format')
 
-        _fail('invalid EXPECTED_MANIFEST_SHA256 format')
+    if trusted_digest.strip().lower() != metadata.get("candidate_digest", "").strip().lower():
 
-    if trusted_hash.strip().lower() != calculated:
+        _fail('trusted candidate digest mismatch')
 
-        _fail('trusted manifest hash mismatch')
-
-    trusted_count_raw = os.environ.get("EXPECTED_MANIFEST_COUNT")
+    trusted_count_raw = os.environ.get("EXPECTED_CLOSED_COUNT")
 
     if not trusted_count_raw:
 
-        _fail('EXPECTED_MANIFEST_COUNT not set')
+        _fail('EXPECTED_CLOSED_COUNT not set')
 
     try:
 
@@ -338,25 +279,21 @@ def _verify_manifest_artifact():
 
     except (ValueError, TypeError):
 
-        _fail('invalid EXPECTED_MANIFEST_COUNT')
+        _fail('invalid EXPECTED_CLOSED_COUNT')
 
     if isinstance(trusted_count_int, bool) or trusted_count_int <= 0:
 
-        _fail('invalid EXPECTED_MANIFEST_COUNT')
+        _fail('invalid EXPECTED_CLOSED_COUNT')
 
-    meta_count = metadata.get("manifest_target_count")
+    meta_count = metadata.get("closed_candidate_count")
 
     if not isinstance(meta_count, int) or isinstance(meta_count, bool) or meta_count <= 0:
 
         _fail('invalid manifest target count')
 
-    if meta_count != len(manifest_data):
+    if meta_count != trusted_count_int:
 
-        _fail('manifest target count mismatch')
-
-    if trusted_count_int != len(manifest_data):
-
-        _fail('trusted manifest count mismatch')
+        _fail('trusted closed count mismatch')
 
     trusted_schema = os.environ.get("EXPECTED_MANIFEST_SCHEMA_VERSION")
 
@@ -369,7 +306,6 @@ def _verify_manifest_artifact():
         _fail('trusted schema version mismatch')
 
     # Reference date
-
     ref_date_str = metadata.get("reference_date")
 
     if not ref_date_str:
@@ -394,22 +330,14 @@ def _verify_manifest_artifact():
 
         _fail('trusted reference date mismatch')
 
-    # generated_at
-
-    if not metadata.get("generated_at"):
-
-        _fail('missing generated_at')
-
-    # MERGE_COMMIT_SHA validation (mandatory full SHA)
-
+    # MERGE_COMMIT_SHA validation
     merge_sha_env = os.environ.get("MERGE_COMMIT_SHA", "")
 
     if not merge_sha_env or not SHA_RE.fullmatch(merge_sha_env):
 
         _fail('invalid or missing MERGE_COMMIT_SHA')
 
-    return manifest_data, metadata, ref_date_str
-
+    return metadata, ref_date_str
 
 
 def main():
@@ -422,11 +350,58 @@ def main():
 
         _fail('MERGE_COMMIT_SHA not set or invalid')
 
-    manifest_data, metadata, ref_date_str = _verify_manifest_artifact()
+    metadata, ref_date_str = _verify_metadata_artifact()
 
-    manifest = [ClosedScholarshipManifest(**m) for m in manifest_data]
+    try:
+        reference_date = date.fromisoformat(ref_date_str)
+    except (ValueError, TypeError):
+        _fail('invalid reference date')
 
-    reference_date = date.fromisoformat(ref_date_str)
+    # Recompute candidate set fresh from live database using canonical service
+    # This is the Stage 2 independent recomputation
+    from app.services.closed_deletion import build_deletion_manifest, get_database_identity
+    from app.database_readonly import get_readonly_session_factory, init_readonly_database
+
+    init_readonly_database()
+    ro_sf = get_readonly_session_factory()
+
+    with ro_sf() as ro_db:
+        manifest = build_deletion_manifest(ro_db, reference_date=reference_date)
+
+        # Compute Stage 2 candidate digest
+        parts = []
+        for m in manifest:
+            dep_fp = m.dependency_fingerprint if m.dependency_fingerprint else "none"
+            parts.append(f"{m.scholarship_id}:{dep_fp}")
+        parts.sort()
+        canonical = "|".join(parts)
+        stage2_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+        # Verify Stage 2 digest matches Stage 1
+        if stage2_digest != metadata.get("candidate_digest"):
+            _fail(f'Stage 2 candidate digest mismatch: Stage1={metadata.get("candidate_digest")}, Stage2={stage2_digest}')
+
+        # Verify database identity matches
+        db_identity = get_database_identity(ro_db)
+        stored_db = metadata.get("database_identity", {})
+        if stored_db.get("neon_project_id") != db_identity.neon_project_id:
+            _fail('Stage 2 database identity mismatch: neon_project_id')
+        if stored_db.get("neon_branch_id") != db_identity.neon_branch_id:
+            _fail('Stage 2 database identity mismatch: neon_branch_id')
+        if stored_db.get("neon_branch_name") != db_identity.neon_branch_name:
+            _fail('Stage 2 database identity mismatch: neon_branch_name')
+        if stored_db.get("database_name") != db_identity.database_name:
+            _fail('Stage 2 database identity mismatch: database_name')
+
+        # Verify reference date matches
+        if ref_date_str != reference_date.isoformat():
+            _fail('Stage 2 reference date mismatch')
+
+    # Now execute deletion with write connection
+    try:
+        reference_date = date.fromisoformat(ref_date_str)
+    except (ValueError, TypeError):
+        _fail('invalid reference date')
 
     execution_key = 'pr107:' + merge_sha
 
@@ -443,14 +418,14 @@ def main():
             print('ALREADY_EXECUTED: Purge already executed for merge commit ' + merge_sha); sys.exit(2)
 
         ledger = PurgeExecutionLedger(pr_number=107, merge_commit_sha=merge_sha, execution_key=execution_key,
-
-            manifest_sha256=metadata.get('manifest_hash'), manifest_schema_version=metadata.get('schema_version'),
-
-            manifest_target_count=metadata.get('manifest_target_count') or len(manifest),
-
+            manifest_sha256=metadata.get('metadata_hash'), manifest_schema_version=metadata.get('schema_version'),
+            manifest_target_count=metadata.get('closed_candidate_count'),
             execution_status='started', workflow_run_id=os.environ.get('GITHUB_RUN_ID'), reference_date=ref_date_str)
 
         db.add(ledger); db.flush()
+
+        # Recompute manifest inside write transaction for execution
+        manifest = build_deletion_manifest(db, reference_date=reference_date)
 
         report = execute_deletion(db, manifest, dry_run=False, reference_date=reference_date)
 
@@ -464,20 +439,17 @@ def main():
 
         ledger.deleted_count = report.deleted_scholarships
 
+        # Save aggregate-only report (no payload)
         report_path = 'deletion_report.json'
-
         save_report(report, report_path)
 
         with open(report_path) as f:
-
             report_data = json.load(f)
 
         report_data['merge_commit_sha'] = merge_sha
-
         report_data['executed_at'] = datetime.now(timezone.utc).isoformat()
 
         with open(report_path, 'w') as f:
-
             json.dump(report_data, f, indent=2, default=str)
 
         db.commit()
@@ -487,7 +459,5 @@ def main():
         print('report_path=' + report_path)
 
 
-
 if __name__ == '__main__':
-
     main()
