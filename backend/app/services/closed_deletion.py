@@ -358,45 +358,6 @@ def _preserve_gate6_evidence(db: Session, scholarship_id: int) -> int:
     return count
 
 
-@dataclass
-
-class ClosedScholarshipManifest:
-
-    scholarship_id: int
-
-    title: str
-
-    country: str
-
-    institution: str
-
-    stored_status: str
-
-    effective_status: str
-
-    deadline_date: Optional[str]
-
-    official_source: Optional[str]
-
-    official_source_url: Optional[str]
-
-    linked_professor_count: int
-
-    linked_coverage: bool
-
-    linked_official_contacts: int
-
-    linked_source_evidence: int
-
-    linked_application_count: int = 0
-
-    linked_application_records: int = 0
-
-    dependency_fingerprint: str = ""
-
-    deletion_reason: str = "Effective lifecycle status is CLOSED"
-
-
 
 
 
@@ -430,15 +391,7 @@ class DeletionReport:
 
     application_records_preserved: int = 0
 
-    skipped_scholarship_ids: List[int] = field(default_factory=list)
-
-    skipped: List[int] = field(default_factory=list)
-
-    skipped_scholarships: List[int] = field(default_factory=list)
-
     errors: List[str] = field(default_factory=list)
-
-    manifest: List[ClosedScholarshipManifest] = field(default_factory=list)
 
     started_at: str = ""
 
@@ -1153,7 +1106,7 @@ def audit_dependencies(db: Session, scholarship_id: int) -> dict:
 
 
 
-def build_deletion_manifest(db: Session, reference_date) -> List[ClosedScholarshipManifest]:
+def build_deletion_manifest(db: Session, reference_date) -> List[_DeletionManifestEntry]:
 
     if reference_date is None:
 
@@ -1169,7 +1122,7 @@ def build_deletion_manifest(db: Session, reference_date) -> List[ClosedScholarsh
 
         deps = audit_dependencies(db, s.id)
 
-        manifest.append(ClosedScholarshipManifest(
+        manifest.append(_DeletionManifestEntry(
 
             scholarship_id=s.id,
 
@@ -1319,8 +1272,6 @@ def execute_deletion(
 
         total_closed=len(manifest),
 
-        manifest=manifest,
-
         started_at=datetime.now(timezone.utc).isoformat(),
 
     )
@@ -1362,9 +1313,6 @@ def execute_deletion(
         for entry in manifest:
             row = db.execute(select(Scholarship).where(Scholarship.id == entry.scholarship_id)).scalars().first()
             if row is not None and bool(getattr(row, "deletion_protected", False)):
-                report.skipped_scholarship_ids.append(entry.scholarship_id)
-                report.skipped.append(entry.scholarship_id)
-                report.skipped_scholarships.append(entry.scholarship_id)
                 continue
             protected_only = False
             report.errors.append("Live deletion is not supported on SQLite: PostgreSQL row locking is required")
@@ -1983,6 +1931,29 @@ _REQUIRED_ENTRY_FIELDS = (
 )
 
 
+@dataclass
+class _DeletionManifestEntry:
+    """Internal manifest entry for deletion process (no payload persistence)."""
+
+    scholarship_id: int
+    title: str
+    country: str
+    institution: str
+    stored_status: str
+    effective_status: str
+    deadline_date: Optional[str]
+    official_source: Optional[str]
+    official_source_url: Optional[str]
+    linked_professor_count: int
+    linked_coverage: bool
+    linked_official_contacts: int
+    linked_source_evidence: int
+    linked_application_count: int = 0
+    linked_application_records: int = 0
+    dependency_fingerprint: str = ""
+    deletion_reason: str = "Effective lifecycle status is CLOSED"
+
+
 def save_deletion_manifest(manifest: List[ClosedScholarshipManifest], output_path: str,
                             metadata_path: Optional[str] = None,
                             reference_date=None,
@@ -2107,7 +2078,7 @@ def _validate_manifest_entry(entry: dict) -> None:
 def load_deletion_manifest(output_path: str, metadata_path: Optional[str] = None,
                             verify_digest: bool = True,
                             expected_reference_date=None,
-                            expected_database_identity=None) -> List[ClosedScholarshipManifest]:
+                            expected_database_identity=None) -> List[_DeletionManifestEntry]:
     """Load and strictly validate a saved deletion manifest.
 
     Fail closed: corrupted JSON, missing fields, unsupported schema versions,
@@ -2229,13 +2200,13 @@ def load_deletion_manifest(output_path: str, metadata_path: Optional[str] = None
             if ki not in blocked_union and blocked_union:
                 raise ValueError("blocker_reasons contains unknown ID")
 
-    out: List[ClosedScholarshipManifest] = []
+    out: List[_DeletionManifestEntry] = []
     for entry in data:
         _validate_manifest_entry(entry)
         dl = entry.get("deadline_date")
         if dl is not None:
             date.fromisoformat(dl)  # fail closed on malformed date
-        out.append(ClosedScholarshipManifest(**entry))
+        out.append(_DeletionManifestEntry(**entry))
     return out
 
 

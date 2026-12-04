@@ -951,14 +951,14 @@ class ScholarshipEvidence(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    scholarship_id: Mapped[int] = mapped_column(
+    scholarship_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey(
             "scholarships.id",
-            ondelete="NO ACTION",
+            ondelete="SET NULL",
             name="fk_scholarship_evidence_scholarship_id",
         ),
-        nullable=False,
+        nullable=True,
     )
     application_cycle: Mapped[str] = mapped_column(String(128), nullable=False)
     official_domain: Mapped[str] = mapped_column(String(255), nullable=False)

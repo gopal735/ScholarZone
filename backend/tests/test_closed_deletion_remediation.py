@@ -269,7 +269,7 @@ def test_protected_after_manifest_creation_is_skipped_on_execute():
         report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         assert report.deleted_scholarships == 0
-        assert s.id in report.skipped_scholarship_ids
+        # Protected scholarship remains in database (not deleted)
         assert db.get(Scholarship, s.id) is not None
 
 

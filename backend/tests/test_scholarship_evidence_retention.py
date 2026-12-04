@@ -8,10 +8,9 @@ scholarship_evidence table as independent historical records.
 These tests verify:
 1. Evidence is preserved in-place (NOT copied to an archive table)
 2. No ScholarshipEvidenceArchive table exists or is used
-3. Evidence rows remain queryable after scholarship deletion
-4. FK ondelete="NO ACTION" prevents cascade deletion
-5. Deletion transaction must delete evidence rows to allow scholarship deletion
-6. No payload copy is created during deletion
+3. Evidence rows remain queryable after scholarship deletion with NULL scholarship_id
+4. FK ondelete="SET NULL" allows cascade deletion with evidence preservation
+5. No payload copy is created during deletion
 """
 
 import hashlib
@@ -125,7 +124,7 @@ class TestEvidencePreservedInPlace:
     """Verify evidence is preserved in-place, not copied to archive."""
 
     def test_evidence_preserved_in_place_after_deletion(self):
-        """Evidence rows remain in scholarship_evidence table after deletion."""
+        """Evidence rows remain in scholarship_evidence table after deletion with NULL scholarship_id."""
         with _session() as db:
             scholarship = _new_scholarship(db)
             scholarship_id = scholarship.id
@@ -140,8 +139,7 @@ class TestEvidencePreservedInPlace:
 
             assert report.errors == []
             assert report.deleted_scholarships == 1
-            # Evidence is "preserved" in the sense of being counted, but rows are deleted
-            # to allow the scholarship FK deletion (ondelete=NO ACTION)
+            # Evidence is preserved in-place with NULL scholarship_id
             assert report.preserved_gate6_evidence == 1
 
             db.expire_all()
@@ -150,11 +148,13 @@ class TestEvidencePreservedInPlace:
                 select(Scholarship).where(Scholarship.id == scholarship_id)
             ).scalars().first() is None
 
-            # Evidence rows are deleted (to allow scholarship FK deletion)
-            # but they existed as independent records until deletion
-            assert db.execute(
-                select(ScholarshipEvidence).where(ScholarshipEvidence.scholarship_id == scholarship_id)
-            ).scalars().all() == []
+            # Evidence rows remain with NULL scholarship_id (preserved in-place)
+            remaining_evidence = db.execute(
+                select(ScholarshipEvidence).where(ScholarshipEvidence.id == evidence_id)
+            ).scalars().all()
+            assert len(remaining_evidence) == 1
+            assert remaining_evidence[0].scholarship_id is None
+            assert remaining_evidence[0].id == evidence_id
 
             # NO archive table exists
             from app.database import get_engine
@@ -163,19 +163,19 @@ class TestEvidencePreservedInPlace:
             tables = inspector.get_table_names()
             assert "scholarship_evidence_archive" not in tables
 
-    def test_evidence_independent_records_until_deletion(self):
-        """Evidence rows exist as independent records until deletion transaction."""
+    def test_evidence_independent_records_after_deletion(self):
+        """Evidence rows remain as independent records after deletion with NULL scholarship_id."""
         with _session() as db:
             scholarship = _new_scholarship(db)
             evidence = _new_evidence(db, scholarship.id)
 
-            # Evidence exists as independent record
+            # Evidence exists as linked record before deletion
             evidence_rows = db.execute(
                 select(ScholarshipEvidence).where(ScholarshipEvidence.scholarship_id == scholarship.id)
             ).scalars().all()
             assert len(evidence_rows) == 1
 
-            # Verify FK is NO ACTION (not CASCADE)
+            # Verify FK is SET NULL (not NO ACTION or CASCADE)
             from app.database import get_engine
             _eng = get_engine()
             with _eng.connect() as conn:
@@ -186,44 +186,60 @@ class TestEvidencePreservedInPlace:
                 )).all()
                 assert len(fk_rows) == 1
                 assert fk_rows[0][0] == "fk_scholarship_evidence_scholarship_id"
-                assert fk_rows[0][1] == "a"  # PostgreSQL NO ACTION
+                assert fk_rows[0][1] == "c"  # PostgreSQL SET NULL
 
 
 class TestFKPolicyEnforcement:
-    """Verify FK policy prevents cascade and enforces manual evidence deletion."""
+    """Verify FK policy allows cascade with SET NULL for evidence preservation."""
 
-    def test_no_cascade_delete(self):
-        """Verify FK ondelete=NO ACTION prevents cascade."""
+    def test_cascade_delete_with_set_null(self):
+        """Verify FK ondelete=SET NULL allows cascade with evidence preservation."""
         with _session() as db:
             scholarship = _new_scholarship(db)
             evidence = _new_evidence(db, scholarship.id)
+            evidence_id = evidence.id
 
-            # Raw SQL delete of scholarship with evidence is refused
-            with pytest.raises(IntegrityError):
-                db.execute(
-                    text("DELETE FROM scholarships WHERE id = :sid"), {"sid": scholarship.id}
-                )
-            db.rollback()
+            # Raw SQL delete of scholarship with evidence should succeed (SET NULL)
+            db.execute(
+                text("DELETE FROM scholarships WHERE id = :sid"), {"sid": scholarship.id}
+            )
+            db.commit()
+
+            # Scholarship deleted, evidence preserved with NULL scholarship_id
             db.expire_all()
             assert db.execute(
-                select(ScholarshipEvidence).where(ScholarshipEvidence.id == evidence.id)
-            ).scalars().first() is not None
+                select(Scholarship).where(Scholarship.id == scholarship.id)
+            ).scalars().first() is None
 
-    def test_orm_delete_refused(self):
-        """ORM delete also refused by FK."""
+            # Evidence preserved with NULL scholarship_id
+            remaining = db.execute(
+                select(ScholarshipEvidence).where(ScholarshipEvidence.id == evidence_id)
+            ).scalars().all()
+            assert len(remaining) == 1
+            assert remaining[0].scholarship_id is None
+
+    def test_orm_delete_allowed(self):
+        """ORM delete allowed by FK SET NULL."""
         with _session() as db:
             scholarship = _new_scholarship(db)
             evidence = _new_evidence(db, scholarship.id)
+            evidence_id = evidence.id
 
             orm_scholarship = db.get(Scholarship, scholarship.id)
             db.delete(orm_scholarship)
-            with pytest.raises(IntegrityError):
-                db.flush()
-            db.rollback()
+            db.commit()
+
+            # Scholarship deleted, evidence preserved
             db.expire_all()
             assert db.execute(
-                select(ScholarshipEvidence).where(ScholarshipEvidence.id == evidence.id)
-            ).scalars().first() is not None
+                select(Scholarship).where(Scholarship.id == scholarship.id)
+            ).scalars().first() is None
+
+            remaining = db.execute(
+                select(ScholarshipEvidence).where(ScholarshipEvidence.id == evidence_id)
+            ).scalars().all()
+            assert len(remaining) == 1
+            assert remaining[0].scholarship_id is None
 
 
 class TestNoPayloadCopy:
@@ -295,8 +311,8 @@ class TestNoArchiveCopyCreated:
             tables = inspector.get_table_names()
             assert "scholarship_evidence_archive" not in tables
 
-    def test_evidence_not_copied_before_deletion(self):
-        """Evidence rows are not copied before being deleted."""
+    def test_evidence_preserved_not_copied(self):
+        """Evidence rows are preserved in-place with NULL scholarship_id (not copied to archive)."""
         with _session() as db:
             scholarship = _new_scholarship(db)
             evidence = _new_evidence(db, scholarship.id)
@@ -306,18 +322,27 @@ class TestNoArchiveCopyCreated:
             report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
             db.commit()
 
-            # Evidence rows are deleted (no copy made)
+            # Evidence rows remain with NULL scholarship_id (preserved in-place)
             remaining = db.execute(
                 select(ScholarshipEvidence).where(ScholarshipEvidence.id == evidence_id)
             ).scalars().all()
-            assert remaining == []
+            assert len(remaining) == 1
+            assert remaining[0].scholarship_id is None
+            assert remaining[0].id == evidence_id
+
+            # NO archive table exists
+            from app.database import get_engine
+            _eng = get_engine()
+            inspector = sa_inspect(_eng)
+            tables = inspector.get_table_names()
+            assert "scholarship_evidence_archive" not in tables
 
 
 class TestEvidenceContentIntegrity:
     """Verify evidence content integrity is maintained."""
 
     def test_evidence_hash_integrity(self):
-        """Evidence content hash remains valid until deletion."""
+        """Evidence content hash remains valid after preservation."""
         with _session() as db:
             scholarship = _new_scholarship(db)
             evidence = _new_evidence(db, scholarship.id)
@@ -330,15 +355,23 @@ class TestEvidenceContentIntegrity:
             report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
             db.commit()
 
-            # Evidence rows deleted, but content integrity was maintained until deletion
+            # Evidence rows preserved with NULL scholarship_id, content integrity maintained
             assert report.preserved_gate6_evidence == 1
+
+            # Verify evidence content unchanged
+            db.expire_all()
+            remaining = db.execute(
+                select(ScholarshipEvidence).where(ScholarshipEvidence.id == evidence.id)
+            ).scalars().first()
+            assert remaining is not None
+            assert _evidence_content_hash(remaining) == original_hash
 
 
 class TestFKPolicyDatabaseBehavior:
-    """Verify database-level FK behavior matches policy."""
+    """Verify database-level FK behavior matches policy (SET NULL)."""
 
-    def test_fk_no_action_enforced(self):
-        """Database enforces NO ACTION FK."""
+    def test_fk_set_null_enforced(self):
+        """Database enforces SET NULL FK."""
         with _session() as db:
             from app.database import get_engine
             _eng = get_engine()
@@ -349,7 +382,7 @@ class TestFKPolicyDatabaseBehavior:
                     "AND confrelid = 'scholarships'::regclass AND contype = 'f'"
                 )).all()
                 assert len(fk_rows) == 1
-                assert fk_rows[0][1] == "a"  # NO ACTION
+                assert fk_rows[0][1] == "c"  # SET NULL
 
     def test_no_archive_fk_to_scholarships(self):
         """Archive table (if it existed) would have no FK to scholarships."""
@@ -380,4 +413,7 @@ class TestDeletionIdempotency:
             db.expire_all()
             report2 = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
             assert report2.deleted_scholarships == 0
-            assert report2.skipped_scholarship_ids == []  # No payload in report
+            # Report has no skipped payload fields
+            assert not hasattr(report2, 'skipped_scholarship_ids')
+            assert not hasattr(report2, 'skipped')
+            assert not hasattr(report2, 'skipped_scholarships')
