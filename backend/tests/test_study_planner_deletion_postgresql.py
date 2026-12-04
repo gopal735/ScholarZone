@@ -71,7 +71,7 @@ class TestStudyPlannerDeletionPostgreSQL:
             )
             for tbl in (
                 "study_plan_tasks", "study_plans", "deleted_closed_scholarships",
-                "scholarship_evidence_archive", "scholarship_evidence", "scholarships",
+                "scholarship_evidence", "scholarships",
                 "users",
             ):
                 conn.execute(text("TRUNCATE TABLE " + tbl + " RESTART IDENTITY CASCADE"))

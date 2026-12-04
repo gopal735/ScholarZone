@@ -59,7 +59,7 @@ class TestPostgreSQLDeletionRace:
                 os.environ.get("SCHOLARZONE_EXPECTED_DB_RUN_ID"),
                 os.environ.get("SCHOLARZONE_EXPECTED_DB_MARKER_DIGEST"),
             )
-            for _tbl in ("scholarship_evidence_archive", "scholarship_evidence", "deleted_closed_scholarships", "scholarships"):
+            for _tbl in ("scholarship_evidence", "deleted_closed_scholarships", "scholarships"):
                 _conn.execute(_text("TRUNCATE TABLE " + _tbl + " RESTART IDENTITY CASCADE"))
         yield
         reset_database_connections()
