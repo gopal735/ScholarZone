@@ -1395,13 +1395,7 @@ def execute_deletion(
             ).first()
 
             if locked_row is None:
-
-                report.skipped_scholarship_ids.append(sid)
-
-                report.skipped.append(sid)
-
-                report.skipped_scholarships.append(sid)
-
+                report.errors.append(f"Scholarship {sid} not found or locked")
                 continue
 
 
@@ -1459,11 +1453,7 @@ def execute_deletion(
 
             if get_effective_lifecycle_status(locked, reference_date) != "CLOSED":
 
-                report.skipped_scholarship_ids.append(sid)
-
-                report.skipped.append(sid)
-
-                report.skipped_scholarships.append(sid)
+                report.errors.append(f"Scholarship {sid} is no longer CLOSED")
 
                 continue
 
@@ -1471,9 +1461,7 @@ def execute_deletion(
 
             # Fail closed: a missing/None/invalid protection state is treated as protected.
             if locked.deletion_protected is not False:
-                report.skipped_scholarship_ids.append(sid)
-                report.skipped.append(sid)
-                report.skipped_scholarships.append(sid)
+                report.errors.append(f"Scholarship {sid} is deletion protected")
                 continue
 
             deps = audit_dependencies(db, sid)
@@ -1499,13 +1487,7 @@ def execute_deletion(
             )
 
             if identity_mismatch:
-
-                report.skipped_scholarship_ids.append(sid)
-
-                report.skipped.append(sid)
-
-                report.skipped_scholarships.append(sid)
-
+                report.errors.append(f"Scholarship {sid} identity mismatch")
                 continue
 
 
@@ -1558,20 +1540,11 @@ def execute_deletion(
                         f"schema={fk['schema_name']}, table={fk['table_name']}, constraint={fk['constraint_name']}"
                     )
 
-                report.skipped_scholarship_ids.append(sid)
-                report.skipped.append(sid)
-                report.skipped_scholarships.append(sid)
-
+                report.errors.append(f"Scholarship {sid} has unknown FK dependencies")
                 continue
 
             if dependency_mismatch:
-
-                report.skipped_scholarship_ids.append(sid)
-
-                report.skipped.append(sid)
-
-                report.skipped_scholarships.append(sid)
-
+                report.errors.append(f"Scholarship {sid} dependency mismatch")
                 continue
 
             # Preserve Gate 6 evidence in-place (no archive copy per no-backup policy).

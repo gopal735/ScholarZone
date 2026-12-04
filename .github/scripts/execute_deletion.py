@@ -10,7 +10,7 @@ sys.path.insert(0, 'backend')
 
 from app.database import get_session_factory
 
-from app.services.closed_deletion import execute_deletion, save_report, load_deletion_manifest
+from app.services.closed_deletion import execute_deletion, save_report
 
 from app.models import PurgeExecutionLedger
 
