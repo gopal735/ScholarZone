@@ -465,5 +465,3 @@ def test_application_list_linked_first():
         result = list_for_user(db, u, limit=5)
         scholarship_ids = [a.scholarship_id for a in result.applications]
         assert s.id in scholarship_ids, f"Linked app missing: {scholarship_ids}"
-#   F o r c e   C I   r e f r e s h  
- 
