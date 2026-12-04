@@ -11,6 +11,7 @@ import sys
 import os
 import json
 import hashlib
+import hmac
 
 sys.path.insert(0, 'backend')
 
@@ -18,17 +19,24 @@ from app.database_readonly import get_readonly_session_factory, init_readonly_da
 from app.services.closed_deletion import build_deletion_manifest, get_database_identity
 
 SCHEMA_VERSION = "1.0"
+CANDIDATE_DIGEST_DOMAIN = "scholarzone-candidate-set-v1"
 
 
-def compute_candidate_digest(manifest) -> str:
-    """Compute deterministic SHA-256 digest of candidate set (same as generate_metadata)."""
+def compute_candidate_digest(manifest, hmac_key: str) -> str:
+    """Compute deterministic HMAC-SHA256 digest of candidate set (same as generate_metadata)."""
+    if not hmac_key:
+        raise RuntimeError("HMAC key not provided; candidate digest requires mandatory HMAC key")
+    
     parts = []
     for m in manifest:
         dep_fp = m.dependency_fingerprint if m.dependency_fingerprint else "none"
         parts.append(f"{m.scholarship_id}:{dep_fp}")
     parts.sort()
     canonical = "|".join(parts)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    # HMAC-SHA256 with domain separation
+    domain_separated = f"{CANDIDATE_DIGEST_DOMAIN}:{canonical}"
+    return hmac.new(hmac_key.encode(), domain_separated.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def main():
@@ -46,6 +54,12 @@ def main():
         reference_date = _date.fromisoformat(ref_env)
     except ValueError:
         print("ERROR: REFERENCE_DATE must be ISO YYYY-MM-DD", file=sys.stderr)
+        sys.exit(1)
+
+    # Get HMAC key for candidate digest (mandatory)
+    hmac_key = os.environ.get("SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY")
+    if not hmac_key:
+        print("ERROR: SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY environment variable not set", file=sys.stderr)
         sys.exit(1)
 
     # Load the generated metadata artifact
@@ -97,7 +111,7 @@ def main():
 
     with sf() as db:
         manifest = build_deletion_manifest(db, reference_date=reference_date)
-        live_digest = compute_candidate_digest(manifest)
+        live_digest = compute_candidate_digest(manifest, hmac_key)
 
         stored_digest = metadata.get("candidate_digest")
         if live_digest != stored_digest:

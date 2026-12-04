@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-import sys, os, json, hashlib, re
+import sys, os, json, hashlib, hmac, re
 
 from datetime import datetime, timezone, date
 
@@ -18,6 +18,7 @@ from sqlalchemy import select, text, inspect
 
 
 SCHEMA_VERSION_SUPPORTED = "1.0"
+CANDIDATE_DIGEST_DOMAIN = "scholarzone-candidate-set-v1"
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -378,14 +379,21 @@ def main():
     with ro_sf() as ro_db:
         manifest = build_deletion_manifest(ro_db, reference_date=reference_date)
 
-        # Compute Stage 2 candidate digest
+        # Compute Stage 2 candidate digest using HMAC (must match Stage 1)
+        hmac_key = os.environ.get("SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY")
+        if not hmac_key:
+            _fail('SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY not set; Stage 2 requires HMAC key for candidate digest verification')
+        
         parts = []
         for m in manifest:
             dep_fp = m.dependency_fingerprint if m.dependency_fingerprint else "none"
             parts.append(f"{m.scholarship_id}:{dep_fp}")
         parts.sort()
         canonical = "|".join(parts)
-        stage2_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        
+        # HMAC-SHA256 with domain separation (must match Stage 1)
+        domain_separated = f"scholarzone-candidate-set-v1:{canonical}"
+        stage2_digest = hmac.new(hmac_key.encode(), domain_separated.encode("utf-8"), hashlib.sha256).hexdigest()
 
         # Verify Stage 2 digest matches Stage 1
         if stage2_digest != metadata.get("candidate_digest"):

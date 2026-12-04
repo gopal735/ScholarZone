@@ -20,6 +20,7 @@ import sys
 import os
 import json
 import hashlib
+import hmac
 from datetime import datetime, timezone
 
 sys.path.insert(0, 'backend')
@@ -29,16 +30,22 @@ from app.services.closed_deletion import build_deletion_manifest, get_database_i
 from app.services.purge_preflight.manifest import CANONICAL_TARGET_IDS
 
 SCHEMA_VERSION = "1.0"
+CANDIDATE_DIGEST_DOMAIN = "scholarzone-candidate-set-v1"
 
 
-def compute_candidate_digest(manifest) -> str:
+def compute_candidate_digest(manifest, hmac_key: str) -> str:
     """
-    Compute a deterministic SHA-256 digest of the candidate set.
+    Compute a deterministic HMAC-SHA256 digest of the candidate set.
 
     Uses sorted scholarship IDs + their dependency fingerprints to create
     a content-addressable digest that can be compared between Stage 1 and Stage 2
     without persisting the raw ID list.
+    
+    Uses HMAC-SHA256 with a mandatory key and domain separation.
     """
+    if not hmac_key:
+        raise RuntimeError("HMAC key not provided; candidate digest requires mandatory HMAC key")
+    
     # Create a deterministic string representation
     # Each entry: "scholarship_id:dependency_fingerprint"
     parts = []
@@ -50,8 +57,9 @@ def compute_candidate_digest(manifest) -> str:
     parts.sort()
     canonical = "|".join(parts)
 
-    # SHA-256
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    # HMAC-SHA256 with domain separation
+    domain_separated = f"{CANDIDATE_DIGEST_DOMAIN}:{canonical}"
+    return hmac.new(hmac_key.encode(), domain_separated.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def main():
@@ -77,8 +85,14 @@ def main():
         manifest = build_deletion_manifest(db, reference_date=reference_date)
         total = len(manifest)
 
-        # Compute candidate digest (in-memory only)
-        candidate_digest = compute_candidate_digest(manifest)
+        # Get HMAC key for candidate digest (mandatory)
+        hmac_key = os.environ.get("SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY")
+        if not hmac_key:
+            print("ERROR: SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY environment variable not set", file=sys.stderr)
+            sys.exit(1)
+
+        # Compute candidate digest (in-memory only) using HMAC
+        candidate_digest = compute_candidate_digest(manifest, hmac_key)
 
         # Get database identity
         db_identity = get_database_identity(db)
