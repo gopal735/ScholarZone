@@ -342,17 +342,20 @@ def _gate6_evidence_rows(db: Session, scholarship_id: int):
 
 def _preserve_gate6_evidence(db: Session, scholarship_id: int) -> int:
     """
-    Preserve Gate 6 evidence by keeping it in the live scholarship_evidence table.
+    Preserve Gate 6 evidence in-place by detaching from the deleted scholarship.
 
     Per no-backup policy, we do NOT copy evidence to an archive table.
-    Evidence rows are preserved in-place since they have no FK to scholarships
-    (ondelete="NO ACTION"). The deletion transaction only deletes the scholarship
-    row; evidence rows remain as independent historical records.
+    Evidence rows are preserved in-place by setting scholarship_id to NULL,
+    making them independent historical records. This requires the FK to be
+    nullable with ON DELETE SET NULL (migration required).
 
     Returns the count of preserved evidence rows for reporting.
     """
     rows = _gate6_evidence_rows(db, scholarship_id)
-    return len(rows)
+    count = len(rows)
+    for row in rows:
+        row.scholarship_id = None
+    return count
 
 
 @dataclass
@@ -1632,15 +1635,10 @@ def execute_deletion(
 
             # Preserve Gate 6 evidence in-place (no archive copy per no-backup policy).
             # Evidence rows remain in scholarship_evidence table as independent historical records.
-            # They have ondelete="NO ACTION" FK, so they block scholarship deletion.
-            # We must delete them here to allow the scholarship delete, but we do NOT
-            # copy them to an archive table. They are preserved as independent records
-            # in the sense that they remain queryable in scholarship_evidence.
-            # The count is tracked for reporting only.
+            # They have ondelete="SET NULL" FK, so they are detached by setting scholarship_id to NULL.
             report.preserved_gate6_evidence += _preserve_gate6_evidence(db, sid)
 
-            # Delete evidence rows to allow scholarship deletion (FK ondelete=NO ACTION)
-            db.execute(delete(ScholarshipEvidence).where(ScholarshipEvidence.scholarship_id == sid))
+            # Evidence rows are now detached (scholarship_id set to NULL); no need to delete them.
 
             link_ids = _link_ids_for_scholarship(db, sid)
 
@@ -1819,48 +1817,45 @@ def execute_deletion(
 
             if url:
 
+                import hashlib
+                import hmac
+
+                # Compute a deterministic digest from canonical identity fields.
+                # Uses HMAC with a configured key (mandatory).
+                identity_src = "|".join(str(x or "") for x in (
+                    getattr(locked, "legacy_id", None),
+                    url,
+                    title,
+                    getattr(locked, "country", None),
+                ))
+                hmac_key = os.environ.get("SCHOLARZONE_TOMBSTONE_HMAC_KEY")
+                if not hmac_key:
+                    raise RuntimeError("SCHOLARZONE_TOMBSTONE_HMAC_KEY not set; tombstone digest requires mandatory HMAC key")
+                digest = hmac.new(hmac_key.encode(), identity_src.encode(), hashlib.sha256).hexdigest()
+
                 existing_ts = db.execute(
 
                     select(DeletedClosedScholarship).where(DeletedClosedScholarship.identity_digest == digest)
 
                 ).scalar_one_or_none()
 
-            import hashlib
-            import hmac
+                if existing_ts is None:
 
-            # Compute a deterministic digest from canonical identity fields.
-            # Uses HMAC with a configured key if available; falls back to SHA-256
-            # with documented collision limitations.
-            identity_src = "|".join(str(x or "") for x in (
-                getattr(locked, "legacy_id", None),
-                url,
-                title,
-                getattr(locked, "country", None),
-            ))
-            hmac_key = os.environ.get("SCHOLARZONE_TOMBSTONE_HMAC_KEY")
-            if hmac_key:
-                digest = hmac.new(hmac_key.encode(), identity_src.encode(), hashlib.sha256).hexdigest()
-            else:
-                # Fallback: SHA-256 without key. Documented collision limitations apply.
-                digest = hashlib.sha256(identity_src.encode("utf-8")).hexdigest()
+                    ts = DeletedClosedScholarship(
 
-            if existing_ts is None:
+                        identity_digest=digest,
 
-                ts = DeletedClosedScholarship(
+                        reason_code="closed_perm_del",
 
-                    identity_digest=digest,
+                        policy_version="v1",
 
-                    reason_code="closed_perm_del",
+                    )
 
-                    policy_version="v1",
+                    db.add(ts)
 
-                )
+                    db.flush()
 
-                db.add(ts)
-
-                db.flush()
-
-                report.tombstones_created += 1
+                    report.tombstones_created += 1
 
 
 

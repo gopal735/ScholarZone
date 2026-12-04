@@ -194,9 +194,9 @@ def _verify_ledger_schema(db):
     # Column presence
     cols = {c["name"] for c in inspector.get_columns("purge_execution_ledger")}
 
-    required_cols = {"id","pr_number","merge_commit_sha","execution_key","manifest_sha256",
+    required_cols = {"id","pr_number","merge_commit_sha","execution_key","metadata_sha256",
 
-                     "manifest_schema_version","manifest_target_count","started_at","completed_at",
+                     "metadata_schema_version","closed_candidate_count","started_at","completed_at",
 
                      "execution_status","deleted_count","workflow_run_id","reference_date","audit_metadata"}
 
@@ -295,11 +295,11 @@ def _verify_metadata_artifact():
 
         _fail('trusted closed count mismatch')
 
-    trusted_schema = os.environ.get("EXPECTED_MANIFEST_SCHEMA_VERSION")
+    trusted_schema = os.environ.get("EXPECTED_METADATA_SCHEMA_VERSION")
 
     if not trusted_schema:
 
-        _fail('EXPECTED_MANIFEST_SCHEMA_VERSION not set')
+        _fail('EXPECTED_METADATA_SCHEMA_VERSION not set')
 
     if trusted_schema != schema_version:
 
@@ -320,15 +320,26 @@ def _verify_metadata_artifact():
 
         _fail('invalid reference date')
 
-    trusted_ref = os.environ.get("EXPECTED_MANIFEST_REFERENCE_DATE")
+    trusted_ref = os.environ.get("EXPECTED_REFERENCE_DATE")
 
     if not trusted_ref:
 
-        _fail('EXPECTED_MANIFEST_REFERENCE_DATE not set')
+        _fail('EXPECTED_REFERENCE_DATE not set')
 
     if trusted_ref != ref_date_str:
 
         _fail('trusted reference date mismatch')
+
+    # Lifecycle policy version
+    trusted_policy = os.environ.get("EXPECTED_LIFECYCLE_POLICY_VERSION")
+
+    if not trusted_policy:
+
+        _fail('EXPECTED_LIFECYCLE_POLICY_VERSION not set')
+
+    if trusted_policy != metadata.get("lifecycle_policy_version"):
+
+        _fail('trusted lifecycle policy version mismatch')
 
     # MERGE_COMMIT_SHA validation
     merge_sha_env = os.environ.get("MERGE_COMMIT_SHA", "")
@@ -418,8 +429,8 @@ def main():
             print('ALREADY_EXECUTED: Purge already executed for merge commit ' + merge_sha); sys.exit(2)
 
         ledger = PurgeExecutionLedger(pr_number=107, merge_commit_sha=merge_sha, execution_key=execution_key,
-            manifest_sha256=metadata.get('metadata_hash'), manifest_schema_version=metadata.get('schema_version'),
-            manifest_target_count=metadata.get('closed_candidate_count'),
+            metadata_sha256=metadata.get('metadata_hash'), metadata_schema_version=metadata.get('schema_version'),
+            closed_candidate_count=metadata.get('closed_candidate_count'),
             execution_status='started', workflow_run_id=os.environ.get('GITHUB_RUN_ID'), reference_date=ref_date_str)
 
         db.add(ledger); db.flush()

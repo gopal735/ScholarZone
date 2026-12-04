@@ -438,6 +438,12 @@ jobs:
       env:
         REFERENCE_DATE: ${{ github.event.inputs.reference_date }}
       run: python .github/scripts/generate_metadata.py
+    - name: Upload Metadata Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: deletion-metadata
+        path: artifacts/deletion_metadata.json
+        retention-days: 7
   validate-metadata:
     name: Validate Metadata Stability
     needs:

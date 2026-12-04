@@ -146,6 +146,9 @@ def check_scripts_no_payload() -> Tuple[List[str], List[str]]:
     ]
 
     for script_file in scripts_dir.glob("*.py"):
+        # Skip the auditor itself to avoid self-triggering
+        if script_file.name == "gate4_no_backup_compliance.py":
+            continue
         try:
             content = script_file.read_text(encoding="utf-8")
             for pattern, desc in payload_patterns:
