@@ -336,7 +336,10 @@ class TestDryRunIssuesNoDestructiveStatement:
             "saved_scholarships", "application_records",
             "scholarship_supervisor_coverage", "scholarship_professor_links",
             "supervisor_source_evidence", "professor_outreach_records",
-            "official_contacts", "scholarship_evidence", "study_plans", "study_plan_tasks",
+            "official_contacts", "scholarship_evidence",
+            "scholarship_institution_relationships", "faculty_directory_research",
+            "study_plans", "study_plan_tasks",
+            "scholarship_supervisor_applicability",
         }, sorted(tables_read)
 
     def test_bounded_statement_count(self, session, statements):
