@@ -90,6 +90,9 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             research_areas JSON NOT NULL DEFAULT '[]',
             research_keywords JSON NOT NULL DEFAULT '[]',
             profile_status VARCHAR(32) NOT NULL DEFAULT 'active',
+            entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN',
+            entity_type_evidence TEXT,
+            entity_type_classified_at TIMESTAMPTZ,
             last_verified_at TIMESTAMPTZ,
             next_verification_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -110,6 +113,9 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             research_areas JSON NOT NULL DEFAULT '[]',
             research_keywords JSON NOT NULL DEFAULT '[]',
             profile_status VARCHAR(32) NOT NULL DEFAULT 'active',
+            entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN',
+            entity_type_evidence TEXT,
+            entity_type_classified_at DATETIME,
             last_verified_at DATETIME,
             next_verification_at DATETIME,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -217,7 +223,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
         "postgresql": """
             id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
             user_id INTEGER NOT NULL REFERENCES users(id),
-            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            scholarship_id INTEGER REFERENCES scholarships(id),
             professor_id INTEGER NOT NULL REFERENCES professor_profiles(id),
             application_id INTEGER,
             status VARCHAR(24) NOT NULL DEFAULT 'not_contacted',
@@ -240,7 +246,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
         "sqlite": """
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL REFERENCES users(id),
-            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            scholarship_id INTEGER REFERENCES scholarships(id),
             professor_id INTEGER NOT NULL REFERENCES professor_profiles(id),
             application_id INTEGER,
             status VARCHAR(24) NOT NULL DEFAULT 'not_contacted',
@@ -307,6 +313,132 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             CONSTRAINT uq_official_contact_scholarship_url UNIQUE (scholarship_id, official_contact_url)
         """,
     },
+    "institutions": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            official_name VARCHAR(255) NOT NULL,
+            country VARCHAR(120),
+            official_domain VARCHAR(255) NOT NULL,
+            canonical_url VARCHAR(2048),
+            verification_status VARCHAR(32) NOT NULL DEFAULT 'unverified',
+            source_evidence JSON NOT NULL DEFAULT '[]',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_institution_official_domain UNIQUE (official_domain)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            official_name VARCHAR(255) NOT NULL,
+            country VARCHAR(120),
+            official_domain VARCHAR(255) NOT NULL,
+            canonical_url VARCHAR(2048),
+            verification_status VARCHAR(32) NOT NULL DEFAULT 'unverified',
+            source_evidence JSON NOT NULL DEFAULT '[]',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_institution_official_domain UNIQUE (official_domain)
+        """,
+    },
+    "scholarship_institution_relationships": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            institution_id INTEGER REFERENCES institutions(id),
+            relationship_type VARCHAR(40) NOT NULL,
+            relationship_status VARCHAR(32) NOT NULL DEFAULT 'unresolved',
+            evidence_source_url VARCHAR(2048),
+            evidence_source_type VARCHAR(32),
+            evidence_summary TEXT,
+            resolved_at TIMESTAMPTZ,
+            confidence INTEGER,
+            is_current BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_scholarship_institution_relationship UNIQUE (scholarship_id, institution_id, relationship_type)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            institution_id INTEGER REFERENCES institutions(id),
+            relationship_type VARCHAR(40) NOT NULL,
+            relationship_status VARCHAR(32) NOT NULL DEFAULT 'unresolved',
+            evidence_source_url VARCHAR(2048),
+            evidence_source_type VARCHAR(32),
+            evidence_summary TEXT,
+            resolved_at DATETIME,
+            confidence INTEGER,
+            is_current BOOLEAN NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_scholarship_institution_relationship UNIQUE (scholarship_id, institution_id, relationship_type)
+        """,
+    },
+    "institution_sources": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            institution_id INTEGER NOT NULL REFERENCES institutions(id),
+            source_url VARCHAR(2048) NOT NULL,
+            source_category VARCHAR(40) NOT NULL DEFAULT 'official_source',
+            department_or_faculty VARCHAR(255),
+            retrieval_status VARCHAR(32) NOT NULL DEFAULT 'not_fetched',
+            last_fetched_at TIMESTAMPTZ,
+            last_verified_at TIMESTAMPTZ,
+            content_fingerprint VARCHAR(64),
+            freshness_state VARCHAR(32) NOT NULL DEFAULT 'unknown',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_institution_source_url UNIQUE (institution_id, source_url)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            institution_id INTEGER NOT NULL REFERENCES institutions(id),
+            source_url VARCHAR(2048) NOT NULL,
+            source_category VARCHAR(40) NOT NULL DEFAULT 'official_source',
+            department_or_faculty VARCHAR(255),
+            retrieval_status VARCHAR(32) NOT NULL DEFAULT 'not_fetched',
+            last_fetched_at DATETIME,
+            last_verified_at DATETIME,
+            content_fingerprint VARCHAR(64),
+            freshness_state VARCHAR(32) NOT NULL DEFAULT 'unknown',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_institution_source_url UNIQUE (institution_id, source_url)
+        """,
+    },
+    "faculty_directory_research": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            institution_id INTEGER REFERENCES institutions(id),
+            scholarship_id INTEGER REFERENCES scholarships(id),
+            research_attempt_id VARCHAR(64),
+            source_urls_examined JSON NOT NULL DEFAULT '[]',
+            sources_fetched INTEGER NOT NULL DEFAULT 0,
+            sources_parsed INTEGER NOT NULL DEFAULT 0,
+            candidates_extracted INTEGER NOT NULL DEFAULT 0,
+            candidates_accepted INTEGER NOT NULL DEFAULT 0,
+            candidates_rejected INTEGER NOT NULL DEFAULT 0,
+            failure_reason TEXT,
+            completion_status VARCHAR(40) NOT NULL DEFAULT 'directory_not_searched',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            institution_id INTEGER REFERENCES institutions(id),
+            scholarship_id INTEGER REFERENCES scholarships(id),
+            research_attempt_id VARCHAR(64),
+            source_urls_examined JSON NOT NULL DEFAULT '[]',
+            sources_fetched INTEGER NOT NULL DEFAULT 0,
+            sources_parsed INTEGER NOT NULL DEFAULT 0,
+            candidates_extracted INTEGER NOT NULL DEFAULT 0,
+            candidates_accepted INTEGER NOT NULL DEFAULT 0,
+            candidates_rejected INTEGER NOT NULL DEFAULT 0,
+            failure_reason TEXT,
+            completion_status VARCHAR(40) NOT NULL DEFAULT 'directory_not_searched',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        """,
+    },
     "study_plans": {
         "postgresql": """
             id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
@@ -367,7 +499,62 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             CONSTRAINT uq_study_plan_task_plan_position UNIQUE (plan_id, position)
         """,
     },
+    "scholarship_supervisor_applicability": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            applicability_status VARCHAR(32) NOT NULL DEFAULT 'APPLICABILITY_UNKNOWN',
+            source_url VARCHAR(2048),
+            policy_evidence TEXT,
+            retrieval_timestamp TIMESTAMPTZ,
+            classification_method VARCHAR(64),
+            reviewer_status VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            confidence INTEGER,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_supervisor_applicability_scholarship UNIQUE (scholarship_id)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            applicability_status VARCHAR(32) NOT NULL DEFAULT 'APPLICABILITY_UNKNOWN',
+            source_url VARCHAR(2048),
+            policy_evidence TEXT,
+            retrieval_timestamp DATETIME,
+            classification_method VARCHAR(64),
+            reviewer_status VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            confidence INTEGER,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_supervisor_applicability_scholarship UNIQUE (scholarship_id)
+        """,
+    },
+    "professor_profile_entity_audit": {
+        "postgresql": """
+            id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            professor_profile_id INTEGER NOT NULL REFERENCES professor_profiles(id),
+            previous_entity_type VARCHAR(40),
+            new_entity_type VARCHAR(40) NOT NULL,
+            evidence TEXT,
+            reason TEXT,
+            classified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            processing_version VARCHAR(64),
+            reviewer_or_process VARCHAR(128)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            professor_profile_id INTEGER NOT NULL REFERENCES professor_profiles(id),
+            previous_entity_type VARCHAR(40),
+            new_entity_type VARCHAR(40) NOT NULL,
+            evidence TEXT,
+            reason TEXT,
+            classified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            processing_version VARCHAR(64),
+            reviewer_or_process VARCHAR(128)
+        """,
+    },
 }
+
 
 #: Index definitions as ``name ON table (columns)``, without the CREATE prefix.
 #: migrate_schema.py splits on " ON " to recover the index name when it decides
@@ -386,6 +573,7 @@ NEW_TABLE_INDEXES: dict[str, list[str]] = {
         "ix_professor_institution_department ON professor_profiles (institution_name, department_name)",
         "ix_professor_canonical_name ON professor_profiles (canonical_name)",
         "ix_professor_profile_status ON professor_profiles (profile_status)",
+        "ix_professor_entity_type ON professor_profiles (entity_type)",
         "ix_professor_next_verification_at ON professor_profiles (next_verification_at)",
     ],
     "scholarship_professor_links": [
@@ -408,6 +596,13 @@ NEW_TABLE_INDEXES: dict[str, list[str]] = {
         "ix_outreach_professor_id ON professor_outreach_records (professor_id)",
         "ix_outreach_scholarship_id ON professor_outreach_records (scholarship_id)",
     ],
+    "scholarship_supervisor_applicability": [
+        "ix_supervisor_applicability_status ON scholarship_supervisor_applicability (applicability_status)",
+        "ix_supervisor_applicability_scholarship_id ON scholarship_supervisor_applicability (scholarship_id)",
+    ],
+    "professor_profile_entity_audit": [
+        "ix_prof_profile_entity_audit_profile ON professor_profile_entity_audit (professor_profile_id)",
+    ],
     "official_contacts": [
         "ix_official_contacts_scholarship_id ON official_contacts (scholarship_id)",
         "ix_official_contacts_institution ON official_contacts (institution_name)",
@@ -419,7 +614,29 @@ NEW_TABLE_INDEXES: dict[str, list[str]] = {
     "study_plan_tasks": [
         "ix_study_plan_tasks_plan_status ON study_plan_tasks (plan_id, status)",
     ],
+    "institutions": [
+        "ix_institution_country ON institutions (country)",
+        "ix_institution_verification_status ON institutions (verification_status)",
+        "ix_institution_name ON institutions (official_name)",
+    ],
+    "scholarship_institution_relationships": [
+        "ix_sir_scholarship_id ON scholarship_institution_relationships (scholarship_id)",
+        "ix_sir_institution_id ON scholarship_institution_relationships (institution_id)",
+        "ix_sir_relationship_type ON scholarship_institution_relationships (relationship_type)",
+        "ix_sir_relationship_status ON scholarship_institution_relationships (relationship_status)",
+    ],
+    "institution_sources": [
+        "ix_institution_source_institution_id ON institution_sources (institution_id)",
+        "ix_institution_source_category ON institution_sources (source_category)",
+        "ix_institution_source_retrieval_status ON institution_sources (retrieval_status)",
+    ],
+    "faculty_directory_research": [
+        "ix_fdr_institution_id ON faculty_directory_research (institution_id)",
+        "ix_fdr_scholarship_id ON faculty_directory_research (scholarship_id)",
+        "ix_fdr_completion_status ON faculty_directory_research (completion_status)",
+    ],
 }
+
 
 #: Every table this feature introduces. Used by the post-apply validation so a
 #: missing table is a startup failure with a named object rather than a 500 on

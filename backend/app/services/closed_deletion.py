@@ -40,6 +40,7 @@ from typing import List, Optional
 from sqlalchemy import delete, select, func, or_, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
+import os
 
 
 
@@ -96,6 +97,59 @@ logger = logging.getLogger(__name__)
 
 
 TOMBSTONE_TABLE = "deleted_closed_scholarships"
+
+DEFAULT_STAGE2_LOCK_TIMEOUT_MS = 5000
+DEFAULT_STAGE2_STATEMENT_TIMEOUT_MS = 30000
+
+
+def _stage2_lock_timeout_ms() -> int:
+    raw = os.environ.get("SCHOLARZONE_STAGE2_LOCK_TIMEOUT_MS")
+    if raw is None or raw.strip() == "":
+        return DEFAULT_STAGE2_LOCK_TIMEOUT_MS
+    try:
+        value = int(raw.strip())
+    except Exception as e:
+        raise ValueError("SCHOLARZONE_STAGE2_LOCK_TIMEOUT_MS must be an integer milliseconds value") from e
+    if value < 1 or value > 300000:
+        raise ValueError("SCHOLARZONE_STAGE2_LOCK_TIMEOUT_MS must be between 1 and 300000")
+    return value
+
+
+def _stage2_statement_timeout_ms() -> int:
+    raw = os.environ.get("SCHOLARZONE_STAGE2_STATEMENT_TIMEOUT_MS")
+    if raw is None or raw.strip() == "":
+        return DEFAULT_STAGE2_STATEMENT_TIMEOUT_MS
+    try:
+        value = int(raw.strip())
+    except Exception as e:
+        raise ValueError("SCHOLARZONE_STAGE2_STATEMENT_TIMEOUT_MS must be an integer milliseconds value") from e
+    if value < 1 or value > 900000:
+        raise ValueError("SCHOLARZONE_STAGE2_STATEMENT_TIMEOUT_MS must be between 1 and 900000")
+    return value
+
+
+def _acquire_stage2_lock(db: Session) -> None:
+    """Acquire the Stage 2 scope lock with bounded local timeouts.
+
+    Uses PostgreSQL transaction-local settings (SET LOCAL) so no session/role
+    defaults are changed. Failure must leave no partial Stage 2 work; callers
+    roll back the transaction.
+    """
+    try:
+        bind = db.get_bind()
+    except Exception:
+        return
+    if getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+        return
+    lock_ms = _stage2_lock_timeout_ms()
+    stmt_ms = _stage2_statement_timeout_ms()
+    if stmt_ms < lock_ms:
+        raise ValueError("SCHOLARZONE_STAGE2_STATEMENT_TIMEOUT_MS must be >= SCHOLARZONE_STAGE2_LOCK_TIMEOUT_MS")
+    # Transaction-local: automatically reset at commit/rollback.
+    # Use set_config(..., true) because SET LOCAL does not accept bind parameters.
+    db.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": f"{lock_ms}ms"})
+    db.execute(text("SELECT set_config('statement_timeout', :v, true)"), {"v": f"{stmt_ms}ms"})
+    db.execute(text("LOCK TABLE scholarships IN SHARE ROW EXCLUSIVE MODE"))
 
 def _dependency_fingerprint_data(db: Session, scholarship_id: int) -> dict:
     """Return a deterministic, canonical snapshot of every dependency row.
@@ -160,6 +214,24 @@ def _dependency_fingerprint_data(db: Session, scholarship_id: int) -> dict:
             key=lambda r: str(r.get("id")),
         ),
     }
+    # additional FK holders (may exist in schema)
+    try:
+        from ..models_supervisor import ScholarshipInstitutionRelationship, FacultyDirectoryResearch
+        for _m, _k in ((ScholarshipInstitutionRelationship, "scholarship_institution_relationships"), (FacultyDirectoryResearch, "faculty_directory_research")):
+            _cols = [c.key for c in sa_inspect(_m).columns]
+            data[_k] = sorted([
+                {c: getattr(row, c, None) for c in _cols}
+                for row in db.execute(select(_m).where(_m.scholarship_id == scholarship_id)).scalars()
+            ], key=lambda r: str(r.get("id")))
+    except Exception:
+        data.setdefault("scholarship_institution_relationships", [])
+        data.setdefault("faculty_directory_research", [])
+    try:
+        data["scholarship_supervisor_applicability"] = [dict(r._mapping) for r in db.execute(text(
+            "SELECT * FROM scholarship_supervisor_applicability WHERE scholarship_id = :sid ORDER BY id"
+        ), {"sid": scholarship_id}).fetchall()]
+    except Exception:
+        data["scholarship_supervisor_applicability"] = []
     return data
 
 
@@ -184,6 +256,16 @@ def _lock_dependents(db: Session, scholarship_id: int) -> None:
     db.execute(select(ScholarshipProfessorLink).where(ScholarshipProfessorLink.scholarship_id == scholarship_id).with_for_update())
     db.execute(select(StudyPlan).where(StudyPlan.scholarship_id == scholarship_id).with_for_update())
     db.execute(select(StudyPlanTask).where(StudyPlanTask.related_scholarship_id == scholarship_id).with_for_update())
+    try:
+        from ..models_supervisor import ScholarshipInstitutionRelationship, FacultyDirectoryResearch
+        db.execute(select(ScholarshipInstitutionRelationship).where(ScholarshipInstitutionRelationship.scholarship_id == scholarship_id).with_for_update())
+        db.execute(select(FacultyDirectoryResearch).where(FacultyDirectoryResearch.scholarship_id == scholarship_id).with_for_update())
+    except Exception:
+        pass
+    try:
+        db.execute(text("SELECT id FROM scholarship_supervisor_applicability WHERE scholarship_id = :sid FOR UPDATE"), {"sid": scholarship_id})
+    except Exception:
+        pass
     link_ids = _link_ids_for_scholarship(db, scholarship_id)
     if link_ids:
         db.execute(
@@ -215,6 +297,9 @@ def _unknown_fks_after_lock(db: Session) -> list[dict]:
             "scholarship_evidence_archive",
             "study_plans",
             "study_plan_tasks",
+            "scholarship_supervisor_applicability",
+            "scholarship_institution_relationships",
+            "faculty_directory_research",
         )
     }
     return [dict(r) for r in rows if (r["schema_name"], r["table_name"]) not in known]
@@ -873,17 +958,19 @@ def _resolve_deadline_date(scholarship) -> Optional[date]:
 
 
 
-def get_effective_lifecycle_status(scholarship, reference_date=None) -> str:
+def get_effective_lifecycle_status(scholarship, reference_date) -> str:
 
     if reference_date is None:
 
-        reference_date = datetime.now(timezone.utc)
+        raise ValueError("reference_date is required; implicit current date is not allowed")
 
     ref_date = _normalize_date(reference_date)
 
     if ref_date is None:
 
-        ref_date = reference_date if isinstance(reference_date, date) else datetime.now(timezone.utc).date()
+        ref_date = reference_date
+    if not isinstance(ref_date, date):
+        raise ValueError("reference_date must be a date or datetime; implicit current date is not allowed")
 
 
 
@@ -951,7 +1038,11 @@ def get_effective_lifecycle_status(scholarship, reference_date=None) -> str:
 
 
 
-def identify_closed_scholarships(db: Session, reference_date=None) -> List[Scholarship]:
+def identify_closed_scholarships(db: Session, reference_date) -> List[Scholarship]:
+
+    if reference_date is None:
+
+        raise ValueError("reference_date is required; implicit current date is not allowed")
 
     scholarships = db.execute(select(Scholarship)).scalars().all()
 
@@ -1133,7 +1224,11 @@ def audit_dependencies(db: Session, scholarship_id: int) -> dict:
 
 
 
-def build_deletion_manifest(db: Session, reference_date=None) -> List[ClosedScholarshipManifest]:
+def build_deletion_manifest(db: Session, reference_date) -> List[ClosedScholarshipManifest]:
+
+    if reference_date is None:
+
+        raise ValueError("reference_date is required; implicit current date is not allowed")
 
     closed = identify_closed_scholarships(db, reference_date)
 
@@ -1283,6 +1378,10 @@ def execute_deletion(
     execution_id: Optional[str] = None,
 ) -> DeletionReport:
 
+    if reference_date is None:
+
+        raise ValueError("reference_date is required; implicit current date is not allowed")
+
     report = DeletionReport(
 
         dry_run=dry_run,
@@ -1330,6 +1429,7 @@ def execute_deletion(
 
 
     if not dry_run and manifest and _target_environment(db) == "local_sqlite":
+        protected_only = True
         for entry in manifest:
             row = db.execute(select(Scholarship).where(Scholarship.id == entry.scholarship_id)).scalars().first()
             if row is not None and bool(getattr(row, "deletion_protected", False)):
@@ -1337,9 +1437,37 @@ def execute_deletion(
                 report.skipped.append(entry.scholarship_id)
                 report.skipped_scholarships.append(entry.scholarship_id)
                 continue
+            protected_only = False
             report.errors.append("Live deletion is not supported on SQLite: PostgreSQL row locking is required")
             report.completed_at = datetime.now(timezone.utc).isoformat()
             return report
+        if protected_only:
+            report.completed_at = datetime.now(timezone.utc).isoformat()
+            return report
+        report.errors.append("Live deletion is not supported on SQLite: PostgreSQL row locking is required")
+        report.completed_at = datetime.now(timezone.utc).isoformat()
+        return report
+
+    # Stage 2 independent live scope revalidation (highest priority).
+    # Acquire concurrency protection before revalidation so the canonical CLOSED
+    # universe cannot change between validation and deletion. SHARE ROW EXCLUSIVE
+    # on scholarships blocks concurrent INSERT/UPDATE/DELETE (ROW EXCLUSIVE)
+    # while allowing reads; it is self-exclusive, serializing Stage 2 runs.
+    # This is transaction-scoped and released on commit/rollback.
+    try:
+        _acquire_stage2_lock(db)
+    except Exception as e:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        report.errors.append("Stage 2 lock acquisition failed: %s" % e)
+        report.completed_at = datetime.now(timezone.utc).isoformat()
+        return report
+
+    drift = revalidate_stage2_scope(db, manifest, reference_date)
+    if drift:
+        report.errors.extend(drift)
         report.completed_at = datetime.now(timezone.utc).isoformat()
         return report
 
@@ -1553,13 +1681,15 @@ def execute_deletion(
             unknown_fks = _unknown_fks_after_lock(db)
 
             if unknown_fks:
-
-                report.errors.extend([f"Unknown FK dependency on scholarships: {fk}" for fk in unknown_fks])
+                # Format each FK clearly to avoid pytest truncation issues
+                for fk in unknown_fks:
+                    report.errors.append(
+                        f"Unknown FK dependency on scholarships: "
+                        f"schema={fk['schema_name']}, table={fk['table_name']}, constraint={fk['constraint_name']}"
+                    )
 
                 report.skipped_scholarship_ids.append(sid)
-
                 report.skipped.append(sid)
-
                 report.skipped_scholarships.append(sid)
 
                 continue
@@ -1740,6 +1870,18 @@ def execute_deletion(
                 .values(related_scholarship_id=None)
             )
 
+            # additional FK holders present in some schemas
+            try:
+                from ..models_supervisor import ScholarshipInstitutionRelationship, FacultyDirectoryResearch
+                db.execute(delete(ScholarshipInstitutionRelationship).where(ScholarshipInstitutionRelationship.scholarship_id == sid))
+                db.execute(delete(FacultyDirectoryResearch).where(FacultyDirectoryResearch.scholarship_id == sid))
+            except Exception:
+                pass
+            try:
+                db.execute(text("DELETE FROM scholarship_supervisor_applicability WHERE scholarship_id = :sid"), {"sid": sid})
+            except Exception:
+                pass
+
             # tombstone (idempotent)
 
             url = getattr(locked, "official_source_url", None)
@@ -1844,8 +1986,8 @@ def execute_deletion(
 
 
 
-def save_manifest(manifest: List[ClosedScholarshipManifest], output_path: str) -> None:
-    save_deletion_manifest(manifest, output_path)
+def save_manifest(manifest: List[ClosedScholarshipManifest], output_path: str, **kwargs) -> str:
+    return save_deletion_manifest(manifest, output_path, **kwargs)
 
 
 
@@ -1915,8 +2057,11 @@ _REQUIRED_ENTRY_FIELDS = (
 
 
 def save_deletion_manifest(manifest: List[ClosedScholarshipManifest], output_path: str,
-                           metadata_path: Optional[str] = None) -> str:
-    """Serialize the manifest with canonical deterministic digest and metadata."""
+                            metadata_path: Optional[str] = None,
+                            reference_date=None,
+                            db: Optional[Session] = None,
+                            sidecar: Optional[dict] = None) -> str:
+    """Serialize the manifest with canonical deterministic digest and sidecar metadata."""
     data = [
         {
             "scholarship_id": m.scholarship_id,
@@ -1944,12 +2089,69 @@ def save_deletion_manifest(manifest: List[ClosedScholarshipManifest], output_pat
     digest = hashlib.sha256(Path(output_path).read_bytes()).hexdigest()
     if metadata_path is None:
         metadata_path = output_path + ".metadata.json"
-    Path(metadata_path).write_text(json.dumps({
+
+    ref_str = None
+    if reference_date is not None:
+        ref_str = getattr(reference_date, "isoformat", lambda: str(reference_date))()
+
+    sidecar_data = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "manifest_hash": digest,
+        "manifest_digest": digest,
         "manifest_target_count": len(data),
         "generated_at": datetime.now(timezone.utc).isoformat(),
-    }, indent=2), encoding="utf-8")
+        "reference_date": ref_str,
+    }
+
+    # database identity
+    db_ident = None
+    if db is not None:
+        try:
+            db_ident = get_database_identity(db)
+        except Exception:
+            db_ident = None
+    if db_ident is not None:
+        sidecar_data["database_identity"] = db_ident
+
+    # candidate / canonical / protected / blocked sets
+    canonical_ids = None
+    protected_ids = None
+    if db is not None and reference_date is not None:
+        try:
+            closed = identify_closed_scholarships(db, reference_date)
+            canonical_ids = sorted(s.id for s in closed)
+            protected_ids = sorted(s.id for s in closed if bool(getattr(s, "deletion_protected", False)))
+        except Exception:
+            canonical_ids = None
+            protected_ids = None
+    manifest_ids = [m.scholarship_id for m in manifest]
+    sidecar_data["candidate_ids"] = sorted(manifest_ids)
+    if canonical_ids is not None:
+        sidecar_data["canonical_closed_ids"] = canonical_ids
+    if protected_ids is not None:
+        sidecar_data["protected_closed_ids"] = protected_ids
+    if canonical_ids is not None and protected_ids is not None:
+        manifest_set = set(manifest_ids)
+        protected_set = set(protected_ids)
+        canonical_set = set(canonical_ids)
+        other_blocked = sorted(canonical_set - protected_set - manifest_set)
+        sidecar_data["dependency_blocked_ids"] = []
+        sidecar_data["other_blocked_ids"] = other_blocked
+        blocker_reasons = {}
+        for sid in protected_ids:
+            blocker_reasons[str(sid)] = "deletion_protected"
+        for sid in other_blocked:
+            blocker_reasons[str(sid)] = "not_approved_for_deletion"
+        sidecar_data["blocker_reasons"] = blocker_reasons
+
+    if sidecar:
+        sidecar_data.update(sidecar)
+
+    sidecar_data["sidecar_hash"] = hashlib.sha256(
+        json.dumps(sidecar_data, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+
+    Path(metadata_path).write_text(json.dumps(sidecar_data, indent=2), encoding="utf-8")
     return digest
 
 
@@ -1976,11 +2178,15 @@ def _validate_manifest_entry(entry: dict) -> None:
 
 
 def load_deletion_manifest(output_path: str, metadata_path: Optional[str] = None,
-                           verify_digest: bool = True) -> List[ClosedScholarshipManifest]:
+                            verify_digest: bool = True,
+                            expected_reference_date=None,
+                            expected_database_identity=None) -> List[ClosedScholarshipManifest]:
     """Load and strictly validate a saved deletion manifest.
 
     Fail closed: corrupted JSON, missing fields, unsupported schema versions,
     digest mismatch, or unparseable dates raise and never return a partial manifest.
+    Sidecar metadata (reference date, database identity, candidate/blocker sets)
+    is verified when present or explicitly expected.
     """
     raw_bytes = Path(output_path).read_bytes()
     raw = raw_bytes.decode("utf-8")
@@ -1990,15 +2196,111 @@ def load_deletion_manifest(output_path: str, metadata_path: Optional[str] = None
 
     if metadata_path is None:
         metadata_path = output_path + ".metadata.json"
-    metadata = json.loads(Path(metadata_path).read_text(encoding="utf-8"))
+    try:
+        metadata = json.loads(Path(metadata_path).read_text(encoding="utf-8"))
+    except Exception as e:
+        raise ValueError(f"Sidecar metadata missing or corrupt: {e}")
+    if not isinstance(metadata, dict):
+        raise ValueError("Sidecar metadata must be a JSON object")
+
     if metadata.get("schema_version") != MANIFEST_SCHEMA_VERSION:
         raise ValueError(f"Unsupported manifest schema version: {metadata.get('schema_version')!r}")
     if verify_digest:
         actual = hashlib.sha256(raw_bytes).hexdigest()
         if actual != metadata.get("manifest_hash"):
             raise ValueError("Manifest digest mismatch")
+        if metadata.get("manifest_digest") is not None and metadata.get("manifest_digest") != actual:
+            raise ValueError("Manifest digest mismatch")
     if metadata.get("manifest_target_count") != len(data):
         raise ValueError("Manifest target count mismatch")
+
+    # Reference date binding
+    sidecar_ref = metadata.get("reference_date")
+    if not sidecar_ref:
+        raise ValueError("Sidecar missing reference_date")
+    if expected_reference_date is not None:
+        exp = expected_reference_date
+        exp_str = getattr(exp, "isoformat", lambda: str(exp))()
+        if str(sidecar_ref) != str(exp_str):
+            raise ValueError("Reference date mismatch")
+
+    # Database identity binding
+    sidecar_db = metadata.get("database_identity")
+    if expected_database_identity is not None:
+        if sidecar_db != expected_database_identity:
+            raise ValueError("Database identity mismatch")
+    if sidecar_db is not None and not isinstance(sidecar_db, dict):
+        raise ValueError("Invalid database_identity in sidecar")
+
+    # Candidate / canonical / protected / blocked set integrity
+    def _as_int_list(v, name):
+        if v is None:
+            return None
+        if not isinstance(v, list):
+            raise ValueError(f"{name} must be a list")
+        out = []
+        for x in v:
+            if isinstance(x, bool) or not isinstance(x, int):
+                raise ValueError(f"{name} must contain integers")
+            out.append(x)
+        return out
+
+    candidate_ids = _as_int_list(metadata.get("candidate_ids"), "candidate_ids")
+    canonical_ids = _as_int_list(metadata.get("canonical_closed_ids"), "canonical_closed_ids")
+    protected_ids = _as_int_list(metadata.get("protected_closed_ids"), "protected_closed_ids")
+    dep_blocked = _as_int_list(metadata.get("dependency_blocked_ids"), "dependency_blocked_ids")
+    other_blocked = _as_int_list(metadata.get("other_blocked_ids"), "other_blocked_ids")
+    blocker_reasons = metadata.get("blocker_reasons")
+    if blocker_reasons is not None and not isinstance(blocker_reasons, dict):
+        raise ValueError("blocker_reasons must be an object")
+
+    # duplicate check
+    for name, lst in (("candidate_ids", candidate_ids), ("canonical_closed_ids", canonical_ids),
+                      ("protected_closed_ids", protected_ids)):
+        if lst is not None and len(lst) != len(set(lst)):
+            raise ValueError(f"Duplicate IDs in {name}")
+
+    # overlap checks
+    if candidate_ids is not None and protected_ids is not None:
+        if set(candidate_ids) & set(protected_ids):
+            raise ValueError("Candidate/protected ID overlap")
+    if candidate_ids is not None and dep_blocked is not None:
+        if set(candidate_ids) & set(dep_blocked):
+            raise ValueError("Candidate/dependency-blocked ID overlap")
+    if candidate_ids is not None and other_blocked is not None:
+        if set(candidate_ids) & set(other_blocked):
+            raise ValueError("Candidate/other-blocked ID overlap")
+
+    # canonical superset of candidate+protected+blocked
+    if canonical_ids is not None:
+        union = set()
+        if candidate_ids is not None:
+            union |= set(candidate_ids)
+        if protected_ids is not None:
+            union |= set(protected_ids)
+        if dep_blocked is not None:
+            union |= set(dep_blocked)
+        if other_blocked is not None:
+            union |= set(other_blocked)
+        if not union.issubset(set(canonical_ids)):
+            raise ValueError("Canonical closed IDs do not cover candidate/protected/blocked sets")
+
+    # blocker reasons keys match blocked ids
+    if blocker_reasons is not None:
+        blocked_union = set()
+        if dep_blocked is not None:
+            blocked_union |= set(dep_blocked)
+        if other_blocked is not None:
+            blocked_union |= set(other_blocked)
+        if protected_ids is not None:
+            blocked_union |= set(protected_ids)
+        for k in blocker_reasons.keys():
+            try:
+                ki = int(k)
+            except (ValueError, TypeError):
+                raise ValueError("blocker_reasons keys must be integer IDs")
+            if ki not in blocked_union and blocked_union:
+                raise ValueError("blocker_reasons contains unknown ID")
 
     out: List[ClosedScholarshipManifest] = []
     for entry in data:
@@ -2010,6 +2312,159 @@ def load_deletion_manifest(output_path: str, metadata_path: Optional[str] = None
     return out
 
 
+def get_database_identity(db):
+    """Return a stable identity snapshot for the connected database."""
+    try:
+        row = db.execute(text(
+            "SELECT current_database() AS db_name, current_user AS db_user, "
+            "current_setting('neon.project_id', true) AS project_id, "
+            "current_setting('neon.branch_id', true) AS branch_id, "
+            "current_setting('neon.branch_name', true) AS branch_name, "
+            "version() AS pg_version"
+        )).mappings().first()
+    except Exception:
+        row = None
+    if row is None:
+        bind = db.get_bind()
+        return {"dialect": getattr(bind.dialect, "name", "unknown"),
+                "database": getattr(getattr(bind, "url", None), "database", None)}
+    return {
+        "dialect": "postgresql",
+        "database": row.get("db_name"),
+        "user": row.get("db_user"),
+        "project_id": row.get("project_id"),
+        "branch_id": row.get("branch_id"),
+        "branch_name": row.get("branch_name"),
+        "server_version": row.get("pg_version"),
+    }
+
+
+def load_target_ids_from_stage1_manifest(output_path, metadata_path=None,
+                                         verify_digest=True,
+                                         expected_reference_date=None,
+                                         expected_database_identity=None):
+    """Load and validate a Stage 1 manifest, returning its target IDs.
+
+    Fail closed: any integrity or provenance mismatch raises.
+    """
+    manifest = load_deletion_manifest(
+        output_path, metadata_path=metadata_path, verify_digest=verify_digest,
+        expected_reference_date=expected_reference_date,
+        expected_database_identity=expected_database_identity,
+    )
+    ids = [m.scholarship_id for m in manifest]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Duplicate scholarship_id in Stage 1 manifest")
+    return ids
+
+
+def revalidate_stage2_scope(db, approved_manifest, reference_date):
+    """Independently rediscover the canonical CLOSED universe and compare to approved manifest.
+
+    Returns a list of drift error messages; empty list means no drift.
+    """
+    # Expire identity map so revalidation sees committed concurrent writes.
+    try:
+        db.expire_all()
+    except Exception:
+        pass
+    drift = []
+    if reference_date is None:
+        drift.append("Stage 2 revalidation: reference_date is required")
+        return drift
+    # Concurrency guard: serialize Stage 2 scope checks against concurrent
+    # scholarship inserts/updates/deletes. Transaction-scoped; no-op on SQLite.
+    try:
+        _acquire_stage2_lock(db)
+    except Exception as e:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        drift.append("Stage 2 revalidation: lock acquisition failed: %s" % e)
+        return drift
+    approved_ids = {m.scholarship_id for m in approved_manifest}
+    if len(approved_ids) != len(approved_manifest):
+        drift.append("Stage 2 revalidation: duplicate IDs in approved manifest")
+    try:
+        current_closed = identify_closed_scholarships(db, reference_date)
+    except Exception as e:
+        drift.append("Stage 2 revalidation: cannot identify closed scholarships: %s" % e)
+        return drift
+    current_closed_ids = {s.id for s in current_closed}
+    protected_ids = {s.id for s in current_closed if bool(getattr(s, "deletion_protected", False))}
+    candidate_ids = current_closed_ids - protected_ids
+
+    # Targets missing from DB: if they were already deleted (tombstoned) and
+    # no other scope change occurred, let per-entry skip handle it. A missing
+    # row with no tombstone is suspicious drift.
+    missing_from_db = set()
+    tombstoned_missing = set()
+    for m in approved_manifest:
+        row = db.execute(select(Scholarship).where(Scholarship.id == m.scholarship_id)).scalar_one_or_none()
+        if row is None:
+            missing_from_db.add(m.scholarship_id)
+            ts = None
+            try:
+                if m.official_source_url:
+                    ts = db.execute(select(DeletedClosedScholarship).where(
+                        DeletedClosedScholarship.official_source_url == m.official_source_url
+                    )).scalars().first()
+                if ts is None:
+                    ts = db.execute(select(DeletedClosedScholarship).where(
+                        DeletedClosedScholarship.title == m.title,
+                        DeletedClosedScholarship.country == m.country,
+                    )).scalars().first()
+                if ts is None and m.title:
+                    ts = db.execute(select(DeletedClosedScholarship).where(
+                        DeletedClosedScholarship.title == m.title,
+                    )).scalars().first()
+            except Exception:
+                ts = None
+            if ts is not None:
+                tombstoned_missing.add(m.scholarship_id)
+
+    new_closed = current_closed_ids - approved_ids
+    if new_closed:
+        drift.append("Stage 2 scope drift: new CLOSED scholarships appeared: %s" % sorted(new_closed))
+    missing_from_closed = approved_ids - current_closed_ids - tombstoned_missing
+    if missing_from_closed:
+        drift.append("Stage 2 scope drift: approved targets no longer CLOSED: %s" % sorted(missing_from_closed))
+    became_protected = approved_ids & protected_ids
+    if became_protected:
+        drift.append("Stage 2 scope drift: approved targets became protected: %s" % sorted(became_protected))
+    effective_approved = approved_ids - tombstoned_missing
+    effective_candidate = candidate_ids - tombstoned_missing
+    if effective_candidate != effective_approved:
+        added = effective_candidate - effective_approved
+        removed = effective_approved - effective_candidate
+        if added:
+            drift.append("Stage 2 scope drift: candidate set expanded: %s" % sorted(added))
+        if removed:
+            drift.append("Stage 2 scope drift: candidate set shrank: %s" % sorted(removed))
+    for m in approved_manifest:
+        if m.scholarship_id in tombstoned_missing:
+            continue
+        row = db.execute(select(Scholarship).where(Scholarship.id == m.scholarship_id)).scalar_one_or_none()
+        if row is None:
+            drift.append("Stage 2 scope drift: approved target disappeared before execution: %s" % m.scholarship_id)
+            continue
+        try:
+            if get_effective_lifecycle_status(row, reference_date) != "CLOSED":
+                drift.append("Stage 2 scope drift: approved target no longer CLOSED: %s" % m.scholarship_id)
+        except Exception as e:
+            drift.append("Stage 2 scope drift: cannot evaluate approved target %s: %s" % (m.scholarship_id, e))
+        if getattr(row, "status", None) != m.stored_status:
+            drift.append("Stage 2 scope drift: approved target stored status changed: %s" % m.scholarship_id)
+        if getattr(row, "title", None) != m.title or getattr(row, "country", None) != m.country:
+            drift.append("Stage 2 scope drift: approved target identity changed: %s" % m.scholarship_id)
+        if str(_resolve_deadline_date(row)) != str(m.deadline_date):
+            drift.append("Stage 2 scope drift: approved target deadline changed: %s" % m.scholarship_id)
+        if getattr(row, "official_source_url", None) != m.official_source_url:
+            drift.append("Stage 2 scope drift: approved target source URL changed: %s" % m.scholarship_id)
+        if bool(getattr(row, "deletion_protected", False)):
+            drift.append("Stage 2 scope drift: approved target became protected: %s" % m.scholarship_id)
+    return drift
 __all__ = [
 
     "ClosedScholarshipManifest",
@@ -2027,6 +2482,9 @@ __all__ = [
     "execute_deletion",
 
     "save_manifest",
+    "get_database_identity",
+    "load_target_ids_from_stage1_manifest",
+    "revalidate_stage2_scope",
 
     "save_report",
 
