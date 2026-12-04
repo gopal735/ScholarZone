@@ -432,6 +432,17 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
         connection.execute(text("ALTER TABLE study_plan_tasks ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_study_plan_tasks_plan_status ON study_plan_tasks (plan_id, status)"))
 
+        # Add entity_type columns to professor_profiles if missing
+        prof_cols = {column["name"] for column in inspect(connection).get_columns("professor_profiles")} if inspect(connection).has_table("professor_profiles") else set()
+        if "entity_type" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN'"))
+        if "entity_type_evidence" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS entity_type_evidence TEXT"))
+        if "entity_type_classified_at" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS entity_type_classified_at TIMESTAMPTZ"))
+        if "ix_professor_entity_type" not in {i["name"] for i in inspect(connection).get_indexes("professor_profiles")}:
+            connection.execute(text("CREATE INDEX IF NOT EXISTS ix_professor_entity_type ON professor_profiles (entity_type)"))
+
         # Dream AI Mentor 2.0 conversation persistence tables.
         connection.execute(text("""
             CREATE TABLE IF NOT EXISTS mentor_conversations (
@@ -1334,7 +1345,16 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
                 connection.execute(text(_stmt))
             except Exception:
                 pass
+        # Create supervisor tables first (includes professor_profiles)
         _create_supervisor_tables(connection)
+        # Then add entity_type columns to professor_profiles if missing
+        prof_cols = {c["name"] for c in inspect(connection).get_columns("professor_profiles")} if inspect(connection).has_table("professor_profiles") else set()
+        if "entity_type" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN'"))
+        if "entity_type_evidence" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type_evidence TEXT"))
+        if "entity_type_classified_at" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type_classified_at DATETIME"))
         # Same audit instrumentation as PostgreSQL, so a local or test database
         # exercises the identical trigger semantics rather than a stub.
         create_image_audit_schema(connection)

@@ -130,6 +130,12 @@ class ProfessorProfile(Base):
     #: One of ProfessorProfileStatus. Never hard-deleted; retirement keeps
     #: historical relationships and foreign keys resolvable.
     profile_status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    #: Faculty entity classification. Only REAL_PERSON_FACULTY may be surfaced as
+    #: faculty/supervisor. INSTITUTIONAL_RESOURCE, ADMINISTRATIVE_CONTACT, and
+    #: UNKNOWN are preserved but excluded from faculty metrics and UI.
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False, default="UNKNOWN")
+    entity_type_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entity_type_classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_verification_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -392,13 +398,193 @@ class OfficialContact(Base):
     )
 
 
+# ---------------------------------------------------------------------------
+# Institution resolution (institution-aware faculty discovery)
+# ---------------------------------------------------------------------------
+
+
+class Institution(Base):
+    """One academic institution, stored once and shared across scholarships."""
+
+    __tablename__ = "institutions"
+    __table_args__ = (
+        UniqueConstraint("official_domain", name="uq_institution_official_domain"),
+        Index("ix_institution_country", "country"),
+        Index("ix_institution_verification_status", "verification_status"),
+        Index("ix_institution_name", "official_name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    official_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    country: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    official_domain: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    canonical_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    verification_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unverified")
+    source_evidence: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ScholarshipInstitutionRelationship(Base):
+    """A scholarship's evidenced relationship to one institution."""
+
+    __tablename__ = "scholarship_institution_relationships"
+    __table_args__ = (
+        UniqueConstraint(
+            "scholarship_id",
+            "institution_id",
+            "relationship_type",
+            name="uq_scholarship_institution_relationship",
+        ),
+        Index("ix_sir_scholarship_id", "scholarship_id"),
+        Index("ix_sir_institution_id", "institution_id"),
+        Index("ix_sir_relationship_type", "relationship_type"),
+        Index("ix_sir_relationship_status", "relationship_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scholarship_id: Mapped[int] = mapped_column(Integer, ForeignKey("scholarships.id"), nullable=False)
+    institution_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("institutions.id"), nullable=True)
+    relationship_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    relationship_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unresolved")
+    evidence_source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    evidence_source_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    evidence_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confidence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class InstitutionSource(Base):
+    """One official source location discovered for an institution."""
+
+    __tablename__ = "institution_sources"
+    __table_args__ = (
+        UniqueConstraint("institution_id", "source_url", name="uq_institution_source_url"),
+        Index("ix_institution_source_institution_id", "institution_id"),
+        Index("ix_institution_source_category", "source_category"),
+        Index("ix_institution_source_retrieval_status", "retrieval_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    institution_id: Mapped[int] = mapped_column(Integer, ForeignKey("institutions.id"), nullable=False)
+    source_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    source_category: Mapped[str] = mapped_column(String(40), nullable=False, default="official_source")
+    department_or_faculty: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    retrieval_status: Mapped[str] = mapped_column(String(32), nullable=False, default="not_fetched")
+    last_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    content_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    freshness_state: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class FacultyDirectoryResearch(Base):
+    """Research attempt record for an institution's faculty directories."""
+
+    __tablename__ = "faculty_directory_research"
+    __table_args__ = (
+        Index("ix_fdr_institution_id", "institution_id"),
+        Index("ix_fdr_scholarship_id", "scholarship_id"),
+        Index("ix_fdr_completion_status", "completion_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    institution_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("institutions.id"), nullable=True)
+    scholarship_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("scholarships.id"), nullable=True)
+    research_attempt_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_urls_examined: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    sources_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sources_parsed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    candidates_extracted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    candidates_accepted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    candidates_rejected: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    completion_status: Mapped[str] = mapped_column(String(40), nullable=False, default="directory_not_searched")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ScholarshipSupervisorApplicability(Base):
+    __tablename__ = "scholarship_supervisor_applicability"
+    __table_args__ = (
+        UniqueConstraint("scholarship_id", name="uq_supervisor_applicability_scholarship"),
+        Index("ix_supervisor_applicability_status", "applicability_status"),
+        Index("ix_supervisor_applicability_scholarship_id", "scholarship_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scholarship_id: Mapped[int] = mapped_column(Integer, ForeignKey("scholarships.id"), nullable=False)
+    applicability_status: Mapped[str] = mapped_column(String(32), nullable=False, default="APPLICABILITY_UNKNOWN")
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    policy_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retrieval_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    classification_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewer_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unreviewed")
+    confidence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ProfessorProfileEntityAudit(Base):
+    """Audit trail for faculty entity-type classification decisions."""
+
+    __tablename__ = "professor_profile_entity_audit"
+    __table_args__ = (
+        Index("ix_prof_profile_entity_audit_profile", "professor_profile_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    professor_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("professor_profiles.id"), nullable=False
+    )
+    previous_entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    new_entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    classified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    processing_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewer_or_process: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
 __all__ = [
     "ContactTemplate",
+    "FacultyDirectoryResearch",
+    "Institution",
+    "InstitutionSource",
     "OfficialContact",
     "ProfessorAvailability",
     "ProfessorOutreachRecord",
     "ProfessorProfile",
+    "ProfessorProfileEntityAudit",
+    "ScholarshipInstitutionRelationship",
     "ScholarshipProfessorLink",
     "ScholarshipSupervisorCoverage",
+    "ScholarshipSupervisorApplicability",
     "SupervisorSourceEvidence",
 ]
