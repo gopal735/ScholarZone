@@ -140,6 +140,8 @@ jobs:
       EXPECTED_METADATA_HASH: ${{ inputs.metadata_hash }}
       EXPECTED_REFERENCE_DATE: ${{ inputs.reference_date }}
       MERGE_COMMIT_SHA: ${{ inputs.merge_commit_sha }}
+      SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY: ${{ secrets.SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY }}
+      SCHOLARZONE_TOMBSTONE_HMAC_KEY: ${{ secrets.SCHOLARZONE_TOMBSTONE_HMAC_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

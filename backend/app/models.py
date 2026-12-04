@@ -894,9 +894,9 @@ class DeletedClosedScholarship(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Keyed HMAC or digest of canonical identity tuple (legacy_id + official_source_url + title + country)
-    # The key must be provided via secure configuration. If no key is available,
-    # a SHA-256 digest with documented collision limitations is used.
+    # Keyed HMAC of canonical identity tuple (legacy_id + official_source_url + title + country)
+    # The key must be provided via secure configuration (SCHOLARZONE_TOMBSTONE_HMAC_KEY).
+    # No fallback to plain SHA-256 is supported.
     identity_digest: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     # Deletion metadata (no payload)
     deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

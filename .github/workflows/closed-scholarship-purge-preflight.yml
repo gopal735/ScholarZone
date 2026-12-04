@@ -418,6 +418,7 @@ jobs:
       EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY: ${{ secrets.SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY }}
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -455,6 +456,7 @@ jobs:
     timeout-minutes: 10
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
+      SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY: ${{ secrets.SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY }}
     steps:
     - name: Checkout
       uses: actions/checkout@v4

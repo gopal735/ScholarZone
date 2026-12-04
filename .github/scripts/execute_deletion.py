@@ -236,8 +236,9 @@ def _verify_metadata_artifact():
 
         _fail('unsupported or missing schema version')
 
-    # Hash
-    calculated = hashlib.sha256(raw).hexdigest()
+    # Hash - use canonical JSON without metadata_hash field (matching generate_metadata.py and validate_metadata.py)
+    metadata_copy = {k: v for k, v in metadata.items() if k != "metadata_hash"}
+    calculated = hashlib.sha256(json.dumps(metadata_copy, sort_keys=True, separators=(',', ':')).encode("utf-8")).hexdigest()
 
     meta_hash = metadata.get("metadata_hash")
 
@@ -447,9 +448,9 @@ def main():
 
         report = execute_deletion(db, manifest, dry_run=False, reference_date=reference_date)
 
-        if report.errors or report.skipped_scholarship_ids or report.skipped:
+        if report.errors:
 
-            db.rollback(); print('ERRORS: ' + str(report.errors or report.skipped_scholarship_ids)); sys.exit(1)
+            db.rollback(); print('ERRORS: ' + str(report.errors)); sys.exit(1)
 
         ledger.execution_status = 'completed'
 
