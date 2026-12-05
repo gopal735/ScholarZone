@@ -162,6 +162,42 @@ class TestInsertItalyStrict:
         _init_db()
         _seed_master_baseline()
 
+        # Write controlled test candidates with future deadlines
+        test_data = [
+            {
+                "title": "VDA Test Scholarship",
+                "country": "Italy",
+                "provider": "Regione Valle d'Aosta",
+                "academic_year": "2026/2027",
+                "status": "open",
+                "application_deadline": (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat(),
+                "deadline_display": "2026-12-04, 12:00",
+                "official_source_url": "https://www.regione.vda.it/test",
+                "preferred_id": 1337,
+                "is_verified": True,
+                "last_verified_at": datetime.now(timezone.utc).date().isoformat(),
+                "verification_status": "active",
+            },
+            {
+                "title": "PoliTo PhD Test",
+                "country": "Italy",
+                "provider": "Politecnico di Torino",
+                "academic_year": "2026/2027",
+                "status": "upcoming",
+                "application_open_date": (datetime.now(timezone.utc) + timedelta(days=7)).date().isoformat(),
+                "application_deadline": (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat(),
+                "opening_display": "2027-01-14",
+                "deadline_display": "2027-02-15, 14:00",
+                "official_source_url": "https://www.polito.it/test",
+                "preferred_id": 1338,
+                "is_verified": True,
+                "last_verified_at": datetime.now(timezone.utc).date().isoformat(),
+                "verification_status": "active",
+            },
+        ]
+        with open(candidates_path, "w", encoding="utf-8") as f:
+            json.dump(test_data, f)
+
         exit_code = main(dry_run=True)
         assert exit_code == 0
 
