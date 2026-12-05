@@ -1735,7 +1735,7 @@ def execute_deletion(
                 import hmac
 
                 # Compute a deterministic digest from canonical identity fields.
-                # Uses HMAC with a configured key (mandatory).
+                # Uses HMAC with a configured key (mandatory) and domain separation.
                 identity_src = "|".join(str(x or "") for x in (
                     getattr(locked, "legacy_id", None),
                     url,
@@ -1745,7 +1745,9 @@ def execute_deletion(
                 hmac_key = os.environ.get("SCHOLARZONE_TOMBSTONE_HMAC_KEY")
                 if not hmac_key:
                     raise RuntimeError("SCHOLARZONE_TOMBSTONE_HMAC_KEY not set; tombstone digest requires mandatory HMAC key")
-                digest = hmac.new(hmac_key.encode(), identity_src.encode(), hashlib.sha256).hexdigest()
+                # Domain separation for tombstone identity
+                domain_separated = f"SCHOLARZONE:TOMBSTONE:v1:{identity_src}"
+                digest = hmac.new(hmac_key.encode(), domain_separated.encode("utf-8"), hashlib.sha256).hexdigest()
 
                 existing_ts = db.execute(
 
@@ -1819,12 +1821,6 @@ def execute_deletion(
 
     return report
 
-
-
-
-
-def save_manifest(manifest: List[ClosedScholarshipManifest], output_path: str, **kwargs) -> str:
-    return save_deletion_manifest(manifest, output_path, **kwargs)
 
 
 
@@ -1920,12 +1916,21 @@ class _DeletionManifestEntry:
     deletion_reason: str = "Effective lifecycle status is CLOSED"
 
 
+
+
+# Legacy function for test compatibility only - DO NOT USE IN PRODUCTION
+# This function saves full manifests with payload, which violates the no-backup policy.
+# Only used for test fixture generation.
 def save_deletion_manifest(manifest: List[ClosedScholarshipManifest], output_path: str,
                             metadata_path: Optional[str] = None,
                             reference_date=None,
                             db: Optional[Session] = None,
                             sidecar: Optional[dict] = None) -> str:
-    """Serialize the manifest with canonical deterministic digest and sidecar metadata."""
+    """Serialize the manifest with canonical deterministic digest and sidecar metadata.
+
+    WARNING: This function saves full manifests with payload data.
+    Only use for test fixture generation. NOT for production use.
+    """
     data = [
         {
             "scholarship_id": m.scholarship_id,

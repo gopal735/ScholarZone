@@ -22,8 +22,8 @@ from app.services.closed_deletion import (
     audit_dependencies,
     build_deletion_manifest,
     execute_deletion,
-    save_deletion_manifest,
     load_deletion_manifest,
+    save_deletion_manifest,
 )
 from app.services.scholarship_ingestion import ScholarshipIngestionRecord, upsert_verified_scholarships
 from sqlalchemy import select
