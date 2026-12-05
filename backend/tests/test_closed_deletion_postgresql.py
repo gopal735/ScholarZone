@@ -59,7 +59,7 @@ class TestPostgreSQLDeletionRace:
                 os.environ.get("SCHOLARZONE_EXPECTED_DB_RUN_ID"),
                 os.environ.get("SCHOLARZONE_EXPECTED_DB_MARKER_DIGEST"),
             )
-            for _tbl in ("scholarship_evidence_archive", "scholarship_evidence", "deleted_closed_scholarships", "scholarships"):
+            for _tbl in ("scholarship_evidence", "deleted_closed_scholarships", "scholarships"):
                 _conn.execute(_text("TRUNCATE TABLE " + _tbl + " RESTART IDENTITY CASCADE"))
         yield
         reset_database_connections()
@@ -95,7 +95,7 @@ class TestPostgreSQLDeletionRace:
         sid = sch.id
 
         # Build manifest while CLOSED (in s1)
-        manifest = build_deletion_manifest(s1)
+        manifest = build_deletion_manifest(s1, reference_date=date(2025, 1, 1))
         assert len(manifest) >= 1
         assert any(m.scholarship_id == sid for m in manifest)
 
@@ -106,10 +106,11 @@ class TestPostgreSQLDeletionRace:
         s2.commit()
 
         # Execute deletion in s1 - should skip because reopened
-        report = execute_deletion(s1, manifest, dry_run=False)
+        report = execute_deletion(s1, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         assert report.deleted_scholarships == 0
-        assert sid in report.skipped_scholarship_ids
-        assert report.errors == []
+        # Stage 2 now detects the concurrent reopen as scope drift and aborts
+        # the entire purge (no partial deletion).
+        assert report.errors, "concurrent reopen must abort the purge as drift"
 
         # Verify scholarship still exists (expire identity map first)
         s1.expire_all()
@@ -139,7 +140,7 @@ class TestPostgreSQLDeletionRace:
         s1.refresh(sch)
         sid = sch.id
 
-        manifest = build_deletion_manifest(s1)
+        manifest = build_deletion_manifest(s1, reference_date=date(2025, 1, 1))
         assert any(m.scholarship_id == sid for m in manifest)
 
         # Add future cycle in s2 - use a date 60 days in the future to ensure it's always future
@@ -154,9 +155,9 @@ class TestPostgreSQLDeletionRace:
         updated_sch = s1.get(Scholarship, sid)
         assert get_effective_lifecycle_status(updated_sch, date.today()) == "UPCOMING"
 
-        report = execute_deletion(s1, manifest, dry_run=False)
+        report = execute_deletion(s1, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         assert report.deleted_scholarships == 0
-        assert sid in report.skipped_scholarship_ids
+        assert report.errors, "scope drift must abort the purge"
 
         # Verify the row still exists
         s1.expire_all()

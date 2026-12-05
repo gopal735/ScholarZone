@@ -325,6 +325,7 @@ export function candidateActions(doc, referenceIso = todayIso()) {
   }
 
   for (const entry of doc.timeline) {
+    if (entry.progress === 'done') continue
     const status = personalDateStatus(entry.personalTarget, referenceIso)
     if (status.state === 'overdue') {
       actions.push({

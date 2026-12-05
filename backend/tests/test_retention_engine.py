@@ -214,7 +214,7 @@ class TestReferenceIntegrity:
         assert report["integrity_uncertain"] is False
         assert report["unclassified_relationships"] == []
         assert report["verdict"] == "ALL_RELATIONSHIPS_CLASSIFIED"
-        assert report["relationship_count"] == 17
+        assert report["relationship_count"] == 20
 
     def test_the_report_is_introspected_not_hardcoded(self):
         """A table added later must appear, or it is invisible to the audit."""
@@ -231,8 +231,13 @@ class TestReferenceIntegrity:
         # All relationships must enforce RESTRICT (either explicit or implicit NO ACTION).
         # OfficialContact declares ondelete="RESTRICT" explicitly; others rely on
         # SQLAlchemy's default NO ACTION, which PostgreSQL treats as RESTRICT.
-        allowed = {"NO ACTION / RESTRICT", "RESTRICT"}
-        assert all(r["database_enforcement"] in allowed for r in report["relationships"])
+        # Exception: ScholarshipEvidence.scholarship_id uses SET NULL for in-place
+        # evidence preservation per no-backup purge policy.
+        allowed = {"NO ACTION / RESTRICT", "RESTRICT", "SET NULL"}
+        for r in report["relationships"]:
+            assert r["database_enforcement"] in allowed, (
+                f"{r['model']}.{r['column']} has disallowed ondelete: {r['database_enforcement']}"
+            )
 
     def test_evidence_tables_are_preserved(self):
         assert set(PRESERVE_MODELS) == {
@@ -249,8 +254,11 @@ class TestReferenceIntegrity:
             "ProfessorOutreachRecord",
             "OfficialContact",
             "ScholarshipEvidence",
+            "ScholarshipInstitutionRelationship",
+            "FacultyDirectoryResearch",
             "StudyPlan",
             "StudyPlanTask",
+            "ScholarshipSupervisorApplicability",
         }
 
     @pytest.mark.parametrize(

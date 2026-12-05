@@ -29,6 +29,7 @@ from .routers.mentor import router as mentor_router
 from .routers.mentor_conversations import router as mentor_conversations_router
 from .routers.study_planner import router as study_planner_router
 from .routers.supervisors import router as supervisors_router
+from .routers.supervisors_global import router as supervisors_global_router
 from .routers.outreach import router as outreach_router
 from .routers.supervisor_email import router as supervisor_email_router
 from .routers.countries import router as countries_router
@@ -388,6 +389,7 @@ app.include_router(counts_router)
 # registering it first makes that independence structural rather than dependent on
 # scan order.
 app.include_router(supervisors_router)
+app.include_router(supervisors_global_router)
 app.include_router(scholarships_router)
 app.include_router(admin_dashboard_router)
 # Public AI Assistant endpoints. No external provider is required; when

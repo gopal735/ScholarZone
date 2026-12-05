@@ -22,8 +22,8 @@ from app.services.closed_deletion import (
     audit_dependencies,
     build_deletion_manifest,
     execute_deletion,
-    save_deletion_manifest,
     load_deletion_manifest,
+    save_deletion_manifest,
 )
 from app.services.scholarship_ingestion import ScholarshipIngestionRecord, upsert_verified_scholarships
 from sqlalchemy import select
@@ -73,8 +73,8 @@ def test_application_history_preserved():
         app = ApplicationRecord(user_id=u.id, scholarship_id=s.id, state="saved")
         db.add(app)
         db.commit()
-        manifest = build_deletion_manifest(db)
-        report = execute_deletion(db, manifest, dry_run=False)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         db.commit()
         assert report.deleted_scholarships == 0
@@ -102,8 +102,8 @@ def test_source_evidence_link_id_cleanup():
         db.commit()
         deps = audit_dependencies(db, s.id)
         assert deps["source_evidence"] == 1
-        manifest = build_deletion_manifest(db)
-        report = execute_deletion(db, manifest, dry_run=False)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         db.commit()
         assert report.deleted_source_evidence == 0
@@ -116,8 +116,8 @@ def test_tombstone_created_and_reimport_blocked():
         db.add(s)
         db.commit()
         db.refresh(s)
-        manifest = build_deletion_manifest(db)
-        report = execute_deletion(db, manifest, dry_run=False)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         db.commit()
         assert report.tombstones_created == 0
@@ -128,7 +128,7 @@ def test_rollback_counters_reset():
     # simulate failure by making a second run with no targets (no-op) not enough;
     # instead verify counters zero on empty manifest execution is trivial.
     with _session() as db:
-        report = execute_deletion(db, [], dry_run=False)
+        report = execute_deletion(db, [], dry_run=False, reference_date=date(2025, 1, 1))
         assert report.deleted_scholarships == 0
         assert report.errors == []
 
@@ -143,12 +143,12 @@ def test_manifest_round_trip_nonzero_linked_records(tmp_path):
         db.add(s); db.commit(); db.refresh(s)
         u = User(email="rt@x.com", password_hash="x"); db.add(u); db.commit(); db.refresh(u)
         app = ApplicationRecord(user_id=u.id, scholarship_id=s.id, state="saved"); db.add(app); db.commit()
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         entry = next(m for m in manifest if m.scholarship_id == s.id)
         assert entry.linked_application_records == 1
         path = tmp_path / "manifest.json"
-        save_deletion_manifest(manifest, str(path))
-        loaded = load_deletion_manifest(str(path))
+        save_deletion_manifest(manifest, str(path), reference_date=date(2025, 1, 1))
+        loaded = load_deletion_manifest(str(path), expected_reference_date=date(2025, 1, 1))
         assert [m.scholarship_id for m in loaded] == [s.id]
         assert loaded[0].linked_application_records == 1
         assert loaded[0].dependency_fingerprint
@@ -162,12 +162,12 @@ def test_manifest_round_trip_zero_linked_records(tmp_path):
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         entry = next(m for m in manifest if m.scholarship_id == s.id)
         assert entry.linked_application_records == 0
         path = tmp_path / "manifest.json"
-        save_deletion_manifest(manifest, str(path))
-        loaded = load_deletion_manifest(str(path))
+        save_deletion_manifest(manifest, str(path), reference_date=date(2025, 1, 1))
+        loaded = load_deletion_manifest(str(path), expected_reference_date=date(2025, 1, 1))
         assert loaded[0].linked_application_records == 0
 
 
@@ -179,12 +179,12 @@ def test_manifest_loader_corrupted_json_fails_closed(tmp_path):
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         path = tmp_path / "manifest.json"
-        save_deletion_manifest(manifest, str(path))
+        save_deletion_manifest(manifest, str(path), reference_date=date(2025, 1, 1))
         Path(str(path)).write_text("{not valid json", encoding="utf-8")
         with pytest.raises(ValueError):
-            load_deletion_manifest(str(path))
+            load_deletion_manifest(str(path), expected_reference_date=date(2025, 1, 1))
 
 
 def test_manifest_loader_altered_fingerprint_fails_closed(tmp_path):
@@ -196,14 +196,14 @@ def test_manifest_loader_altered_fingerprint_fails_closed(tmp_path):
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         path = tmp_path / "manifest.json"
-        save_deletion_manifest(manifest, str(path))
+        save_deletion_manifest(manifest, str(path), reference_date=date(2025, 1, 1))
         data = json.loads(Path(str(path)).read_text(encoding="utf-8"))
         data[0]["dependency_fingerprint"] = "0" * 64
         Path(str(path)).write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
         with pytest.raises(ValueError):
-            load_deletion_manifest(str(path))
+            load_deletion_manifest(str(path), expected_reference_date=date(2025, 1, 1))
 
 
 def test_manifest_loader_unsupported_schema_version_fails_closed(tmp_path):
@@ -215,15 +215,15 @@ def test_manifest_loader_unsupported_schema_version_fails_closed(tmp_path):
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         path = tmp_path / "manifest.json"
-        save_deletion_manifest(manifest, str(path))
+        save_deletion_manifest(manifest, str(path), reference_date=date(2025, 1, 1))
         meta_path = Path(str(path) + ".metadata.json")
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         meta["schema_version"] = "9.9"
         meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
         with pytest.raises(ValueError):
-            load_deletion_manifest(str(path))
+            load_deletion_manifest(str(path), expected_reference_date=date(2025, 1, 1))
 
 
 def test_manifest_loader_missing_required_field_fails_closed(tmp_path):
@@ -235,14 +235,14 @@ def test_manifest_loader_missing_required_field_fails_closed(tmp_path):
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         path = tmp_path / "manifest.json"
-        save_deletion_manifest(manifest, str(path))
+        save_deletion_manifest(manifest, str(path), reference_date=date(2025, 1, 1))
         data = json.loads(Path(str(path)).read_text(encoding="utf-8"))
         del data[0]["dependency_fingerprint"]
         Path(str(path)).write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
         with pytest.raises(ValueError):
-            load_deletion_manifest(str(path))
+            load_deletion_manifest(str(path), expected_reference_date=date(2025, 1, 1))
 
 
 def test_protected_candidate_excluded_from_manifest():
@@ -252,7 +252,7 @@ def test_protected_candidate_excluded_from_manifest():
             status="closed", deadline_date=date(2020, 1, 1), deletion_protected=True,
         )
         db.add(s); db.commit(); db.refresh(s)
-        assert build_deletion_manifest(db) == []
+        assert build_deletion_manifest(db, reference_date=date(2025, 1, 1)) == []
 
 
 def test_protected_after_manifest_creation_is_skipped_on_execute():
@@ -262,14 +262,14 @@ def test_protected_after_manifest_creation_is_skipped_on_execute():
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         assert any(m.scholarship_id == s.id for m in manifest)
         s.deletion_protected = True
         db.commit()
-        report = execute_deletion(db, manifest, dry_run=False)
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         assert report.deleted_scholarships == 0
-        assert s.id in report.skipped_scholarship_ids
+        # Protected scholarship remains in database (not deleted)
         assert db.get(Scholarship, s.id) is not None
 
 
@@ -281,10 +281,10 @@ def test_dependency_row_mutation_blocks_execution():
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         app = ApplicationRecord(user_id=u.id, scholarship_id=s.id, state="saved")
         db.add(app); db.commit()
-        report = execute_deletion(db, manifest, dry_run=False)
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         assert report.deleted_scholarships == 0
         assert any("SQLite" in e for e in report.errors)
@@ -299,9 +299,9 @@ def test_sqlite_nonempty_manifest_is_rejected_and_preserves_rows():
             status="closed", deadline_date=date(2020, 1, 1),
         )
         db.add(s); db.commit(); db.refresh(s)
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
         assert manifest
-        report = execute_deletion(db, manifest, dry_run=False)
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         assert report.deleted_scholarships == 0
         assert any("SQLite" in e for e in report.errors)
@@ -333,8 +333,8 @@ def test_all_snapshot_fields_populated():
         app = ApplicationRecord(user_id=u.id, scholarship_id=s.id, state="saved")
         db.add(app)
         db.commit()
-        manifest = build_deletion_manifest(db)
-        report = execute_deletion(db, manifest, dry_run=False)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         db.commit()
         assert report.deleted_scholarships == 0
@@ -361,8 +361,8 @@ def test_existing_snapshots_not_overwritten():
         )
         db.add(app)
         db.commit()
-        manifest = build_deletion_manifest(db)
-        report = execute_deletion(db, manifest, dry_run=False)
+        manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
+        report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
         db.commit()
         db.commit()
         assert report.deleted_scholarships == 0

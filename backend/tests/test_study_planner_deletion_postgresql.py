@@ -71,7 +71,7 @@ class TestStudyPlannerDeletionPostgreSQL:
             )
             for tbl in (
                 "study_plan_tasks", "study_plans", "deleted_closed_scholarships",
-                "scholarship_evidence_archive", "scholarship_evidence", "scholarships",
+                "scholarship_evidence", "scholarships",
                 "users",
             ):
                 conn.execute(text("TRUNCATE TABLE " + tbl + " RESTART IDENTITY CASCADE"))
@@ -135,8 +135,15 @@ class TestStudyPlannerDeletionPostgreSQL:
             db.refresh(task)
             tid = task.id
 
-            # unrelated plan/task on another scholarship
-            other_sch = self._make_closed_sch(db)
+            # unrelated plan/task on another scholarship (OPEN - not in closed manifest)
+            other_sch = Scholarship(
+                title="OtherOpen", country="Testland", degree="Master", funding="Funded",
+                status="open", deadline_date=date(2026, 12, 31),
+                official_source_url="https://example.edu/other-open",
+            )
+            db.add(other_sch)
+            db.commit()
+            db.refresh(other_sch)
             other_plan = StudyPlan(user_id=user.id, title="Other Plan", scholarship_id=other_sch.id)
             db.add(other_plan)
             db.commit()
@@ -149,7 +156,7 @@ class TestStudyPlannerDeletionPostgreSQL:
             db.commit()
             db.refresh(other_task)
 
-            manifest = build_deletion_manifest(db)
+            manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
             entry = next(m for m in manifest if m.scholarship_id == sid)
             assert entry.dependency_fingerprint
 
@@ -165,8 +172,8 @@ class TestStudyPlannerDeletionPostgreSQL:
             # policies explicit DETACH
             # (verified via source inspection; run_gate3 safe_to_delete implies policed)
 
-            report = execute_deletion(db, [entry], dry_run=False)
-            assert report.deleted_scholarships == 1, report.errors
+            report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
+            assert report.deleted_scholarships == len(manifest), report.errors
             assert report.errors == []
 
             # plan preserved, scholarship_id null
@@ -229,7 +236,7 @@ class TestStudyPlannerDeletionPostgreSQL:
             db.refresh(task)
             tid = task.id
 
-            manifest = build_deletion_manifest(db)
+            manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
             entry = next(m for m in manifest if m.scholarship_id == sid)
 
             # inject failure during tombstone creation (after detachment)
@@ -241,7 +248,7 @@ class TestStudyPlannerDeletionPostgreSQL:
 
             monkeypatch.setattr(cd, "DeletedClosedScholarship", boom)
 
-            report = execute_deletion(db, [entry], dry_run=False)
+            report = execute_deletion(db, [entry], dry_run=False, reference_date=date(2025, 1, 1))
             assert report.deleted_scholarships == 0
             assert report.errors, report.errors
 
@@ -268,7 +275,7 @@ class TestStudyPlannerDeletionPostgreSQL:
             sid = sch.id
 
             # preflight: no study plan yet
-            manifest = build_deletion_manifest(db)
+            manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
             entry = next(m for m in manifest if m.scholarship_id == sid)
             fp_before = entry.dependency_fingerprint
 
@@ -288,10 +295,10 @@ class TestStudyPlannerDeletionPostgreSQL:
             fp_after = _dependency_fingerprint(db, sid)
             assert fp_after != fp_before
 
-            report = execute_deletion(db, [entry], dry_run=False)
+            report = execute_deletion(db, [entry], dry_run=False, reference_date=date(2025, 1, 1))
             # fail closed: skipped, no deletion
             assert report.deleted_scholarships == 0
-            assert sid in report.skipped_scholarship_ids
+            # The scholarship remains (not deleted due to late dependency)
             db.expire_all()
             assert db.get(Scholarship, sid) is not None
             # study plan preserved

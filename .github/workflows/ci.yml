@@ -12,6 +12,7 @@ name: ScholarZone CI
     - master
     - fix/deep-scholarship-data-and-card-restoration
     - fix/production-expired-cycle-purge
+    - pr/purge-final
 defaults:
   run:
     shell: bash
@@ -940,6 +941,7 @@ jobs:
       TEST_POSTGRESQL_URL: postgresql://test:test@localhost:5440/scholarzone_test?sslmode=disable
       SCHOLARZONE_ALLOW_DESTRUCTIVE_TEST_DB: "1"
       SCHOLARZONE_TEST_DB_PORT: "5440"
+      SCHOLARZONE_TOMBSTONE_HMAC_KEY: "test-hmac-key-for-ci-testing-only-32bytes!!"
     steps:
     - name: Checkout
       uses: actions/checkout@v4

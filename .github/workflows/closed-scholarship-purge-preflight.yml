@@ -6,6 +6,10 @@ on:
         description: 'Exact merge commit SHA of PR #107 (verified against GitHub API)'
         required: true
         type: string
+      reference_date:
+        description: 'Explicit reference date (ISO YYYY-MM-DD) for canonical lifecycle classification'
+        required: true
+        type: string
 permissions:
   contents: read
   id-token: write
@@ -81,15 +85,10 @@ jobs:
         ports:
         - 5432:5432
         options: '
-
           --health-cmd="pg_isready -U test -d test_purge"
-          
           --health-interval=5s
-          
           --health-timeout=5s
-          
           --health-retries=12
-          
           --health-start-period=10s'
     env:
       TEST_DATABASE_URL: postgresql://test:test@localhost:5432/test_purge
@@ -105,12 +104,8 @@ jobs:
         python-version: '3.11'
     - name: Install dependencies
       run: '
-
         pip install psycopg2-binary --quiet
-
-
         pip install -r backend/requirements.txt --quiet
-
         '
     - name: Verify Atomicity and Rollback
       id: atomicity
@@ -152,12 +147,8 @@ jobs:
         python-version: '3.11'
     - name: Install dependencies
       run: '
-
         pip install psycopg2-binary --quiet
-
-
         pip install -r backend/requirements.txt --quiet
-
         '
     - name: Verify Production Identity
       id: identity
@@ -173,7 +164,7 @@ jobs:
     name: Gate 3 - Production Dependencies Verification
     needs:
     - verify-merge-trigger
-    - generate-manifest
+    - preflight-gate2-identity
     if: needs.verify-merge-trigger.outputs.should_run == 'true'
     environment: production-readonly
     runs-on: ubuntu-latest
@@ -196,18 +187,9 @@ jobs:
         python-version: '3.11'
     - name: Install dependencies
       run: '
-
         pip install psycopg2-binary --quiet
-
-
         pip install -r backend/requirements.txt --quiet
-
         '
-    - name: Download Manifest Artifact
-      uses: actions/download-artifact@v4
-      with:
-        name: deletion-manifest
-        path: artifacts
     - name: Verify Production Dependencies
       id: deps
       run: python .github/scripts/gate3_dependencies.py
@@ -218,118 +200,41 @@ jobs:
         name: gate3-dependencies-result
         path: gate3_result.json
         retention-days: 7
-  preflight-gate4-backup:
-    name: Gate 4 - Production Backup & Verification
+  preflight-gate4-no-backup-compliance:
+    name: Gate 4 - No-Backup Compliance Verification
     needs:
     - verify-merge-trigger
-    - generate-manifest
+    - preflight-gate2-identity
     if: needs.verify-merge-trigger.outputs.should_run == 'true'
-    environment:
-      name: production-backup
-      url: https://console.neon.tech
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      id-token: write
-      contents: read
-    env:
-      SCHOLARZONE_DATABASE_URL_BACKUP: ${{ secrets.SCHOLARZONE_DATABASE_URL_BACKUP
-        }}
-      GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
-      GPG_EXPECTED_FINGERPRINT: ${{ secrets.GPG_EXPECTED_FINGERPRINT }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
-      RESTORE_TEST_PGHOST: ${{ secrets.RESTORE_TEST_PGHOST }}
-      RESTORE_TEST_PGPORT: ${{ secrets.RESTORE_TEST_PGPORT }}
-      RESTORE_TEST_PGUSER: ${{ secrets.RESTORE_TEST_PGUSER }}
-      RESTORE_TEST_PGPASSWORD: ${{ secrets.RESTORE_TEST_PGPASSWORD }}
-      DURABLE_STORAGE_PROVIDER: ${{ secrets.DURABLE_STORAGE_PROVIDER }}
-      DURABLE_STORAGE_BUCKET: ${{ secrets.DURABLE_STORAGE_BUCKET }}
-      DURABLE_STORAGE_REGION: ${{ secrets.DURABLE_STORAGE_REGION }}
-      DURABLE_STORAGE_CREDENTIAL: ${{ secrets.DURABLE_STORAGE_CREDENTIAL }}
-      DURABLE_STORAGE_CREDENTIAL_SECRET: ${{ secrets.DURABLE_STORAGE_CREDENTIAL_SECRET
-        }}
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    timeout-minutes: 5
     steps:
     - name: Checkout
       uses: actions/checkout@v4
       with:
         fetch-depth: 1
         ref: ${{ needs.verify-merge-trigger.outputs.merge_commit_sha }}
-    - name: Azure OIDC Login
-      if: env.DURABLE_STORAGE_PROVIDER == 'azure'
-      uses: azure/login@v2
-      with:
-        client-id: ${{ secrets.AZURE_CLIENT_ID }}
-        tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-        subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-        allow-no-subscriptions: true
-    - name: Install PostgreSQL client and GPG
-      run: '
-
-        sudo apt-get update -qq
-
-
-        sudo apt-get install -y -qq postgresql-client gnupg > /dev/null 2>&1
-
-        '
-    - name: Provision GPG keys (isolated keyring)
-      env:
-        GPG_PUBLIC_KEY: ${{ secrets.GPG_PUBLIC_KEY }}
-        GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-        GPG_EXPECTED_FINGERPRINT: ${{ secrets.GPG_EXPECTED_FINGERPRINT }}
-      run: |
-        set -euo pipefail
-        GNUPGHOME="$(mktemp -d)"
-        export GNUPGHOME
-        chmod 700 "$GNUPGHOME"
-        printf '%s' "$GPG_PUBLIC_KEY" | gpg --batch --import
-        printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --pinentry-mode loopback --passphrase "" --import
-        FPR="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')"
-        if [ "$FPR" != "$GPG_EXPECTED_FINGERPRINT" ]; then
-          echo "GPG fingerprint mismatch: $FPR != $GPG_EXPECTED_FINGERPRINT"
-          exit 1
-        fi
-        echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
-        echo "GPG key provisioned: $FPR"
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
     - name: Install dependencies
       run: pip install -r backend/requirements.txt --quiet
-    - name: Download Manifest Artifact
-      uses: actions/download-artifact@v4
-      with:
-        name: deletion-manifest
-        path: artifacts
-    - name: Verify Neon PITR & Create Encrypted Backup
-      id: backup
-      run: python .github/scripts/gate4_backup.py
+    - name: Verify No-Backup Compliance
+      id: nobackup
+      run: python .github/scripts/gate4_no_backup_compliance.py
     - name: Upload Gate 4 Results
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: gate4-backup-result
-        path: '
-
-          gate4_result.json
-
-
-          *.sha256
-
-          '
-        retention-days: 30
+        name: gate4-nobackup-result
+        path: gate4_result.json
+        retention-days: 7
   preflight-gate5-classification:
     name: Gate 5 - Target Classification Validation
     needs:
     - verify-merge-trigger
-    - generate-manifest
+    - preflight-gate2-identity
     if: needs.verify-merge-trigger.outputs.should_run == 'true'
     environment: production-readonly
     runs-on: ubuntu-latest
@@ -352,18 +257,9 @@ jobs:
         python-version: '3.11'
     - name: Install dependencies
       run: '
-
         pip install psycopg2-binary --quiet
-
-
         pip install -r backend/requirements.txt --quiet
-
         '
-    - name: Download Manifest Artifact
-      uses: actions/download-artifact@v4
-      with:
-        name: deletion-manifest
-        path: artifacts
     - name: Validate Target Classification
       id: classification
       run: python .github/scripts/gate5_classification.py
@@ -378,7 +274,7 @@ jobs:
     name: Gate 6 - Application Cycle Validation
     needs:
     - verify-merge-trigger
-    - generate-manifest
+    - preflight-gate2-identity
     if: needs.verify-merge-trigger.outputs.should_run == 'true'
     environment: production-readonly
     runs-on: ubuntu-latest
@@ -401,18 +297,9 @@ jobs:
         python-version: '3.11'
     - name: Install dependencies
       run: '
-
         pip install psycopg2-binary --quiet
-
-
         pip install -r backend/requirements.txt --quiet
-
         '
-    - name: Download Manifest Artifact
-      uses: actions/download-artifact@v4
-      with:
-        name: deletion-manifest
-        path: artifacts
     - name: Validate Application Cycles
       id: cycle
       run: python .github/scripts/gate6_cycle_validation.py
@@ -463,11 +350,10 @@ jobs:
     - preflight-gate1-atomicity
     - preflight-gate2-identity
     - preflight-gate3-dependencies
-    - preflight-gate4-backup
+    - preflight-gate4-no-backup-compliance
     - preflight-gate5-classification
     - preflight-gate6-cycle-validation
     - preflight-gate7-git-safety
-    - validate-manifest
     if: always() && needs.verify-merge-trigger.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -490,10 +376,8 @@ jobs:
         RUN_ATTEMPT: ${{ github.run_attempt }}
         WORKFLOW_NAME: ${{ github.workflow }}
       run: '
-
         python .github/scripts/summary.py artifacts "$MERGE_COMMIT_SHA" "$RUN_ID"
         "$RUN_NUMBER" "$RUN_ATTEMPT" "$WORKFLOW_NAME"
-
         '
     - name: Upload Preflight Summary
       if: always()
@@ -501,36 +385,20 @@ jobs:
       with:
         name: preflight-summary
         path: '
-
           artifacts/gate1_result.json
-
-
           artifacts/gate2_result.json
-
-
           artifacts/gate3_result.json
-
-
           artifacts/gate4_result.json
-
-
           artifacts/gate5_result.json
-
-
           artifacts/gate6_result.json
-
-
           artifacts/gate7_result.json
-
-
           preflight_summary.json
-
           '
-        retention-days: 30
+        retention-days: 7
     - name: Check Overall Preflight Status
       run: python .github/scripts/check_preflight_status.py
-  generate-manifest:
-    name: Generate Dynamic Deletion Manifest
+  generate-metadata:
+    name: Generate Aggregate Deletion Metadata
     needs:
     - verify-merge-trigger
     - preflight-gate2-identity
@@ -539,17 +407,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      manifest_hash: ${{ steps.manifest.outputs.manifest_hash }}
-      total_closed: ${{ steps.manifest.outputs.total_closed }}
-      schema_version: ${{ steps.manifest.outputs.schema_version }}
-      reference_date: ${{ steps.manifest.outputs.reference_date }}
-      manifest_path: ${{ steps.manifest.outputs.manifest_path }}
+      metadata_hash: ${{ steps.metadata.outputs.metadata_hash }}
+      total_closed: ${{ steps.metadata.outputs.total_closed }}
+      schema_version: ${{ steps.metadata.outputs.schema_version }}
+      reference_date: ${{ steps.metadata.outputs.reference_date }}
+      candidate_digest: ${{ steps.metadata.outputs.candidate_digest }}
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
       EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
       EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY: ${{ secrets.SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY }}
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -562,40 +431,32 @@ jobs:
         python-version: '3.11'
     - name: Install dependencies
       run: '
-
         pip install psycopg2-binary --quiet
-
-
         pip install -r backend/requirements.txt --quiet
-
         '
-    - name: Generate Dynamic Deletion Manifest
-      id: manifest
-      run: python .github/scripts/generate_manifest.py
-    - name: Upload Manifest
+    - name: Generate Aggregate Deletion Metadata
+      id: metadata
+      env:
+        REFERENCE_DATE: ${{ github.event.inputs.reference_date }}
+      run: python .github/scripts/generate_metadata.py
+    - name: Upload Metadata Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: deletion-manifest
-        path: '
-
-          artifacts/deletion_manifest.json
-
-
-          artifacts/manifest_metadata.json
-
-          '
-        retention-days: 30
-  validate-manifest:
-    name: Validate Manifest Stability
+        name: deletion-metadata
+        path: artifacts/deletion_metadata.json
+        retention-days: 7
+  validate-metadata:
+    name: Validate Metadata Stability
     needs:
     - verify-merge-trigger
-    - generate-manifest
+    - generate-metadata
     if: needs.verify-merge-trigger.outputs.should_run == 'true'
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
+      SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY: ${{ secrets.SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY }}
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -608,28 +469,24 @@ jobs:
         python-version: '3.11'
     - name: Install dependencies
       run: '
-
         pip install psycopg2-binary --quiet
-
-
         pip install -r backend/requirements.txt --quiet
-
         '
-    - name: Download Manifest
+    - name: Download Metadata Artifact
       uses: actions/download-artifact@v4
       with:
-        name: deletion-manifest
+        name: deletion-metadata
         path: artifacts
-    - name: Validate Manifest Stability
+    - name: Validate Metadata Stability
       id: validate
-      run: python .github/scripts/validate_manifest.py
+      run: python .github/scripts/validate_metadata.py
   final-report:
     name: Final Preflight Report
     needs:
     - verify-merge-trigger
     - preflight-summary
-    - generate-manifest
-    - validate-manifest
+    - generate-metadata
+    - validate-metadata
     if: needs.verify-merge-trigger.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -645,12 +502,21 @@ jobs:
         path: artifacts
         merge-multiple: true
     - name: Generate Preflight Summary
-      run: python .github/scripts/summary.py artifacts "${{ needs.verify-merge-trigger.outputs.merge_commit_sha
-        }}" "${{ github.run_id }}" "${{ github.run_number }}" "${{ github.run_attempt
-        }}" "${{ github.workflow }}"
+      env:
+        MERGE_COMMIT_SHA: ${{ needs.verify-merge-trigger.outputs.merge_commit_sha
+          }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        WORKFLOW_NAME: ${{ github.workflow }}
+      run: '
+        python .github/scripts/summary.py artifacts "$MERGE_COMMIT_SHA" "$RUN_ID"
+        "$RUN_NUMBER" "$RUN_ATTEMPT" "$WORKFLOW_NAME"
+        '
     - name: Upload Preflight Report
+      if: always()
       uses: actions/upload-artifact@v4
       with:
         name: preflight-final-report
         path: artifacts/
-        retention-days: 90
+        retention-days: 30

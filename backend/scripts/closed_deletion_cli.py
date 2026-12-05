@@ -1,20 +1,10 @@
-﻿#!/usr/bin/env python
-"""Closed scholarship permanent deletion CLI.
-
-Usage:
-    python scripts/closed_deletion_cli.py --dry-run
-    python scripts/closed_deletion_cli.py --execute --confirm-production
-
-This script implements the product rule: ALL scholarship records whose
-effective lifecycle status is CLOSED must be permanently deleted.
-
-SAFETY: By default, runs in dry-run mode. Live deletion requires
-explicit --execute flag and confirmation.
-"""
+#!/usr/bin/env python
+"""Closed scholarship permanent deletion CLI."""
 
 import argparse
 import os
 import sys
+from datetime import datetime, timezone, date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -22,14 +12,12 @@ from app.database import get_engine
 from app.services.closed_deletion import (
     build_deletion_manifest,
     execute_deletion,
-    save_manifest,
     save_report,
 )
 from sqlalchemy.orm import Session
 
 
 def check_schema_ready(engine):
-    """Read-only schema readiness check; never mutates schema."""
     from sqlalchemy import text
     required = {"scholarships", "purge_execution_ledger"}
     with engine.connect() as conn:
@@ -51,7 +39,10 @@ def main():
     group.add_argument("--dry-run", action="store_true", help="Dry run (default)")
     group.add_argument("--execute", action="store_true", help="Execute actual deletion")
     parser.add_argument("--confirm-production", action="store_true", help="Confirm production target")
-    parser.add_argument("--output-dir", default=".", help="Output directory for manifest/report")
+    parser.add_argument("--output-dir", default=".", help="Directory for manifest/report artifacts (default: current dir)")
+    parser.add_argument("--reference-date", default=os.environ.get("REFERENCE_DATE"),
+                        help="Explicit reference date (ISO YYYY-MM-DD) for canonical lifecycle classification. "
+                             "Defaults to REFERENCE_DATE env var, then current UTC date.")
     args = parser.parse_args()
 
     dry_run = not args.execute
@@ -68,16 +59,27 @@ def main():
     print(f"Mode: {'DRY RUN' if dry_run else 'LIVE DELETION'}")
     print()
 
+    if args.reference_date:
+        try:
+            reference_date = date.fromisoformat(args.reference_date)
+        except ValueError:
+            print("ERROR: --reference-date must be ISO YYYY-MM-DD")
+            sys.exit(1)
+    else:
+        # Operational default: documented UTC date. Not a hidden fallback.
+        reference_date = datetime.now(timezone.utc).date()
+        print("WARNING: no --reference-date provided; using current UTC date as reference_date.")
+
     with Session(engine) as db:
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=reference_date)
         print(f"Found {len(manifest)} CLOSED scholarships for deletion")
         print()
 
         manifest_path = os.path.join(args.output_dir, "closed_deletion_manifest.json")
-        save_manifest(manifest, manifest_path)
+        save_manifest(manifest, manifest_path, reference_date=reference_date, db=db)
         print(f"Manifest saved to: {manifest_path}")
 
-        report = execute_deletion(db, manifest, dry_run=dry_run)
+        report = execute_deletion(db, manifest, dry_run=dry_run, reference_date=reference_date)
 
         if report.errors or report.skipped_scholarship_ids:
             db.rollback()
