@@ -83,22 +83,27 @@ def _new_evidence(db, scholarship_id, **overrides):
     return evidence
 
 
-class _PGDeletionBase:
-    @pytest.fixture(autouse=True)
-    def setup_env(self, monkeypatch):
-        monkeypatch.setenv("SCHOLARZONE_DATABASE_URL", TEST_URL)
-        monkeypatch.setenv("SCHOLARZONE_ENVIRONMENT", "test")
-        reset_database_connections()
-        init_database()
-        # Isolate tests: clear accumulated rows from prior tests.
-        from app.database import get_engine
-        from sqlalchemy import text as _text
-        _eng = get_engine()
-        with _eng.begin() as _conn:
-            for _tbl in ("scholarship_evidence", "deleted_closed_scholarships", "scholarships"):
-                _conn.execute(_text("TRUNCATE TABLE " + _tbl + " RESTART IDENTITY CASCADE"))
-        yield
-        reset_database_connections()
+@pytest.fixture(autouse=True)
+def setup_env(monkeypatch):
+    """Initialise the schema and isolate every test in this module.
+
+    This was previously a mixin class that no test inherited, so the suite
+    only worked against a database that had already been migrated elsewhere.
+    A module-level autouse fixture makes a virgin disposable database usable
+    and keeps accumulated rows from changing report counts.
+    """
+    monkeypatch.setenv("SCHOLARZONE_DATABASE_URL", TEST_URL)
+    monkeypatch.setenv("SCHOLARZONE_ENVIRONMENT", "test")
+    reset_database_connections()
+    init_database()
+    from app.database import get_engine
+    from sqlalchemy import text as _text
+    _eng = get_engine()
+    with _eng.begin() as _conn:
+        for _tbl in ("scholarship_evidence", "deleted_closed_scholarships", "scholarships"):
+            _conn.execute(_text("TRUNCATE TABLE " + _tbl + " RESTART IDENTITY CASCADE"))
+    yield
+    reset_database_connections()
 
 
 class TestNoEvidenceArchiveTable:
@@ -186,7 +191,7 @@ class TestEvidencePreservedInPlace:
                 )).all()
                 assert len(fk_rows) == 1
                 assert fk_rows[0][0] == "fk_scholarship_evidence_scholarship_id"
-                assert fk_rows[0][1] == "c"  # PostgreSQL SET NULL
+                assert fk_rows[0][1] == "n"  # PostgreSQL SET NULL
 
 
 class TestFKPolicyEnforcement:
@@ -196,19 +201,20 @@ class TestFKPolicyEnforcement:
         """Verify FK ondelete=SET NULL allows cascade with evidence preservation."""
         with _session() as db:
             scholarship = _new_scholarship(db)
+            scholarship_id = scholarship.id
             evidence = _new_evidence(db, scholarship.id)
             evidence_id = evidence.id
 
             # Raw SQL delete of scholarship with evidence should succeed (SET NULL)
             db.execute(
-                text("DELETE FROM scholarships WHERE id = :sid"), {"sid": scholarship.id}
+                text("DELETE FROM scholarships WHERE id = :sid"), {"sid": scholarship_id}
             )
             db.commit()
 
             # Scholarship deleted, evidence preserved with NULL scholarship_id
             db.expire_all()
             assert db.execute(
-                select(Scholarship).where(Scholarship.id == scholarship.id)
+                select(Scholarship).where(Scholarship.id == scholarship_id)
             ).scalars().first() is None
 
             # Evidence preserved with NULL scholarship_id
@@ -248,7 +254,12 @@ class TestNoPayloadCopy:
     def test_no_payload_in_tombstones(self):
         """Tombstones contain only identity digest, no payload."""
         with _session() as db:
-            scholarship = _new_scholarship(db, title="Test Scholarship", country="Testland")
+            scholarship = _new_scholarship(
+                db,
+                title="Test Scholarship",
+                country="Testland",
+                official_source_url="https://example.edu/tombstone-payload-test",
+            )
             evidence = _new_evidence(db, scholarship.id)
 
             manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
@@ -349,7 +360,9 @@ class TestEvidenceContentIntegrity:
 
             # Compute hash before deletion
             original_hash = _evidence_content_hash(evidence)
-            assert original_hash == evidence.content_hash
+            assert evidence.excerpt_hash == hashlib.sha256(
+                evidence.supporting_excerpt.encode("utf-8")
+            ).hexdigest()
 
             manifest = build_deletion_manifest(db, reference_date=date(2025, 1, 1))
             report = execute_deletion(db, manifest, dry_run=False, reference_date=date(2025, 1, 1))
@@ -382,7 +395,7 @@ class TestFKPolicyDatabaseBehavior:
                     "AND confrelid = 'scholarships'::regclass AND contype = 'f'"
                 )).all()
                 assert len(fk_rows) == 1
-                assert fk_rows[0][1] == "c"  # SET NULL
+                assert fk_rows[0][1] == "n"  # SET NULL
 
     def test_no_archive_fk_to_scholarships(self):
         """Archive table (if it existed) would have no FK to scholarships."""
@@ -393,6 +406,56 @@ class TestFKPolicyDatabaseBehavior:
             inspector = sa_inspect(_eng)
             tables = inspector.get_table_names()
             assert "scholarship_evidence_archive" not in tables
+
+
+class TestMigrationSqlConvergesLegacySchema:
+    """The committed 20261204 migration must replace an auto-named legacy FK."""
+
+    def test_migration_replaces_legacy_fk_with_set_null(self):
+        migration = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "20261204_evidence_fk_set_null.sql"
+        ).read_text(encoding="utf-8")
+        schema = f"pr122_migration_{uuid.uuid4().hex[:8]}"
+
+        from app.database import get_engine
+
+        engine = get_engine()
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+                conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+                conn.execute(text("CREATE TABLE scholarships (id integer PRIMARY KEY)"))
+                # Deliberately legacy: inline FK with PostgreSQL's auto-generated
+                # name and scholarship_id NOT NULL, which is exactly the shape
+                # the migration claims to repair.
+                conn.execute(text(
+                    "CREATE TABLE scholarship_evidence ("
+                    "id integer PRIMARY KEY, "
+                    "scholarship_id integer NOT NULL REFERENCES scholarships(id), "
+                    "application_cycle text NOT NULL)"
+                ))
+                conn.execute(text(migration))
+
+                nullable = conn.execute(text(
+                    "SELECT is_nullable FROM information_schema.columns "
+                    "WHERE table_schema = :s AND table_name = 'scholarship_evidence' "
+                    "AND column_name = 'scholarship_id'"
+                ), {"s": schema}).scalar()
+                assert nullable == "YES"
+
+                fks = conn.execute(text(
+                    "SELECT conname, confdeltype FROM pg_constraint "
+                    "WHERE conrelid = 'scholarship_evidence'::regclass "
+                    "AND confrelid = 'scholarships'::regclass AND contype = 'f'"
+                )).all()
+                assert len(fks) == 1, fks
+                assert fks[0][0] == "fk_scholarship_evidence_scholarship_id"
+                assert fks[0][1] == "n"  # ON DELETE SET NULL
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
 
 
 class TestDeletionIdempotency:

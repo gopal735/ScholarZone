@@ -14,21 +14,23 @@ DECLARE
     constraint_record RECORD;
 BEGIN
     FOR constraint_record IN
-        SELECT conname
-        FROM pg_constraint
-        WHERE conrelid = 'scholarship_evidence'::regclass
-          AND contype = 'f'
-          AND conrelid::regclass::text = 'scholarship_evidence'
-          AND EXISTS (
-              SELECT 1
-              FROM pg_attribute a
-              JOIN pg_attribute b ON a.attnum = b.attnum
-              WHERE a.attrelid = conrelid
-                AND b.attrelid = confrelid
-                AND a.attname = 'scholarship_id'
-                AND b.attname = 'id'
-                AND confrelid = 'scholarships'::regclass
-          )
+        SELECT con.conname
+        FROM pg_constraint con
+        WHERE con.conrelid = 'scholarship_evidence'::regclass
+          AND con.contype = 'f'
+          AND con.confrelid = 'scholarships'::regclass
+          AND con.conkey = ARRAY[
+              (SELECT a.attnum
+               FROM pg_attribute a
+               WHERE a.attrelid = con.conrelid
+                 AND a.attname = 'scholarship_id')
+          ]::smallint[]
+          AND con.confkey = ARRAY[
+              (SELECT a.attnum
+               FROM pg_attribute a
+               WHERE a.attrelid = con.confrelid
+                 AND a.attname = 'id')
+          ]::smallint[]
     LOOP
         EXECUTE 'ALTER TABLE scholarship_evidence DROP CONSTRAINT IF EXISTS ' || constraint_record.conname;
     END LOOP;
