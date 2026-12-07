@@ -79,7 +79,7 @@ Recovery/report worktree: C:\Users\GopaL\AppData\Local\Temp\kilo\sz-global-recov
 
 ### Final status update (2026-12-07T19:26:11Z)
 - PR #127 CI completed SUCCESS: run https://github.com/gopal735/ScholarZone/actions/runs/47899018745 head b59c79b3a7bea50f15a79f3a25333403b7364b52 conclusion=success. Required checks all pass (backend-tests PASS 13m6s, frontend-tests PASS, snapshot PASS, PG16/18 schema/preflight/migration/deadline/closed-deletion PASS, gates included in run). PR remains OPEN (no merge).
-- PR #128 CI still in_progress at this timestamp: run https://github.com/gopal735/ScholarZone/actions/runs/47898878870 head 75a6df31b40e999295e1cb03d09617135a1fea4c. Previously observed green jobs include frontend-tests/snapshot/preflight/schema/migration/closed-deletion PG16/18; backend-tests still running when last checked.
+- PR #128 CI completed SUCCESS (2026-12-07T19:27:29Z check): run https://github.com/gopal735/ScholarZone/actions/runs/47898878870 head 75a6df31b40e999295e1cb03d09617135a1fea4c conclusion=success. Required checks pass (backend-tests PASS 16m38s, frontend-tests PASS, snapshot PASS, PG16/18 schema/preflight/migration/deadline/closed-deletion PASS).
 - Country-policy branch pushed (no PR opened): origin/fix/country-exclusion-portable-final = 8b015d54a05e3999a57131d1c6ed223ee8cc83ba (same commit verified; remote push completed). Local duplicate branches still exist (final-v2/v3) — not deleted.
 
 ### Remaining high-value blockers (owner/next execution)
@@ -88,3 +88,4 @@ Recovery/report worktree: C:\Users\GopaL\AppData\Local\Temp\kilo\sz-global-recov
 - Reconcile country_policy.py divergence (worktree variant vs 8b015d54 vs missing-on-master) and open/attach correct PR.
 - Execute full PG16/PG18 integration + full backend/frontend suite with reproducible logs for canonical PR/worktree candidates.
 - Research Library Track R was not executed in this run by operator instruction.
+
