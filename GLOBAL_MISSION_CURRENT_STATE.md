@@ -51,3 +51,40 @@ Recovery/report worktree: C:\Users\GopaL\AppData\Local\Temp\kilo\sz-global-recov
 - Fixed PR #128 CI root cause by cherry-picking c51bf37a (journey completed-target overdue guard) onto fix/insert-italy-dry-run-test-isolation; pushed 75a6df31b40e999295e1cb03d09617135a1fea4c to origin (PR #128 head updated). Local targeted check: backend tests/test_insert_italy_strict.py passed (27 passed) in isolated worktree context; journeyLogic.test.js passed (65 passed).
 - Fixed PR #127 CI root cause by cherry-picking f51ec08b (Italy dry-run test isolation) onto fix/journey-completed-target-actions; pushed b59c79b3a7bea50f15a79f3a25333403b7364b52 to origin (PR #127 head updated).
 - Created recovery worktree/branch chore/global-mission-recovery-20261207 from origin/master for report artifacts.
+## 2026-12-07 recovery execution update (UTC 2026-12-07T19:23:49Z)
+
+### Completed (verified, pushed)
+- PR #128 (fix/insert-italy-dry-run-test-isolation, PR 128): remediated original CI failures caused by missing PR #127 journey guard. Cherry-picked c51bf37a onto branch and pushed. Remote head now 75a6df31b40e999295e1cb03d09617135a1fea4c. PR head SHA matches remote. CI run https://github.com/gopal735/ScholarZone/actions/runs/47898878870 status=in_progress (frontend-tests PASS, snapshot PASS, schema/preflight/migration/closed-deletion PG16/18 PASS; backend-tests still running at last check).
+- PR #127 (fix/journey-completed-target-actions, PR 127): remediated original backend-tests failure caused by time-sensitive Italy dry-run test. Cherry-picked f51ec08b onto branch and pushed. Remote head now b59c79b3a7bea50f15a79f3a25333403b7364b52. PR head SHA matches remote. CI run https://github.com/gopal735/ScholarZone/actions/runs/47899018745 status=in_progress (frontend-tests PASS, schema/preflight/migration/closed-deletion PG16/18 PASS; backend-tests still running at last check).
+- Local targeted verification (not full CI): backend pytest tests/test_insert_italy_strict.py -q => 27 passed (32.38s). backend pytest tests/test_purge_preflight.py -k regression_missing_gate_specific_config -q => 1 passed, 63 deselected. frontend itest run src/features/journey/__tests__/journeyLogic.test.js (run in temp worktree using existing node_modules) => 1 file / 65 tests passed.
+
+### Evidence-backed PR decisions (no merges)
+- Canonical mentor PR: #117 (d6ee48f65813892f996e2694d3784c35f43dd5af) — only Dream AI Mentor 2.0 conversation+discovery scope; CI green/mergeable (draft). #120/#123 misnamed (no mentor code). #110/#112 conflicting/stacked older line. #108/#79 mixed/conflicting.
+- Canonical supervisor PR: #124 (74fd24134aa8e91bd642cf572c5407fb985db92f) — superset of #121, green CI. #121 red closed-deletion PG integration; #125 conflicting; #126 red CI.
+- Canonical purge PR: #122 (d8674a5694dc47b192f5dcb199465b787630590a) — 36-file purge-final, green CI. #119 stale/red bundle. #118 is PR #116 post-merge config remediation (draft), separate from PR #107 (merged).
+
+### Blockers / not completed (cannot claim verified complete)
+- PR #127/#128 full CI not yet complete at time of report (both in_progress). Do not claim full green until runs finish.
+- Full backend/frontend suite not run in this session; backend collection baseline observed: 6830 tests collected.
+- PG16/PG18 full integration matrix not executed in this session (no disposable PG env/config verified here).
+- Dirty main worktree (ScholarZone, fix/no-backup-purge-redesign @ f85be343) contains mixed mentor/supervisor/purge/country/generated snapshot changes; not safe to commit/push as-is. No destructive cleanup performed.
+- Country-policy commit 8b015d54 exists only on local branches fix/country-exclusion-portable-final/*; no remote branch / no PR. Main worktree has conflicting untracked country_policy.py variant (different from 8b015d54). Needs isolated branch/worktree reconciliation before push.
+- PR #122 migration divergence (backend/migrations/20261204_evidence_fk_set_null.sql) remains uncommitted in dirty main worktree and must be resolved in clean isolated worktree only.
+- Research Library Track R intentionally not touched per operator instruction.
+
+### GitHub synchronization (this run)
+- origin/fix/insert-italy-dry-run-test-isolation = 75a6df31b40e999295e1cb03d09617135a1fea4c (pushed)
+- origin/fix/journey-completed-target-actions = b59c79b3a7bea50f15a79f3a25333403b7364b52 (pushed)
+- origin/chore/global-mission-recovery-20261207 = 7ced5f62b35fea9c5022fe5a7b740cb120600bdc (pushed, report snapshot)
+
+### Final status update (2026-12-07T19:26:11Z)
+- PR #127 CI completed SUCCESS: run https://github.com/gopal735/ScholarZone/actions/runs/47899018745 head b59c79b3a7bea50f15a79f3a25333403b7364b52 conclusion=success. Required checks all pass (backend-tests PASS 13m6s, frontend-tests PASS, snapshot PASS, PG16/18 schema/preflight/migration/deadline/closed-deletion PASS, gates included in run). PR remains OPEN (no merge).
+- PR #128 CI still in_progress at this timestamp: run https://github.com/gopal735/ScholarZone/actions/runs/47898878870 head 75a6df31b40e999295e1cb03d09617135a1fea4c. Previously observed green jobs include frontend-tests/snapshot/preflight/schema/migration/closed-deletion PG16/18; backend-tests still running when last checked.
+- Country-policy branch pushed (no PR opened): origin/fix/country-exclusion-portable-final = 8b015d54a05e3999a57131d1c6ed223ee8cc83ba (same commit verified; remote push completed). Local duplicate branches still exist (final-v2/v3) — not deleted.
+
+### Remaining high-value blockers (owner/next execution)
+- Confirm PR #128 CI final conclusion and record failing job if any.
+- Resolve dirty main worktree contamination (mentor+supervisor+purge+country+generated files) by extracting into clean isolated PR/worktree branches; do not commit mixed WIP.
+- Reconcile country_policy.py divergence (worktree variant vs 8b015d54 vs missing-on-master) and open/attach correct PR.
+- Execute full PG16/PG18 integration + full backend/frontend suite with reproducible logs for canonical PR/worktree candidates.
+- Research Library Track R was not executed in this run by operator instruction.
