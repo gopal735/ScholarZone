@@ -15,25 +15,24 @@ on:
         description: "Stage 1 master commit SHA (must contain merge commit)"
         required: true
         type: string
-      expected_workflow_id:
-        description: "Expected Stage 1 workflow ID"
-        required: false
-        type: string
-        default: "" 
-      manifest_sha256:
-        description: "Expected manifest SHA-256 from Stage 1"
+      candidate_digest:
+        description: "Expected candidate digest from Stage 1"
         required: true
         type: string
-      manifest_count:
-        description: "Expected manifest target count from Stage 1"
+      closed_candidate_count:
+        description: "Expected closed candidate count from Stage 1"
         required: true
         type: string
-      manifest_schema_version:
-        description: "Expected manifest schema version from Stage 1"
+      metadata_schema_version:
+        description: "Expected metadata schema version from Stage 1"
         required: true
         type: string
-      manifest_reference_date:
-        description: "Expected manifest reference date from Stage 1"
+      metadata_hash:
+        description: "Expected metadata hash from Stage 1"
+        required: true
+        type: string
+      reference_date:
+        description: "Expected reference date from Stage 1"
         required: true
         type: string
       confirm_execution:
@@ -43,10 +42,6 @@ on:
         default: false
       confirmation_phrase:
         description: "Type EXECUTE PR107 PURGE to authorize deletion"
-        # The phrase is intentionally bound to PR #107, which is the original
-        # purge operation (feat/closed: permanent deletion workflow for CLOSED
-        # scholarships). PR #116 repairs the preflight gate but does not change
-        # the operation identity. The phrase must match byte-for-byte.
         required: true
         type: string
         default: ""
@@ -114,11 +109,11 @@ jobs:
           PREFLIGHT_RUN_ID: ${{ inputs.preflight_run_id }}
           STAGE1_MASTER_SHA: ${{ inputs.stage1_master_sha }}
           SUPPLIED_MERGE_SHA: ${{ inputs.merge_commit_sha }}
-          SUPPLIED_MANIFEST_SHA: ${{ inputs.manifest_sha256 }}
-          SUPPLIED_MANIFEST_COUNT: ${{ inputs.manifest_count }}
-          SUPPLIED_MANIFEST_SCHEMA_VERSION: ${{ inputs.manifest_schema_version }}
-          SUPPLIED_MANIFEST_REFERENCE_DATE: ${{ inputs.manifest_reference_date }}
-          EXPECTED_WORKFLOW_ID: ${{ inputs.expected_workflow_id }}
+          SUPPLIED_CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
+          SUPPLIED_CLOSED_CANDIDATE_COUNT: ${{ inputs.closed_candidate_count }}
+          SUPPLIED_METADATA_SCHEMA_VERSION: ${{ inputs.metadata_schema_version }}
+          SUPPLIED_METADATA_HASH: ${{ inputs.metadata_hash }}
+          SUPPLIED_REFERENCE_DATE: ${{ inputs.reference_date }}
         run: |
           python .github/scripts/verify_preflight_provenance.py
           echo "should_execute=true" >> "$GITHUB_OUTPUT"
@@ -139,11 +134,14 @@ jobs:
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
       EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
-      EXPECTED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
-      EXPECTED_MANIFEST_COUNT: ${{ inputs.manifest_count }}
-      EXPECTED_MANIFEST_SCHEMA_VERSION: ${{ inputs.manifest_schema_version }}
-      EXPECTED_MANIFEST_REFERENCE_DATE: ${{ inputs.manifest_reference_date }}
+      EXPECTED_CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
+      EXPECTED_CLOSED_COUNT: ${{ inputs.closed_candidate_count }}
+      EXPECTED_METADATA_SCHEMA_VERSION: ${{ inputs.metadata_schema_version }}
+      EXPECTED_METADATA_HASH: ${{ inputs.metadata_hash }}
+      EXPECTED_REFERENCE_DATE: ${{ inputs.reference_date }}
       MERGE_COMMIT_SHA: ${{ inputs.merge_commit_sha }}
+      SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY: ${{ secrets.SCHOLARZONE_CANDIDATE_DIGEST_HMAC_KEY }}
+      SCHOLARZONE_TOMBSTONE_HMAC_KEY: ${{ secrets.SCHOLARZONE_TOMBSTONE_HMAC_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -168,10 +166,10 @@ jobs:
           run-id: ${{ inputs.preflight_run_id }}
           github-token: ${{ github.token }}
 
-      - name: Download deletion manifest artifact
+      - name: Download deletion metadata artifact
         uses: actions/download-artifact@v4
         with:
-          name: deletion-manifest
+          name: deletion-metadata
           path: artifacts
           run-id: ${{ inputs.preflight_run_id }}
           github-token: ${{ github.token }}
@@ -181,13 +179,14 @@ jobs:
         run: python .github/scripts/execute_deletion.py
         env:
           MERGE_COMMIT_SHA: ${{ inputs.merge_commit_sha }}
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
 
       - name: Upload Deletion Report
         uses: actions/upload-artifact@v4
         with:
           name: deletion-report
           path: deletion_report.json
-          retention-days: 90
+          retention-days: 7
 
   final-report:
     name: Final Execution Report

@@ -432,6 +432,17 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
         connection.execute(text("ALTER TABLE study_plan_tasks ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_study_plan_tasks_plan_status ON study_plan_tasks (plan_id, status)"))
 
+        # Add entity_type columns to professor_profiles if missing
+        prof_cols = {column["name"] for column in inspect(connection).get_columns("professor_profiles")} if inspect(connection).has_table("professor_profiles") else set()
+        if "entity_type" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN'"))
+        if "entity_type_evidence" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS entity_type_evidence TEXT"))
+        if "entity_type_classified_at" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS entity_type_classified_at TIMESTAMPTZ"))
+        if "ix_professor_entity_type" not in {i["name"] for i in inspect(connection).get_indexes("professor_profiles")}:
+            connection.execute(text("CREATE INDEX IF NOT EXISTS ix_professor_entity_type ON professor_profiles (entity_type)"))
+
         # Dream AI Mentor 2.0 conversation persistence tables.
         connection.execute(text("""
             CREATE TABLE IF NOT EXISTS mentor_conversations (
@@ -1334,7 +1345,16 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
                 connection.execute(text(_stmt))
             except Exception:
                 pass
+        # Create supervisor tables first (includes professor_profiles)
         _create_supervisor_tables(connection)
+        # Then add entity_type columns to professor_profiles if missing
+        prof_cols = {c["name"] for c in inspect(connection).get_columns("professor_profiles")} if inspect(connection).has_table("professor_profiles") else set()
+        if "entity_type" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type VARCHAR(40) NOT NULL DEFAULT 'UNKNOWN'"))
+        if "entity_type_evidence" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type_evidence TEXT"))
+        if "entity_type_classified_at" not in prof_cols:
+            connection.execute(text("ALTER TABLE professor_profiles ADD COLUMN entity_type_classified_at DATETIME"))
         # Same audit instrumentation as PostgreSQL, so a local or test database
         # exercises the identical trigger semantics rather than a stub.
         create_image_audit_schema(connection)
@@ -1465,27 +1485,44 @@ def reset_database_connections() -> None:
 
 def _upgrade_gate6_evidence_retention(connection) -> None:
     if inspect(connection).has_table("scholarship_evidence") and inspect(connection).has_table("scholarships"):
-        fk_name = connection.execute(text(
-            "SELECT con.conname FROM pg_constraint con "
-            "JOIN pg_class c ON c.oid = con.conrelid "
-            "WHERE con.contype = 'f' AND con.conrelid = 'scholarship_evidence'::regclass "
-            "AND con.confrelid = 'scholarships'::regclass ORDER BY con.conname LIMIT 1"
+        # No-backup retention policy: scholarship_evidence is preserved in
+        # place, so the link to a deleted scholarship must become NULL rather
+        # than blocking the deletion (NO ACTION) or deleting the evidence
+        # (CASCADE). Mirror migrations/20261204_evidence_fk_set_null.sql so a
+        # database upgraded at startup converges to the same schema as one
+        # migrated explicitly.
+        is_nullable = connection.execute(text(
+            "SELECT is_nullable FROM information_schema.columns "
+            "WHERE table_schema = current_schema() "
+            "AND table_name = 'scholarship_evidence' "
+            "AND column_name = 'scholarship_id'"
         )).scalar()
-        if fk_name is not None:
-            confdel = connection.execute(text(
-                "SELECT confdeltype FROM pg_constraint WHERE conname = :n "
-                "AND conrelid = 'scholarship_evidence'::regclass"
-            ), {"n": fk_name}).scalar()
-            if confdel != "a":
-                connection.execute(text('ALTER TABLE scholarship_evidence DROP CONSTRAINT "' + fk_name + '"'))
+        if is_nullable == "NO":
+            connection.execute(text(
+                "ALTER TABLE scholarship_evidence ALTER COLUMN scholarship_id DROP NOT NULL"
+            ))
+
+        fk_rows = connection.execute(text(
+            "SELECT con.conname, con.confdeltype FROM pg_constraint con "
+            "WHERE con.contype = 'f' "
+            "AND con.conrelid = 'scholarship_evidence'::regclass "
+            "AND con.confrelid = 'scholarships'::regclass "
+            "ORDER BY con.conname"
+        )).fetchall()
+        canonical = (
+            len(fk_rows) == 1
+            and fk_rows[0][0] == "fk_scholarship_evidence_scholarship_id"
+            and fk_rows[0][1] == "n"
+        )
+        if not canonical:
+            for fk_name, _ in fk_rows:
+                quoted = fk_name.replace('"', '""')
                 connection.execute(text(
-                    "ALTER TABLE scholarship_evidence ADD CONSTRAINT fk_scholarship_evidence_scholarship_id "
-                    "FOREIGN KEY (scholarship_id) REFERENCES scholarships(id) ON DELETE NO ACTION"
+                    f'ALTER TABLE scholarship_evidence DROP CONSTRAINT "{quoted}"'
                 ))
-        else:
             connection.execute(text(
                 "ALTER TABLE scholarship_evidence ADD CONSTRAINT fk_scholarship_evidence_scholarship_id "
-                "FOREIGN KEY (scholarship_id) REFERENCES scholarships(id) ON DELETE NO ACTION"
+                "FOREIGN KEY (scholarship_id) REFERENCES scholarships(id) ON DELETE SET NULL"
             ))
 
     if inspect(connection).has_table("scholarship_evidence_archive"):

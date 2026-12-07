@@ -1,4 +1,4 @@
-﻿"""
+"""
 
 Gate 3: Foreign Key and Dependency Inspection
 
@@ -533,12 +533,16 @@ def main() -> int:
     import os, json
 
     manifest_path = os.environ.get("MANIFEST_PATH", "artifacts/deletion_manifest.json")
+    metadata_path = os.environ.get("MANIFEST_METADATA_PATH", "artifacts/manifest_metadata.json")
 
-    with open(manifest_path) as f:
-
-        _m = json.load(f)
-
-    target_ids = [x["scholarship_id"] for x in _m]
+    try:
+        from ..closed_deletion import load_target_ids_from_stage1_manifest
+        target_ids = load_target_ids_from_stage1_manifest(
+            manifest_path, metadata_path=metadata_path,
+            expected_reference_date=None,
+        )
+    except Exception as e:
+        print("ERROR: " + str(e)); return 1
 
     print(f"Target IDs from dynamic manifest: {target_ids}")
 

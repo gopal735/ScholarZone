@@ -545,14 +545,17 @@ class TestManifestSemantics:
     def test_every_preserve_table_is_named_in_the_manifest(self):
         report = reference_integrity_report()
         assert report["integrity_uncertain"] is False
-        assert report["relationship_count"] == 17
+        assert report["relationship_count"] == 20
         assert set(PRESERVE_MODELS) == {
             "ScholarshipReview", "ScholarshipVerificationHistory", "ScholarshipSnapshot",
             "ScholarshipRestoreRecord", "ImageReview",
             "SavedScholarship", "ApplicationRecord",
             "ScholarshipSupervisorCoverage", "ScholarshipProfessorLink",
             "SupervisorSourceEvidence", "ProfessorOutreachRecord",
-            "OfficialContact", "ScholarshipEvidence", "StudyPlan", "StudyPlanTask",
+            "OfficialContact", "ScholarshipEvidence",
+            "ScholarshipInstitutionRelationship", "FacultyDirectoryResearch",
+            "StudyPlan", "StudyPlanTask",
+            "ScholarshipSupervisorApplicability",
         }
 
 
