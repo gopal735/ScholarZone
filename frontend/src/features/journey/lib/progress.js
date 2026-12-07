@@ -325,6 +325,10 @@ export function candidateActions(doc, referenceIso = todayIso()) {
   }
 
   for (const entry of doc.timeline) {
+    // A submitted or completed application is finished work. Without this
+    // guard a target that was on time when completed becomes a permanent
+    // "overdue" action the moment its date passes.
+    if (entry.progress === 'submitted' || entry.progress === 'done') continue
     const status = personalDateStatus(entry.personalTarget, referenceIso)
     if (status.state === 'overdue') {
       actions.push({
