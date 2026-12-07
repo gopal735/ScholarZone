@@ -1252,30 +1252,32 @@ def test_regression_elevated_database_role():
     assert any("BYPASSRLS" in e for e in errors)
 
 
-def test_regression_missing_gate_specific_config():
-    """Test that gate-specific config loading works correctly."""
+def test_regression_missing_gate_specific_config(monkeypatch):
+    """Test gate-specific config without leaking environment mutations."""
     from app.services.purge_preflight.config import load_config
     import os
 
-    # Clear all env vars first
+    # Clear all env vars first. pytest restores the caller's environment
+    # after this test; direct os.environ mutation would contaminate later
+    # PostgreSQL and retention tests.
     for key in list(os.environ.keys()):
         if key.startswith(('SCHOLARZONE_', 'EXPECTED_', 'GPG_', 'RESTORE_TEST_', 'TEST_DATABASE_', 'ARTIFACT_', 'DURABLE_')):
-            del os.environ[key]
+            monkeypatch.delenv(key, raising=False)
 
     # Gate 1 should only require TEST_DATABASE_URL
-    os.environ['TEST_DATABASE_URL'] = 'postgresql://test:test@localhost/test_purge'
+    monkeypatch.setenv('TEST_DATABASE_URL', 'postgresql://test:test@localhost/test_purge')
     config = load_config(gates_to_run={'gate1'})
     assert config.database.test_url == 'postgresql://test:test@localhost/test_purge'
     assert config.database.readonly_url == ''
     assert config.gpg.recipient == ''
 
     # Clear and test Gate 2
-    del os.environ['TEST_DATABASE_URL']
-    os.environ['SCHOLARZONE_DATABASE_URL_RO'] = 'postgresql://ro@localhost/db'
-    os.environ['EXPECTED_NEON_PROJECT_ID'] = 'proj-123'
-    os.environ['EXPECTED_NEON_BRANCH_ID'] = 'branch-456'
-    os.environ['EXPECTED_NEON_BRANCH_NAME'] = 'main'
-    os.environ['EXPECTED_DATABASE_NAME'] = 'scholarzone'
+    monkeypatch.delenv('TEST_DATABASE_URL', raising=False)
+    monkeypatch.setenv('SCHOLARZONE_DATABASE_URL_RO', 'postgresql://ro@localhost/db')
+    monkeypatch.setenv('EXPECTED_NEON_PROJECT_ID', 'proj-123')
+    monkeypatch.setenv('EXPECTED_NEON_BRANCH_ID', 'branch-456')
+    monkeypatch.setenv('EXPECTED_NEON_BRANCH_NAME', 'main')
+    monkeypatch.setenv('EXPECTED_DATABASE_NAME', 'scholarzone')
     config = load_config(gates_to_run={'gate2'})
     assert config.database.readonly_url == 'postgresql://ro@localhost/db'
     assert config.database.expected_neon_project_id == 'proj-123'
@@ -1283,24 +1285,24 @@ def test_regression_missing_gate_specific_config():
     # Clear and test Gate 4
     for key in list(os.environ.keys()):
         if key.startswith(('SCHOLARZONE_', 'EXPECTED_')):
-            del os.environ[key]
-    os.environ['SCHOLARZONE_DATABASE_URL_BACKUP'] = 'postgresql://backup@localhost/db'
-    os.environ['GPG_RECIPIENT'] = 'test@example.com'
-    os.environ['GPG_EXPECTED_FINGERPRINT'] = 'A' * 40
-    os.environ['RESTORE_TEST_PGHOST'] = 'localhost'
-    os.environ['RESTORE_TEST_PGPORT'] = '5432'
-    os.environ['RESTORE_TEST_PGUSER'] = 'test'
-    os.environ['RESTORE_TEST_PGPASSWORD'] = 'test'
-    os.environ['DURABLE_STORAGE_PROVIDER'] = 's3'
-    os.environ['DURABLE_STORAGE_BUCKET'] = 'test-bucket'
-    os.environ['DURABLE_STORAGE_REGION'] = 'us-east-1'
-    os.environ['DURABLE_STORAGE_CREDENTIAL'] = 'test-key'
-    os.environ['DURABLE_STORAGE_CREDENTIAL_SECRET'] = 'test-secret'
-    os.environ['EXPECTED_NEON_PROJECT_ID'] = 'proj-123'
-    os.environ['EXPECTED_NEON_BRANCH_ID'] = 'branch-456'
-    os.environ['EXPECTED_NEON_BRANCH_NAME'] = 'main'
-    os.environ['EXPECTED_DATABASE_NAME'] = 'scholarzone'
-    os.environ['EXPECTED_DATABASE_HOST'] = 'localhost'
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv('SCHOLARZONE_DATABASE_URL_BACKUP', 'postgresql://backup@localhost/db')
+    monkeypatch.setenv('GPG_RECIPIENT', 'test@example.com')
+    monkeypatch.setenv('GPG_EXPECTED_FINGERPRINT', 'A' * 40)
+    monkeypatch.setenv('RESTORE_TEST_PGHOST', 'localhost')
+    monkeypatch.setenv('RESTORE_TEST_PGPORT', '5432')
+    monkeypatch.setenv('RESTORE_TEST_PGUSER', 'test')
+    monkeypatch.setenv('RESTORE_TEST_PGPASSWORD', 'test')
+    monkeypatch.setenv('DURABLE_STORAGE_PROVIDER', 's3')
+    monkeypatch.setenv('DURABLE_STORAGE_BUCKET', 'test-bucket')
+    monkeypatch.setenv('DURABLE_STORAGE_REGION', 'us-east-1')
+    monkeypatch.setenv('DURABLE_STORAGE_CREDENTIAL', 'test-key')
+    monkeypatch.setenv('DURABLE_STORAGE_CREDENTIAL_SECRET', 'test-secret')
+    monkeypatch.setenv('EXPECTED_NEON_PROJECT_ID', 'proj-123')
+    monkeypatch.setenv('EXPECTED_NEON_BRANCH_ID', 'branch-456')
+    monkeypatch.setenv('EXPECTED_NEON_BRANCH_NAME', 'main')
+    monkeypatch.setenv('EXPECTED_DATABASE_NAME', 'scholarzone')
+    monkeypatch.setenv('EXPECTED_DATABASE_HOST', 'localhost')
     config = load_config(gates_to_run={'gate4'})
     assert config.database.backup_url == 'postgresql://backup@localhost/db'
     assert config.gpg.recipient == 'test@example.com'
