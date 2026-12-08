@@ -401,6 +401,17 @@ describe('next actions', () => {
     expect(nextActions(doc)).toEqual([])
   })
 
+  it.each(['done', 'submitted'])(
+    'does not surface a %s target whose date has passed as overdue',
+    (progress) => {
+      const doc = normalizeJourneyDocument({
+        timeline: [{ label: 'Submitted', personalTarget: '2020-01-01', progress }],
+      })
+      const actions = candidateActions(doc, '2026-12-07')
+      expect(actions.some((action) => action.key === 'overdue-target')).toBe(false)
+    },
+  )
+
   it('orders an overdue personal target above everything else', () => {
     const doc = normalizeJourneyDocument({
       shortlist: [{ name: 'A', country: 'UK', degree: 'MSc', trust: 'verified' }],

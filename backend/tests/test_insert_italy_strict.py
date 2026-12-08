@@ -162,6 +162,32 @@ class TestInsertItalyStrict:
         _init_db()
         _seed_master_baseline()
 
+        # Keep this test independent of mutable research output.  Supplying a
+        # valid, disposable candidate verifies that dry-run makes no DB writes;
+        # lifecycle correctness itself is covered separately.
+        candidates_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "title": "Dry Run Test Scholarship",
+                        "country": "Italy",
+                        "provider": "Phase 3 Test Provider",
+                        "academic_year": "2026/2027",
+                        "status": "open",
+                        "application_deadline": (
+                            datetime.now(timezone.utc) + timedelta(days=30)
+                        ).date().isoformat(),
+                        "official_source_url": "https://example.test/dry-run",
+                        "preferred_id": 1337,
+                        "is_verified": True,
+                        "last_verified_at": datetime.now(timezone.utc).date().isoformat(),
+                        "verification_status": "active",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
         exit_code = main(dry_run=True)
         assert exit_code == 0
 
