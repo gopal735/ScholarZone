@@ -573,7 +573,6 @@ NEW_TABLE_INDEXES: dict[str, list[str]] = {
         "ix_professor_institution_department ON professor_profiles (institution_name, department_name)",
         "ix_professor_canonical_name ON professor_profiles (canonical_name)",
         "ix_professor_profile_status ON professor_profiles (profile_status)",
-        "ix_professor_entity_type ON professor_profiles (entity_type)",
         "ix_professor_next_verification_at ON professor_profiles (next_verification_at)",
     ],
     "scholarship_professor_links": [

@@ -18,7 +18,8 @@ import {
   formatUnifiedResponse, 
   setLocalAIEnabled,
   isLocalAIEnabled,
-  classifyRoute
+  classifyRoute,
+  askAIAssistant
 } from '../services/unifiedAI'
 import { MentorRateLimitedError, MentorValidationError, MentorUnavailableError, MentorUnauthenticatedError } from '../services/mentorService'
 import { setMentorSessionScope } from '../services/mentorService'
@@ -753,7 +754,6 @@ export default function UnifiedAIPage() {
           // Public discovery request: safe to use public fallback
           errorMessage = 'Your session has expired. Public scholarship search is still available.'
           try {
-            const { askAIAssistant } = await import('../services/aiAssistant')
             if (!isRequestCurrent()) return
             const fallback = await askAIAssistant({ question: userMessage })
             if (!isRequestCurrent()) return
@@ -782,21 +782,20 @@ export default function UnifiedAIPage() {
         retryable = true
       } else if (error instanceof MentorValidationError) {
         errorMessage = 'Validation failed. Please check your request and try again.'
-      } else if (error instanceof MentorUnavailableError) {
-        if (isMentorMode) {
-          // Private Mentor request: never fall back to public search
-          errorMessage = 'Mentor service is temporarily unavailable. Please try again later.'
-        } else {
-          // Public discovery request: safe to use public fallback
-          errorMessage = 'Mentor service is temporarily unavailable. Using grounded search instead.'
-          try {
-            const { askAIAssistant } = await import('../services/aiAssistant')
-            if (!isRequestCurrent()) return
-            const fallback = await askAIAssistant({ question: userMessage })
-            if (!isRequestCurrent()) return
-            const formatted = formatUnifiedResponse(fallback, 'grounded')
-            if (!isRequestCurrent()) return
-            setMessages(prev => [...prev, {
+        } else if (error instanceof MentorUnavailableError) {
+          if (isMentorMode) {
+            // Private Mentor request: never fall back to public search
+            errorMessage = 'Mentor service is temporarily unavailable. Please try again later.'
+          } else {
+            // Public discovery request: safe to use public fallback
+            errorMessage = 'Mentor service is temporarily unavailable. Using grounded search instead.'
+            try {
+              if (!isRequestCurrent()) return
+              const fallback = await askAIAssistant({ question: userMessage })
+              if (!isRequestCurrent()) return
+              const formatted = formatUnifiedResponse(fallback, 'grounded')
+              if (!isRequestCurrent()) return
+              setMessages(prev => [...prev, {
               role: 'assistant',
               content: formatted.answer,
               mentorResponse: formatted.mentorResponse || null,

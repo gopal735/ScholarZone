@@ -33,6 +33,7 @@ from .routers.supervisors_global import router as supervisors_global_router
 from .routers.outreach import router as outreach_router
 from .routers.supervisor_email import router as supervisor_email_router
 from .routers.countries import router as countries_router
+from .routers.dream_to_scholarship.router import router as dream_to_scholarship_router
 from .routers.ai import router as ai_router
 from .services.application_workspace import WorkspaceError
 from .seed import seed_database
@@ -97,6 +98,20 @@ _db_init_error: str | None = None
 _db_lock = Lock()
 
 
+def _skip_test_seed_requested() -> bool:
+    raw = os.getenv("SCHOLARZONE_SKIP_TEST_SEED", "").strip().lower()
+    if raw not in {"1", "true", "yes", "on"}:
+        return False
+    environment = os.getenv("SCHOLARZONE_ENVIRONMENT", "development").strip().lower()
+    if environment != "test":
+        logger.warning(
+            "SCHOLARZONE_SKIP_TEST_SEED ignored outside test environment (environment=%s)",
+            environment,
+        )
+        return False
+    return True
+
+
 def _run_init() -> None:
     global _db_ready, _db_init_error
     settings = get_settings()
@@ -153,10 +168,13 @@ def _run_init() -> None:
         _db_init_error = str(exc)
         _db_ready = False
         return
-    try:
-        seed_database()
-    except Exception:
-        logger.exception("Database seeding failed", exc_info=True)
+    if _skip_test_seed_requested():
+        logger.info("SCHOLARZONE_SKIP_TEST_SEED set in test environment: skipping seed_database()")
+    else:
+        try:
+            seed_database()
+        except Exception:
+            logger.exception("Database seeding failed", exc_info=True)
 
 
 @asynccontextmanager
@@ -421,6 +439,7 @@ app.include_router(outreach_router)
 app.include_router(supervisor_email_router)
 
 app.include_router(countries_router)
+app.include_router(dream_to_scholarship_router)
 
 
 
