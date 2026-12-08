@@ -89,3 +89,11 @@ Recovery/report worktree: C:\Users\GopaL\AppData\Local\Temp\kilo\sz-global-recov
 - Execute full PG16/PG18 integration + full backend/frontend suite with reproducible logs for canonical PR/worktree candidates.
 - Research Library Track R was not executed in this run by operator instruction.
 
+### Country-policy follow-up (2026-12-08T06:08:07Z)
+- Verified commit 8b015d54a05e3999a57131d1c6ed223ee8cc83ba is the intended portable country-policy fix (includes backend/app/services/country_policy.py + backend/tests/test_country_policy.py + repo/snapshot/sitemap/seed/tests changes). Dirty main-worktree ackend/app/services/country_policy.py is a conflicting untracked variant (different from 8b015d54 and not on master) and was NOT pushed.
+- Clean worktree verification (sz-country-portable-final, branch fix/country-exclusion-portable-final @ 8b015d54): python -m pytest backend/tests/test_country_policy.py backend/tests/test_scholarships.py -q => 23 passed, 1 warning (StarletteDeprecationWarning), 6.41s.
+- Opened PR #129 https://github.com/gopal735/ScholarZone/pull/129 (head fix/country-exclusion-portable-final -> master).
+
+### PR CI final confirmation
+- PR #127: CI completed SUCCESS (run 47899018745, head b59c79b3a7bea50f15a79f3a25333403b7364b52).
+- PR #128: CI completed SUCCESS (run 47898878870, head 75a6df31b40e999295e1cb03d09617135a1fea4c).
