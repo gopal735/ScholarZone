@@ -1,0 +1,277 @@
+{
+  "timestamp": "2026-12-08T00:37:37.071092",
+  "timestamp_note": "deterministic=max input mtime",
+  "layers": [
+    {
+      "layer": "A_ORIGINAL_ARCHIVE",
+      "errors": 40,
+      "warnings": 0,
+      "info": 4,
+      "error_items": [
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Guide 11_RESEARCH_PROPOSAL_AND_SUPERVISOR_FIT_GUIDE references unknown claim ID: CLM-H.8-001",
+          "file": "32_GUIDE_CLAIMS_LINKS.json",
+          "line": 0
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Cross-guide claim CLM-D.6-001 not in claim register",
+          "file": "32_GUIDE_CLAIMS_LINKS.json",
+          "line": 0
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Cross-guide claim CLM-H.5-001 not in claim register",
+          "file": "32_GUIDE_CLAIMS_LINKS.json",
+          "line": 0
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Cross-guide claim CLM-H.8-001 not in claim register",
+          "file": "32_GUIDE_CLAIMS_LINKS.json",
+          "line": 0
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: chevening.org/scholar-stories/awardee-001",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 2
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: chevening.org/scholar-stories/awardee-001",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 2
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: chevening.org/scholar-stories/awardee-002",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 3
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: chevening.org/scholar-stories/awardee-002",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 3
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: commonwealthscholarships.org/alumni/awardee-003",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 4
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: commonwealthscholarships.org/alumni/awardee-003",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 4
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: commonwealthscholarships.org/alumni/awardee-004",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 5
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: commonwealthscholarships.org/alumni/awardee-004",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 5
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: Supervisor alignment meetings; Gates mock interview; Proposal refinement",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 6
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: gatescambridge.org/scholars/awardee-006",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 7
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: gatescambridge.org/scholars/awardee-006",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 7
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: usefp.org/alumni/awardee-007",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 8
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: usefp.org/alumni/awardee-007",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 8
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: usefp.org/alumni/awardee-008",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 9
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: usefp.org/alumni/awardee-008",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 9
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: daad.de/alumni/awardee-009",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 10
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: daad.de/alumni/awardee-009",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 10
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: daad.de/alumni/awardee-010",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 11
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: daad.de/alumni/awardee-010",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 11
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: dfat.gov.au/australia-awards/alumni/awardee-011",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 12
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: dfat.gov.au/australia-awards/alumni/awardee-011",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 12
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: dfat.gov.au/australia-awards/alumni/awardee-012",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 13
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: dfat.gov.au/australia-awards/alumni/awardee-012",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 13
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: mext.go.jp/alumni/awardee-013",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 14
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: mext.go.jp/alumni/awardee-013",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 14
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: studyinkorea.go.kr/alumni/awardee-014",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 15
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: studyinkorea.go.kr/alumni/awardee-014",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 15
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: Official alumni profile",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 16
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: 2024-08-01",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 17
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: HKPFS application via university; Supervisor nomination; Proposal defence",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 18
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: erasmusmundus.eu/alumni/awardee-018",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 19
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: erasmusmundus.eu/alumni/awardee-018",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 19
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: si.se/alumni/awardee-019",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 20
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: si.se/alumni/awardee-019",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 20
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Placeholder awardee URL detected: rhodeshouse.ox.ac.uk/bangladesh/awardee-020",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 21
+        },
+        {
+          "layer": "A_ORIGINAL_ARCHIVE",
+          "message": "Invalid URL format: rhodeshouse.ox.ac.uk/bangladesh/awardee-020",
+          "file": "30_AWARDEE_CASE_SAMPLE.csv",
+          "line": 21
+        }
+      ],
+      "warning_items": []
+    },
+    {
+      "layer": "B_REMEDIATION_DATASET",
+      "errors": 0,
+      "warnings": 0,
+      "info": 40,
+      "error_items": [],
+      "warning_items": []
+    },
+    {
+      "layer": "C_PUBLICATION_CANDIDATE",
+      "errors": 0,
+      "warnings": 0,
+      "info": 1,
+      "error_items": [],
+      "warning_items": []
+    }
+  ],
+  "totals": {
+    "errors": 40,
+    "warnings": 0,
+    "info": 45
+  },
+  "notes": "Layer A is expected to retain historical original-archive issues. Layers B/C must have zero unresolved critical errors for publication-candidate acceptance."
+}

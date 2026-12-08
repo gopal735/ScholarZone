@@ -1,0 +1,25 @@
+dataset,record_id,field,old_value,new_value,change_reason,phase
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.4-002,source_ids,"SRC-013, SRC-011 (financial aid pages)","SRC-013, SRC-011",Removed parenthetical note from source_id,Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.5-001,source_ids,"SRC-001 (UG not eligible), SRC-015 (GKS UG), SRC-016 (CSC UG)","SRC-001, SRC-015, SRC-016",Removed parenthetical notes from source_ids,Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.5-003,source_ids,"SRC-004 (DAAD PhD), SRC-014 (MEXT PhD), SRC-018 (HKPFS)","SRC-004, SRC-014, SRC-018",Removed parenthetical notes from source_ids,Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-E.5-001,source_ids,"SRC-004 (DAAD), SRC-014 (MEXT), SRC-018 (HKPFS), SRC-022","SRC-004, SRC-014, SRC-018, SRC-022",Removed parenthetical notes from source_ids,Phase 6
+PHASE_6_CLAIM_REGISTER.json,All claims,source_ids,String (comma-separated),Array of strings,JSON format normalization for multi-value fields,Phase 6
+PHASE_6_CLAIM_REGISTER.json,All claims,guide_refs,String (comma-separated),Array of strings,JSON format normalization for multi-value fields,Phase 6
+PHASE_6_SOURCE_REGISTER.csv,SRC-030,last_updated_date,"2024-09-01 student-rate date stated by Lusaka mission; 2025 mission pages confirm 11,904/992 (accessed 2026-12-07)","2025-01-01",Corrected to valid ISO 8601 date (earliest confirmation of current rate),Phase 6
+PHASE_6_CLAIM_SOURCE_CROSSWALK.csv,All rows,notes,"AU/DE/UK/CA critical claims refreshed 2026-12-07; others carried from corrected register pending human/content QA.","Phase 6: source_ids normalized; AU/DE/UK/CA critical claims refreshed 2026-12-07",Added Phase 6 prefix to notes for traceability,Phase 6
+PHASE_6_COUNTRY_DOSSIER_REGISTER.csv,All 19 rows,phase6_verification_status,(new column),"PENDING_SOURCE_INTEGRATION / OUT_OF_CANONICAL_SCOPE",Added Phase 6 verification status column,Phase 6
+PHASE_6_PROGRAMME_DOSSIER_REGISTER.csv,All 12 rows,phase6_verification_status,(new column),"PENDING_SOURCE_INTEGRATION",Added Phase 6 verification status column,Phase 6
+PHASE_6_GUIDE_CONTENT_REGISTER.csv,All 24 rows,phase6_verification_status,(new column),"VERIFIED_PRESENT_READ_ONLY / PENDING_CLAIM_INTEGRATION / REMEDIATION_DRAFT / REFERENCE_DOC",Added Phase 6 verification status column,Phase 6
+PHASE_6_BANGLADESH_GAP_REGISTER.csv,All 5 rows,phase6_status,(new column),"READY_FOR_PUBLICATION_AS_ADDENDUM / REQUIRES_LIMITATION_NOTE",Added Phase 6 status column,Phase 6
+PHASE_6_PUBLICATION_CANDIDATE_MANIFEST.csv,All 45 rows,phase6_update,(new column),"Phase 6: ...",Added Phase 6 update column for traceability,Phase 6
+PHASE_6_AWARDEE_VERIFICATION_REGISTER.csv,—,—,—,—,No changes required; all 20 cases correctly EXCLUDED_FROM_PUBLICATION,Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.9-001,source_ids,"SRC-001 (Chevening fraud warning), SRC-002 (USEFP warning), SRC-008 (UKVI warning)","SRC-001, SRC-002, SRC-008",Removed parenthetical notes from source_ids,Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.3-001,source_ids,"SRC-001, SRC-002, SRC-004, SRC-013, SRC-014, SRC-015, SRC-016, SRC-017","SRC-001, SRC-002, SRC-004, SRC-013, SRC-014, SRC-015, SRC-016, SRC-017",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.3-002,source_ids,"SRC-006, SRC-007, SRC-028","SRC-006, SRC-007, SRC-028",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.3-003,source_ids,"SRC-007, SRC-029","SRC-007, SRC-029",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.1-005,source_ids,"SRC-020","SRC-020",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-F.3-001,source_ids,"SRC-020","SRC-020",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.1-001,source_ids,"SRC-001, SRC-003, SRC-004","SRC-001, SRC-003, SRC-004",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.1-002,source_ids,"SRC-001, SRC-007, SRC-018","SRC-001, SRC-007, SRC-018",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.1-003,source_ids,"SRC-006, SRC-004","SRC-006, SRC-004",No change (already clean),Phase 6
+PHASE_6_CLAIM_REGISTER.csv,CLM-A.1-004,source_ids,"SRC-006, SRC-007","SRC-006, SRC-007",No change (already clean),Phase 6
