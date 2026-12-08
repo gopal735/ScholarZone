@@ -256,12 +256,26 @@ def check_worktree_isolation(repo_root: Path) -> tuple[bool, str]:
 
 
 def find_nested_repos(repo_root: Path) -> List[str]:
-    """Find any nested .git directories (accidental nested repositories)."""
+    """Find any nested .git directories (accidental nested repositories).
+
+    Excludes:
+    - Main repo's .git directory
+    - Worktree .git files (contain "gitdir: " pointer)
+    - Common tool directories (node_modules, .kilo, __pycache__, .github)
+    """
     nested = []
     for git_dir in repo_root.rglob(".git"):
-        # Skip the main .git
+        # Skip the main .git directory
         if git_dir == repo_root / ".git":
             continue
+        # Skip worktree .git files (they contain "gitdir: " pointer to main repo)
+        if git_dir.is_file():
+            try:
+                content = git_dir.read_text().strip()
+                if content.startswith("gitdir:"):
+                    continue  # This is a worktree pointer, not a nested repo
+            except Exception:
+                pass
         # Skip .git in node_modules, .kilo, etc.
         parts = git_dir.relative_to(repo_root).parts
         if any(skip in parts for skip in ["node_modules", ".kilo", "__pycache__", ".github"]):
@@ -491,6 +505,7 @@ _PR107_ALLOWED_FILES = frozenset({
     "backend/migrations/20261123_purge_hardening.sql",
     "backend/migrations/20261124_scholarship_evidence.sql",
     "backend/migrations/20261124_scholarship_evidence_archive.sql",
+    "backend/migrations/20261204_evidence_fk_set_null.sql",
     "backend/requirements.txt",
     "backend/scripts/closed_deletion_cli.py",
     "backend/scripts/init_gate2_test_db.py",
