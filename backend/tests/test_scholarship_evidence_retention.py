@@ -186,7 +186,7 @@ class TestEvidencePreservedInPlace:
                 )).all()
                 assert len(fk_rows) == 1
                 assert fk_rows[0][0] == "fk_scholarship_evidence_scholarship_id"
-                assert fk_rows[0][1] == "c"  # PostgreSQL SET NULL
+                assert fk_rows[0][1] == "n"  # PostgreSQL SET NULL
 
 
 class TestFKPolicyEnforcement:
