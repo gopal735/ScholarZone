@@ -102,3 +102,7 @@ Recovery/report worktree: C:\Users\GopaL\AppData\Local\Temp\kilo\sz-global-recov
 extActions overdue-target) because branch was based on master without PR127 guard. Frontend snapshot job showed 711/712 pass, 1 fail.
 - Fix: cherry-picked c51bf37a onto fix/country-exclusion-portable-final in clean worktree (no conflicts), verified journeyLogic.test.js => 65 passed, pushed new head 1b463566821fe3f65c169ea743aac6e29df03e73 to origin/fix/country-exclusion-portable-final (PR #129 head updated).
 - CI for new PR129 head pending at push time.
+### Final handoff (2026-12-08T06:19:00Z)
+- PR #129 head updated to 1b46356648fa6c670e6aef13faf47f158edc4c66 (includes original 8b015d54 country-policy fix + c51bf37a journey overdue-target guard to satisfy current date-sensitive frontend test). Snapshot workflow passed: https://github.com/gopal735/ScholarZone/actions/runs/48000118164 (success). Main CI run https://github.com/gopal735/ScholarZone/actions/runs/48000118092 still in_progress (backend-tests pending) at handoff.
+- Dirty main worktree remains intentionally untouched (197 changed entries) on fix/no-backup-purge-redesign @ f85be3435e770036ef7c28a176c5fe94a6977b1f; no destructive cleanup. Research Library track was not touched per operator instruction.
+- Recommended next safe steps: watch PR129 CI to completion; extract dirty mentor/supervisor/PR122-migration/country worktree deltas into clean isolated branches with targeted+full tests; run PG16/PG18 integration on disposable DB; then update global inventory/dashboard with evidence.
