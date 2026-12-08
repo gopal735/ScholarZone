@@ -97,3 +97,8 @@ Recovery/report worktree: C:\Users\GopaL\AppData\Local\Temp\kilo\sz-global-recov
 ### PR CI final confirmation
 - PR #127: CI completed SUCCESS (run 47899018745, head b59c79b3a7bea50f15a79f3a25333403b7364b52).
 - PR #128: CI completed SUCCESS (run 47898878870, head 75a6df31b40e999295e1cb03d09617135a1fea4c).
+### PR 129 CI diagnosis/fix (2026-12-08T06:10:45Z)
+- PR #129 (country-policy, head 8b015d54) failed CI on same time-sensitive journey test (
+extActions overdue-target) because branch was based on master without PR127 guard. Frontend snapshot job showed 711/712 pass, 1 fail.
+- Fix: cherry-picked c51bf37a onto fix/country-exclusion-portable-final in clean worktree (no conflicts), verified journeyLogic.test.js => 65 passed, pushed new head 1b463566821fe3f65c169ea743aac6e29df03e73 to origin/fix/country-exclusion-portable-final (PR #129 head updated).
+- CI for new PR129 head pending at push time.
