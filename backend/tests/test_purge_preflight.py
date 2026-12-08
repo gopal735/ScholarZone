@@ -931,12 +931,7 @@ def test_gate1_integration_with_disposable_db():
 # GATE 2 INTEGRATION TESTS (Real PostgreSQL - PG16 and PG18)
 # =============================================================================
 
-CANONICAL_TARGET_IDS = [
-    2, 54, 59, 62, 103, 382, 492, 496, 497, 510,
-    521, 556, 563, 583, 587, 588, 592, 594, 624, 626,
-    642, 651, 652, 655, 657, 662, 666, 677, 711, 724,
-    788, 1216, 1218, 1278
-]
+from app.services.purge_preflight.manifest import CANONICAL_TARGET_IDS
 
 EXPECTED_NEON_PROJECT_ID_PG16 = "test-project-16"
 EXPECTED_NEON_BRANCH_ID_PG16 = "test-branch-16"

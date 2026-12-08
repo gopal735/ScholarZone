@@ -26,13 +26,7 @@ if str(BACKEND_DIR) not in sys.path:
 import psycopg2
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
-# Canonical target IDs from manifest
-CANONICAL_TARGET_IDS = [
-    2, 54, 59, 62, 103, 382, 492, 496, 497, 510,
-    521, 556, 563, 583, 587, 588, 592, 594, 624, 626,
-    642, 651, 652, 655, 657, 662, 666, 677, 711, 724,
-    788, 1216, 1218, 1278
-]
+from app.services.purge_preflight.manifest import CANONICAL_TARGET_IDS
 
 EXPECTED_NEON_PROJECT_ID = os.getenv("EXPECTED_NEON_PROJECT_ID", "test-project")
 EXPECTED_NEON_BRANCH_ID = os.getenv("EXPECTED_NEON_BRANCH_ID", "test-branch")
