@@ -60,6 +60,20 @@ def classify_scholarship_institution(scholarship) -> list[dict]:
     source_host = _host_of(source_url)
     country = getattr(scholarship, "country", None)
 
+    # No official source URL at all: institution not yet identified
+    if not source_url or not source_host:
+        results.append({
+            "relationship_type": InstitutionRelationshipType.INSTITUTION_NOT_YET_IDENTIFIED.value,
+            "institution_name": None,
+            "official_domain": None,
+            "country": country,
+            "evidence_source_url": source_url,
+            "evidence_source_type": "none",
+            "evidence_summary": "No official source URL available; institution cannot be identified from current data.",
+            "confidence": 10,
+        })
+        return results
+
     # Government programme host.
     if source_host and any(m in source_host for m in GOVERNMENT_HOST_MARKERS):
         results.append({
@@ -166,10 +180,12 @@ def classify_scholarship_institution(scholarship) -> list[dict]:
         })
         return results
 
-    # Default for non-institutional sponsor: foundation/sponsor funded, no fixed host.
+    # Check for conflicting institution evidence (multiple hosts suggested)
+    # This would require additional data sources; for now, we explicitly mark
+    # the no-fixed-host case as NO_FIXED_HOST_INSTITUTION for clarity.
     sponsor_name = getattr(scholarship, "official_source", None) or source_host or "sponsor"
     results.append({
-        "relationship_type": InstitutionRelationshipType.FOUNDATION_OR_SPONSOR_FUNDED.value,
+        "relationship_type": InstitutionRelationshipType.NO_FIXED_HOST_INSTITUTION.value,
         "institution_name": None,
         "official_domain": None,
         "country": country,
