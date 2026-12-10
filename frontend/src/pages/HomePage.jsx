@@ -1,10 +1,9 @@
-﻿import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-
-import { Link } from 'react-router-dom'
-
+﻿import { Link } from 'react-router-dom'
 import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useScholarshipStats } from '../hooks/useScholarshipStats'
+
+
 
 import { useSavedScholarships } from '../hooks/useSavedScholarships'
 
@@ -326,7 +325,12 @@ export default function HomePage() {
   } = useScholarshipDirectory() || {}
   const retryDirectory = retryFromHook || refetchFromHook || (() => {})
 
-  const { stats } = useScholarshipStats()
+  // D-003: live counts from shared directory source (single fetch owner).
+  const stats = {
+    total: directoryScholarships.length,
+    verified: directoryScholarships.filter((s) => s?.verification_status === 'active').length,
+  }
+
 
   const { savedIds, toggleSaved } = useSavedScholarships()
 
@@ -3527,4 +3531,8 @@ export default function HomePage() {
   )
 
 }
+
+
+
+
 

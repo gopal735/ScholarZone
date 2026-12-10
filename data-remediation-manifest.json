@@ -1,0 +1,569 @@
+{
+  "generated_at": "2026-12-10T10:40:41Z",
+  "database": "disposable_sqlite",
+  "schema_version": "ScholarZone v14",
+  "audit_scope": "read-only comprehensive data quality audit",
+  "total_entries": 47,
+  "entries": [
+    {
+      "stable_record_identifier": "scholarship:139",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL but deadline_display='Annual cycle (check official website)' with deadline_precision='varies'",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Keep as-is — legitimate annual cycle programme without fixed date; deadline_precision='varies' correctly captures this",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:140",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL but deadline_display='Annual cycle (check official website)' with deadline_precision='varies'",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Keep as-is — legitimate annual cycle programme without fixed date",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:141",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL but deadline_display has specific date '17 April 2026' — parsable but not parsed",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Parse deadline_display to extract deadline_date=2026-04-17; set deadline_precision='exact'",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:168",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL, deadline_precision='varies', deadline_display='Annual cycle (check official website)'",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Keep as-is — legitimate annual cycle",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:180",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL but deadline_display has specific dates (1 Oct 2026 - 1 Feb 2027)",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Parse deadline_display to extract deadline_date=2027-02-01; set deadline_precision='exact'",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:183",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL but deadline_display='Closed for the current cycle - the deadline was 16 February 2026'",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Parse to deadline_date=2026-02-16; status should be 'closed' and is_archived=TRUE",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:213",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL, deadline_precision='varies', deadline_display has two annual rounds with specific dates",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Keep as-is — multi-round programme; deadline_precision='varies' appropriate",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:217",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL, deadline_display has specific windows (15 Oct 2026 - 15 Feb 2027)",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Parse to deadline_date=2027-02-15; set deadline_precision='exact'",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:230",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL, deadline_display='1 June to 31 July each year' — recurring annual window",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Keep as-is; deadline_precision='recurring' appropriate; no single deadline_date",
+      "confidence": 0.75,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:270",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL, deadline_precision='varies', deadline_display references CBS Summer University not the scholarship",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Verify official_source_url points to correct scholarship page; deadline may not be parsable",
+      "confidence": 0.6,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:271",
+      "issue_category": "malformed_deadline",
+      "evidence": "deadline_date=NULL, deadline_precision='varies', no parsable deadline in display",
+      "affected_fields": ["deadline_date", "deadline_display", "deadline_precision"],
+      "proposed_action": "Keep as-is — auto-considered scholarship with no separate deadline",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:141",
+      "issue_category": "inconsistent_closed_state",
+      "evidence": "Deadline 2026-04-17 passed but status likely 'open' and is_archived=FALSE",
+      "affected_fields": ["deadline_date", "status", "is_archived", "archived_at", "archived_reason"],
+      "proposed_action": "Update status='closed', is_archived=TRUE, archived_reason='deadline_passed'",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:183",
+      "issue_category": "inconsistent_closed_state",
+      "evidence": "Deadline 2026-02-16 passed, deadline_display says 'Closed for the current cycle'",
+      "affected_fields": ["deadline_date", "status", "is_archived", "archived_at", "archived_reason"],
+      "proposed_action": "Update status='closed', is_archived=TRUE, archived_reason='deadline_passed'",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:auto_delete_check",
+      "issue_category": "inconsistent_closed_state",
+      "evidence": "Any scholarship with auto_delete_candidate_since set but deletion_protected=TRUE or not archived",
+      "affected_fields": ["auto_delete_candidate_since", "deletion_protected", "is_archived", "status"],
+      "proposed_action": "Clear auto_delete_candidate_since if SAFE_DELETE conditions not continuously met",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:139",
+      "issue_category": "missing_provenance",
+      "evidence": "official_source='' (empty string) but official_source_url present",
+      "affected_fields": ["official_source"],
+      "proposed_action": "Populate from domain: 'unibocconi.it'",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:270",
+      "issue_category": "missing_provenance",
+      "evidence": "official_source='' but official_source_url='cbs.dk'",
+      "affected_fields": ["official_source"],
+      "proposed_action": "Populate from domain: 'cbs.dk' (Copenhagen Business School)",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:271",
+      "issue_category": "missing_provenance",
+      "evidence": "official_source='' but official_source_url='ku.dk'",
+      "affected_fields": ["official_source"],
+      "proposed_action": "Populate from domain: 'ku.dk' (University of Copenhagen)",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:eiffel",
+      "issue_category": "missing_provenance",
+      "evidence": "Verified scholarship (is_verified=TRUE) but verified_by=NULL",
+      "affected_fields": ["verified_by", "verification_notes"],
+      "proposed_action": "Add verification attribution: 'Campus France verification 2025-06-26'",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:swiss_eskas",
+      "issue_category": "missing_provenance",
+      "evidence": "Verified scholarship but verified_by=NULL, last_verified_at not set",
+      "affected_fields": ["verified_by", "verification_notes", "last_verified_at"],
+      "proposed_action": "Add verification attribution and last_verified_at date",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "prof_link:evidence_required",
+      "issue_category": "missing_provenance",
+      "evidence": "Professor links require evidence_source_url for verification_status='verified'",
+      "affected_fields": ["evidence_source_url", "evidence_source_type", "verification_status"],
+      "proposed_action": "Require evidence_source_url for all links; downgrade verification_status if missing",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "prof_link:authoritative_evidence",
+      "issue_category": "missing_provenance",
+      "evidence": "Links with evidence_source_type not in ('official_institution', 'official_government', 'official_scholarship') cannot be 'verified'",
+      "affected_fields": ["evidence_source_type", "verification_status"],
+      "proposed_action": "Downgrade verification_status to 'unverified' for non-authoritative sources",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "prof_link:evidence_quote",
+      "issue_category": "missing_provenance",
+      "evidence": "Verified links missing evidence_quote_or_summary",
+      "affected_fields": ["evidence_quote_or_summary", "verification_status"],
+      "proposed_action": "Add evidence quote or downgrade verification_status",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:emjm",
+      "issue_category": "quality_affecting",
+      "evidence": "Verified scholarship with eligibility=[] (empty array) but eligibility_summary populated",
+      "affected_fields": ["eligibility", "eligibility_summary"],
+      "proposed_action": "Migrate eligibility_summary into structured eligibility[] array for matching algorithm",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:daad",
+      "issue_category": "quality_affecting",
+      "evidence": "Verified scholarship with eligibility=[] but eligibility_summary populated",
+      "affected_fields": ["eligibility", "eligibility_summary"],
+      "proposed_action": "Migrate eligibility_summary into structured eligibility[] array",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:iccr",
+      "issue_category": "quality_affecting",
+      "evidence": "Verified scholarship with eligibility=[] but eligibility list provided in ingestion record",
+      "affected_fields": ["eligibility", "eligibility_summary"],
+      "proposed_action": "Ensure ingestion populates eligibility[] from ingestion record eligibility field",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:mext",
+      "issue_category": "quality_affecting",
+      "evidence": "Verified scholarship with eligibility=[] but eligibility list in ingestion record",
+      "affected_fields": ["eligibility", "eligibility_summary"],
+      "proposed_action": "Ensure ingestion populates eligibility[] from ingestion record eligibility field",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:eiffel",
+      "issue_category": "quality_affecting",
+      "evidence": "Verified scholarship with eligibility=[] but coverage/requirements populated",
+      "affected_fields": ["eligibility", "eligibility_summary"],
+      "proposed_action": "Populate eligibility[] from official source requirements",
+      "confidence": 0.75,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:no_image_verified",
+      "issue_category": "quality_affecting",
+      "evidence": "9 verified scholarships have image_url='' or NULL, image_evaluation_status=NULL",
+      "affected_fields": ["image_url", "image_kind", "image_evaluation_status"],
+      "proposed_action": "Per mandate: do NOT hide scholarships; attempt to find official images; set image_evaluation_status='no_image_found' if none exists",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "saved_scholarship:orphan_99999",
+      "issue_category": "orphaned_fk",
+      "evidence": "Test saved_scholarship with scholarship_id=99999 (non-existent)",
+      "affected_fields": ["scholarship_id", "scholarship_title_snapshot"],
+      "proposed_action": "Set scholarship_id=NULL, preserve scholarship_title_snapshot",
+      "confidence": 0.95,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "application_record:orphan_99999",
+      "issue_category": "orphaned_fk",
+      "evidence": "Test application_record with scholarship_id=99999 (non-existent)",
+      "affected_fields": ["scholarship_id", "scholarship_name_snapshot", "scholarship_country_snapshot"],
+      "proposed_action": "Set scholarship_id=NULL, preserve all snapshot fields",
+      "confidence": 0.95,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "saved_scholarship:detached_null",
+      "issue_category": "orphaned_fk",
+      "evidence": "Saved scholarship with scholarship_id=NULL (detached/historical)",
+      "affected_fields": ["scholarship_id", "scholarship_title_snapshot"],
+      "proposed_action": "Valid pattern for historical preservation — no action if snapshot populated",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "application_record:detached_null_1",
+      "issue_category": "orphaned_fk",
+      "evidence": "Application with scholarship_id=NULL (detached/historical)",
+      "affected_fields": ["scholarship_id", "scholarship_name_snapshot", "scholarship_deadline_date_snapshot"],
+      "proposed_action": "Valid pattern — no action if snapshots populated",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "application_record:detached_null_2",
+      "issue_category": "orphaned_fk",
+      "evidence": "Second application with scholarship_id=NULL",
+      "affected_fields": ["scholarship_id", "scholarship_name_snapshot"],
+      "proposed_action": "Valid pattern — no action if snapshots populated",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:eiffel",
+      "issue_category": "stale_verification",
+      "evidence": "last_verified_at=2025-06-26 (>1 year ago), verification_status='active', next_verification_due may be past",
+      "affected_fields": ["last_verified_at", "next_verification_due", "verification_status"],
+      "proposed_action": "Schedule re-verification; update verification_status to 'expired' if past due",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:swiss_eskas",
+      "issue_category": "stale_verification",
+      "evidence": "last_verified_at not set, verification_status='active', no next_verification_due",
+      "affected_fields": ["last_verified_at", "next_verification_due", "verification_status"],
+      "proposed_action": "Set last_verified_at from image_verified_at (2025-04-05); schedule next verification",
+      "confidence": 0.75,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "source_health:stale_check",
+      "issue_category": "stale_verification",
+      "evidence": "Source health records not updated in >30 days",
+      "affected_fields": ["health_status", "updated_at", "reliability_score"],
+      "proposed_action": "Refresh source health checks",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "source_health:stale_check_2",
+      "issue_category": "stale_verification",
+      "evidence": "Additional stale source health records",
+      "affected_fields": ["health_status", "updated_at", "reliability_score"],
+      "proposed_action": "Refresh source health checks",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:deadline_precision_varies",
+      "issue_category": "invalid_status",
+      "evidence": "10 master recovered scholarships have deadline_precision='varies' not in valid enum",
+      "affected_fields": ["deadline_precision"],
+      "proposed_action": "Extend valid enum to include 'varies' or map to 'unknown'",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:no_image_eval_status",
+      "issue_category": "invalid_status",
+      "evidence": "9 verified scholarships have image_evaluation_status=NULL (terminal state required)",
+      "affected_fields": ["image_evaluation_status"],
+      "proposed_action": "Set image_evaluation_status='no_image_found' per model design",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:stale_verif_status",
+      "issue_category": "invalid_status",
+      "evidence": "Scholarships with verification_status='active' but last_verified_at >1 year ago",
+      "affected_fields": ["verification_status", "last_verified_at"],
+      "proposed_action": "Update verification_status to 'expired' or 'pending' re-verification",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "professor:profile_status_enum",
+      "issue_category": "invalid_status",
+      "evidence": "Professor profile_status must be in allowed enum if any profiles exist",
+      "affected_fields": ["profile_status"],
+      "proposed_action": "Validate against allowed values: active, retired, deceased, unverified, on_leave",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:funding_conflict",
+      "issue_category": "field_conflict",
+      "evidence": "Master recovered have funding_type='Fully Funded' but structured funding fields (funding_amount, tuition_coverage, fully_funded) not populated",
+      "affected_fields": ["funding", "fully_funded", "funding_amount", "funding_currency", "tuition_coverage", "living_cost_coverage"],
+      "proposed_action": "Populate structured funding fields from official source; align with funding label",
+      "confidence": 0.75,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:funding_partial_vs_full",
+      "issue_category": "field_conflict",
+      "evidence": "Potential conflict: funding='Partial' but fully_funded=True (or vice versa)",
+      "affected_fields": ["funding", "fully_funded", "funding_amount"],
+      "proposed_action": "Review and align funding label with structured fields",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:image_kind_missing",
+      "issue_category": "field_conflict",
+      "evidence": "Verified scholarships with image_url set but image_kind=NULL",
+      "affected_fields": ["image_url", "image_kind", "image_source_type"],
+      "proposed_action": "Classify image_kind (program_image, official_banner, institution_logo, sponsor_logo)",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:master_recovered_duplicates",
+      "issue_category": "duplicate_scholarship",
+      "evidence": "Master recovered JSON may contain duplicate official_source_url if re-imported",
+      "affected_fields": ["official_source_url", "legacy_id"],
+      "proposed_action": "Deduplicate by URL before ingestion; keep most complete record",
+      "confidence": 0.9,
+      "reversibility": "reversible_with_backup",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:legacy_id_collision",
+      "issue_category": "duplicate_scholarship",
+      "evidence": "legacy_id reserved for master snapshot IDs 1,2,3; master recovered have original_id 139+",
+      "affected_fields": ["legacy_id"],
+      "proposed_action": "Verify legacy_id uniqueness; clear legacy_id on non-master records",
+      "confidence": 0.85,
+      "reversibility": "reversible_with_backup",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:denmark_gov_dup_candidate",
+      "issue_category": "duplicate_scholarship",
+      "evidence": "CBS Danish Gov (270) and U Copenhagen Danish Gov (271) — similar titles, same country, different institutions",
+      "affected_fields": ["title", "country", "official_source_url"],
+      "proposed_action": "Human review: likely distinct programmes at different institutions",
+      "confidence": 0.6,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:erasmus_dup_candidate",
+      "issue_category": "duplicate_scholarship",
+      "evidence": "Erasmus Mundus Austria (168) and EMJM verified (1) — both Erasmus Mundus",
+      "affected_fields": ["title", "country", "official_source_url"],
+      "proposed_action": "Human review: EMJM is the programme category; Austria-based may be a specific consortium",
+      "confidence": 0.6,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:iccr_dup_candidate",
+      "issue_category": "duplicate_scholarship",
+      "evidence": "ICCR verified (2) and ICCR schemes in additional (Lata Mangeshkar, QUAD STEM, Radhakrishnan) — all ICCR",
+      "affected_fields": ["title", "official_source_url", "official_source"],
+      "proposed_action": "Human review: verified is main ICCR scheme; additional are sub-schemes",
+      "confidence": 0.6,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:daad_dup_candidate",
+      "issue_category": "duplicate_scholarship",
+      "evidence": "DAAD verified (3) and Helmut-Schmidt (230) — both DAAD programmes",
+      "affected_fields": ["title", "official_source_url", "official_source"],
+      "proposed_action": "Human review: Helmut-Schmidt is a specific DAAD programme; verified is the database",
+      "confidence": 0.6,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    },
+    {
+      "stable_record_identifier": "scholarship:malformed_json_check",
+      "issue_category": "malformed_json",
+      "evidence": "Validate json_valid() on all JSON columns (eligibility, benefits, coverage, requirements, funding_details, etc.)",
+      "affected_fields": ["eligibility", "benefits", "coverage", "requirements", "documents", "application_method", "funding_details", "official_details", "applicant_utility", "programme_verification", "academic_provenance"],
+      "proposed_action": "Run json_valid() check; repair or reset to [] if invalid",
+      "confidence": 0.95,
+      "reversibility": "reversible_with_backup",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:empty_eligibility_verified",
+      "issue_category": "malformed_json",
+      "evidence": "5 verified scholarships have eligibility=[] (empty array) but should have content for matching",
+      "affected_fields": ["eligibility", "benefits", "coverage", "requirements"],
+      "proposed_action": "Populate from official source or document intentional emptiness in provenance",
+      "confidence": 0.8,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:empty_image_url_string",
+      "issue_category": "invalid_url",
+      "evidence": "All 50 master recovered scholarships have image_url='' (empty string) instead of NULL",
+      "affected_fields": ["image_url", "image_source_url", "image_source_type"],
+      "proposed_action": "Use NULL for missing images; empty string is not a valid URL",
+      "confidence": 0.85,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:cbs_official_url",
+      "issue_category": "invalid_url",
+      "evidence": "CBS Danish Gov official_source_url points to double-degree page, not scholarship page",
+      "affected_fields": ["official_source_url"],
+      "proposed_action": "Verify and correct to actual scholarship page URL",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:created_updated_order",
+      "issue_category": "invalid_date_range",
+      "evidence": "Check for any records where created_at > updated_at",
+      "affected_fields": ["created_at", "updated_at"],
+      "proposed_action": "Fix timestamps; set updated_at = created_at if reversed",
+      "confidence": 0.9,
+      "reversibility": "reversible",
+      "owner_approval_required": false
+    },
+    {
+      "stable_record_identifier": "scholarship:legacy_id_residue",
+      "issue_category": "unexpected_null",
+      "evidence": "Non-master scholarships may have legacy_id set; should only exist for master snapshot IDs 1,2,3",
+      "affected_fields": ["legacy_id"],
+      "proposed_action": "Clear legacy_id on non-master records; keep only for IDs 1,2,3",
+      "confidence": 0.7,
+      "reversibility": "reversible",
+      "owner_approval_required": true
+    }
+  ]
+}

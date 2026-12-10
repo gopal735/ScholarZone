@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.rate_limit import RateLimitExceeded, outreach_write_limiter
+from ..services.request_origin import require_trusted_origin
 from ..database import get_db
 from ..dependencies import require_user
 from ..models import User
@@ -544,6 +545,7 @@ def delete_outreach(
     record_id: int,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
+    _origin: None = Depends(require_trusted_origin),
 ) -> None:
     """Delete one of this student's own records.
 

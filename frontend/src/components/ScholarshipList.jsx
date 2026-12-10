@@ -257,21 +257,47 @@ export default function ScholarshipList({ items, initialCountry }) {
     }
   }, [country, deadlineMonth, degree, funding, fullyFunded, department, eligibleField, eligibleProgramme, programmeType, isDirectory, lifecycleFilter, page, requestVersion, search, sortBy, status])
 
-  // Live refresh: poll and refetch on tab focus so updated/deleted records
-  // disappear without a manual page reload.
+  // Live refresh: poll and refetch on tab focus/visibility/cross-tab signal.
+  // D-001/D-002/D-013/D-014: single owner on /scholarships page, no leaked listeners.
   useEffect(() => {
     if (!isDirectory || typeof window === 'undefined') return undefined
-    const interval = window.setInterval(() => {
+    let last = 0
+    const bump = (minGapMs = 1000) => {
+      const now = Date.now()
+      if (now - last < minGapMs) return
+      last = now
       setRequestVersion((value) => value + 1)
+    }
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') bump(1000)
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') bump(1000)
+    }
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:data-refresh') bump(500)
+    }
+    let channel = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('scholarzone:data-refresh')
+      channel.addEventListener('message', (event) => {
+        if (event?.data?.type === 'scholarships:refresh') bump(500)
+      })
+    }
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') bump(45000)
     }, 45000)
-    const onFocus = () => setRequestVersion((value) => value + 1)
     window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') onFocus()
-    })
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onFocus)
+    window.addEventListener('storage', onStorage)
     return () => {
       window.clearInterval(interval)
       window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onFocus)
+      window.removeEventListener('storage', onStorage)
+      try { channel?.close() } catch {}
     }
   }, [isDirectory])
 

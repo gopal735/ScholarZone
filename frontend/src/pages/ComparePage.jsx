@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom'
-import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCompare } from '../hooks/useCompare'
+import { fetchScholarshipById } from '../services/scholarshipService'
+import { notifyUserDataChanged } from '../hooks/useScholarshipDirectory'
 import { getDeadlineLabel } from '../utils/scholarshipPresentation'
 import { readFundingDetails } from '../utils/scholarshipDetail'
 import './ComparePage.css'
@@ -106,14 +108,127 @@ const comparisonRows = [
 
 export default function ComparePage() {
   const { compareIds, clearCompare, maxItems, toggleCompare } = useCompare()
-  const { scholarships, isLoading } = useScholarshipDirectory()
-  const selectedScholarships = compareIds
-    .map((compareId) =>
-      scholarships.find((scholarship) => String(scholarship.id) === compareId)
-    )
-    .filter(Boolean)
+  const [selectedScholarships, setSelectedScholarships] = useState([])
+  const [isLoading, setIsLoading] = useState(false)
+  const lastRefreshRef = useRef(0)
+  const mutatingRef = useRef(0)
 
-  const unselectedSuggestions = scholarships
+  const loadCompare = useCallback(() => {
+    let cancelled = false
+    const ids = Array.from(new Set((compareIds || []).map((id) => String(id)).filter(Boolean)))
+    if (ids.length === 0) {
+      setSelectedScholarships([])
+      setIsLoading(false)
+      return
+    }
+    setIsLoading(true)
+    Promise.allSettled(ids.map((id) => fetchScholarshipById(id)))
+      .then((results) => {
+        if (cancelled) return
+        const byId = new Map()
+        results.forEach((result) => {
+          if (result.status === 'fulfilled' && result.value) {
+            byId.set(String(result.value.id), result.value)
+          }
+        })
+        setSelectedScholarships(ids.map((id) => byId.get(id)).filter(Boolean))
+        notifyUserDataChanged()
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [compareIds])
+
+  useEffect(() => {
+    loadCompare()
+  }, [loadCompare])
+
+  // Background refresh on focus/visibility/cross-tab (FRESH-001)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    let last = 0
+    const bump = () => {
+      const now = Date.now()
+      if (now - last < 5000) return
+      if (document.visibilityState !== 'visible') return
+      if (mutatingRef.current > 0) return
+      last = now
+      loadCompare()
+    }
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') bump()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') bump()
+    }
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:user-data-refresh') bump()
+    }
+    let channel = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('user:refresh')
+      channel.addEventListener('message', (event) => {
+        if (event?.data?.type === 'user:refresh') bump()
+      })
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onFocus)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onFocus)
+      window.removeEventListener('storage', onStorage)
+      try { channel?.close() } catch {}
+    }
+  }, [loadCompare])
+
+  // Listen for user-data changes from mutations (FRESH-001)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:user-data-refresh') {
+        const now = Date.now()
+        if (now - lastRefreshRef.current < 5000) return
+        if (document.visibilityState !== 'visible') return
+        if (mutatingRef.current > 0) return
+        lastRefreshRef.current = now
+        loadCompare()
+      }
+    }
+    let channel = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('user:refresh')
+      channel.addEventListener('message', (event) => {
+        if (event?.data?.type === 'user:refresh') {
+          const now = Date.now()
+          if (now - lastRefreshRef.current < 5000) return
+          if (document.visibilityState !== 'visible') return
+          if (mutatingRef.current > 0) return
+          lastRefreshRef.current = now
+          loadCompare()
+        }
+      })
+    }
+    window.addEventListener('storage', (event) => {
+      if (event.key === 'scholarzone:user-data-refresh') {
+        const now = Date.now()
+        if (now - lastRefreshRef.current < 5000) return
+        if (document.visibilityState !== 'visible') return
+        if (mutatingRef.current > 0) return
+        lastRefreshRef.current = now
+        loadCompare()
+      }
+    })
+    return () => {
+      try { channel?.close() } catch {}
+    }
+  }, [loadCompare])
+
+  // Derive unselected suggestions from loaded scholarships
+  const unselectedSuggestions = selectedScholarships
     .filter((s) => !compareIds.includes(String(s.id)))
     .slice(0, 4)
 

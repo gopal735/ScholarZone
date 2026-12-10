@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import ScholarshipCard from './ScholarshipCard'
 import ScholarshipCardSkeleton from './ScholarshipCardSkeleton'
 import GraduationCap3D from './GraduationCap3D'
 import { getDeadlineLabel } from '../utils/scholarshipPresentation'
-import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
 import { useResearchTheme } from '../hooks/useResearchTheme'
 import { fetchScholarshipStats, fetchScholarships } from '../services/scholarshipService'
+import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
 import './ScholarZoneHero.css'
 
 /* Pointer input is ignored on touch and coarse pointers: there is no
@@ -17,6 +17,135 @@ const CAN_TILT =
   window.matchMedia('(hover: hover) and (pointer: fine)').matches
 
 const MAX_PREVIEW = 4
+const REFRESH_MS = 45000
+const CHANNEL_NAME = 'scholarzone:data-refresh'
+
+/* Shared in-flight dedupe for stats/recent fetches within this component. */
+const inFlightMap = new Map()
+
+async function dedupe(key, run, signal) {
+  let requestPromise = inFlightMap.get(key)
+  if (!requestPromise) {
+    requestPromise = run()
+    inFlightMap.set(key, requestPromise)
+    const release = () => {
+      if (inFlightMap.get(key) === requestPromise) inFlightMap.delete(key)
+    }
+    requestPromise.then(release, release)
+  }
+  if (!signal) return requestPromise
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'))
+    if (signal.aborted) { onAbort(); return }
+    signal.addEventListener('abort', onAbort, { once: true })
+    requestPromise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value) },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error) },
+    )
+  })
+}
+
+/**
+ * Local refresh scheduler mirroring the shared hook's behaviour:
+ * - 500ms min gap between refreshes
+ * - 45s poll when tab is visible
+ * - Focus/visibility/online/storage/BroadcastChannel triggers
+ * - Pending refresh if a fetch is in-flight
+ */
+function useHeroRefresh({ onRefresh, deps = [] }) {
+  const [lastRefreshAt, setLastRefreshAt] = useState(0)
+  const [pendingRefresh, setPendingRefresh] = useState(false)
+  const inFlightRef = useRef(null)
+  const channelRef = useRef(null)
+  const tabIdRef = useRef(null)
+
+  const getTabId = useCallback(() => {
+    if (typeof window === 'undefined') return 'server'
+    if (!tabIdRef.current) {
+      tabIdRef.current = `tab-${Math.random().toString(36).slice(2)}`
+    }
+    return tabIdRef.current
+  }, [])
+
+  const getChannel = useCallback(() => {
+    if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null
+    if (!channelRef.current) {
+      channelRef.current = new BroadcastChannel(CHANNEL_NAME)
+      channelRef.current.addEventListener('message', (event) => {
+        if (event?.data?.type === 'scholarships:refresh' && event?.data?.source !== getTabId()) {
+          scheduleRefresh(0, { broadcast: false })
+        }
+      })
+    }
+    return channelRef.current
+  }, [getTabId])
+
+  const scheduleRefresh = useCallback((minGapMs = 500, { broadcast = false } = {}) => {
+    const now = Date.now()
+    if (inFlightRef.current) {
+      setPendingRefresh(true)
+    } else if (!(now - lastRefreshAt < minGapMs && lastRefreshAt > 0)) {
+      doRefresh()
+    }
+    if (broadcast) {
+      try { getChannel()?.postMessage({ type: 'scholarships:refresh', source: getTabId(), at: now }) } catch {}
+    }
+  }, [lastRefreshAt, getChannel, getTabId])
+
+  const doRefresh = useCallback(async () => {
+    const controller = new AbortController()
+    inFlightRef.current = controller
+    try {
+      await onRefresh(controller.signal)
+      setLastRefreshAt(Date.now())
+    } catch (error) {
+      if (error.name === 'AbortError') return
+      // Error is handled by onRefresh internally
+    } finally {
+      if (inFlightRef.current === controller) inFlightRef.current = null
+      if (pendingRefresh) {
+        setPendingRefresh(false)
+        void doRefresh()
+      }
+    }
+  }, [onRefresh, pendingRefresh])
+
+  // Bind lifecycle events once
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    getChannel()
+
+    const onFocus = () => { if (document.visibilityState === 'visible') scheduleRefresh(1000) }
+    const onVisible = () => { if (document.visibilityState === 'visible') scheduleRefresh(1000) }
+    const onStorage = (event) => { if (event.key === 'scholarzone:data-refresh') scheduleRefresh(1000, { broadcast: false }) }
+
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onFocus)
+    window.addEventListener('storage', onStorage)
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') scheduleRefresh(REFRESH_MS - 1000)
+    }, REFRESH_MS)
+
+    // Initial fetch if not already loaded
+    if (lastRefreshAt === 0 && !inFlightRef.current) {
+      void doRefresh()
+    }
+
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onFocus)
+      window.removeEventListener('storage', onStorage)
+      try { channelRef.current?.close() } catch {}
+      channelRef.current = null
+    }
+  }, [scheduleRefresh, doRefresh, lastRefreshAt, ...deps])
+
+  return { scheduleRefresh, retry: () => scheduleRefresh(0, { broadcast: true }) }
+}
 
 function LiveDataIndicator({ count, countries, fullyFunded, verified }) {
   return (
@@ -41,18 +170,7 @@ function LiveDataIndicator({ count, countries, fullyFunded, verified }) {
   )
 }
 
-/* The hero's visual centrepiece.
- *
- * Built from live directory data, so it can never drift from the
- * product. The composition follows the reference pattern: one large
- * media plane, with two smaller information cards overlapping its lower
- * edge at different depths. The overlap is what produces the sense of
- * layered space — a single card on a canvas reads as a card, a card with
- * two satellites crossing its boundary reads as a scene.
- *
- * The centrepiece is built from live directory data, so it can never
- * drift out of sync with the product. Nothing in it is a mockup.
- * ═════════════════════════════════════════════════════════════════════ */
+/* The hero's visual centrepiece. */
 function HeroShowcase({ scholarship, ref, onPointerMove, onPointerLeave, dark }) {
   return (
     <div className="sz-hero__showcase" ref={ref} onPointerMove={onPointerMove} onPointerLeave={onPointerLeave}>
@@ -90,11 +208,7 @@ function HeroShowcase({ scholarship, ref, onPointerMove, onPointerLeave, dark })
           <span className="sz-hero__plane sz-hero__plane--near" aria-hidden="true" />
         </div>
 
-        {/* The 3D graduation cap, ported from the reference. It sits beside
-            the headline because that is where the reference puts it, and it
-            is the one element in the hero that is an object rather than a
-            surface — rounded cloth, gold metal, real reflections, a shadow,
-            draggable with inertia, tossable. */}
+        {/* The 3D graduation cap. */}
         <figure className="sz-hero__cap">
           <GraduationCap3D dark={dark} />
           <figcaption className="sz-hero__cap-note">Drag to spin, or click to toss it</figcaption>
@@ -108,83 +222,83 @@ function HeroShowcase({ scholarship, ref, onPointerMove, onPointerLeave, dark })
     </div>
   )
 }
+
 export default function ScholarZoneHero() {
-  const { scholarships, isLoading, isUsingLocalFallback, error } =
-    useScholarshipDirectory()
   const { theme: researchTheme } = useResearchTheme()
   const navigate = useNavigate()
+
+  // Use shared directory hook for authoritative scholarship list
+  const {
+    scholarships: directoryScholarships = [],
+    isLoading: isDirectoryLoading,
+    error: directoryError,
+    retry: retryDirectory,
+  } = useScholarshipDirectory()
+
+  // Local state for stats (from /stats endpoint)
   const [stats, setStats] = useState(null)
-  const [statsLoading, setStatsLoading] = useState(true)
+  const [statsError, setStatsError] = useState(null)
+
+  // Local state for recently added scholarships
   const [recentScholarships, setRecentScholarships] = useState([])
-  const [recentLoading, setRecentLoading] = useState(true)
   const [recentError, setRecentError] = useState(null)
 
-  const showcaseRef = useRef(null)
+  // Refresh scheduler for stats + recent (mirrors shared hook behaviour)
+  const { scheduleRefresh: scheduleStatsRefresh, retry: retryStats } = useHeroRefresh({
+    onRefresh: async (signal) => {
+      const data = await dedupe('hero:stats', async () => {
+        return await fetchScholarshipStats({ signal })
+      }, signal)
+      if (!signal.aborted) {
+        setStats({
+          count: data.total,
+          countries: data.countries,
+          fullyFunded: data.fully_funded,
+          verified: data.verified_active,
+        })
+        setStatsError(null)
+      }
+    },
+    deps: [],
+  })
 
-  // Fetch live stats from dedicated endpoint
-  useEffect(() => {
-    let cancelled = false
-    fetchScholarshipStats()
-      .then((data) => {
-        if (!cancelled) {
-          setStats({
-            count: data.total,
-            countries: data.countries,
-            fullyFunded: data.fully_funded,
-            verified: data.verified_active,
-          })
-          setStatsLoading(false)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStatsLoading(false)
-        }
-      })
-    return () => { cancelled = true }
-  }, [])
+  const { scheduleRefresh: scheduleRecentRefresh, retry: retryRecent } = useHeroRefresh({
+    onRefresh: async (signal) => {
+      const directory = await dedupe('hero:recent', async () => {
+        return await fetchScholarships({ sort: 'recently-added', limit: MAX_PREVIEW }, { signal })
+      }, signal)
+      if (!signal.aborted) {
+        setRecentScholarships(directory.items)
+        setRecentError(null)
+      }
+    },
+    deps: [],
+  })
 
-  // Fetch recently added scholarships for preview section
-  useEffect(() => {
-    let cancelled = false
-    fetchScholarships({ sort: 'recently-added', limit: MAX_PREVIEW })
-      .then((directory) => {
-        if (!cancelled) {
-          setRecentScholarships(directory.items)
-          setRecentLoading(false)
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setRecentError(err)
-          setRecentLoading(false)
-        }
-      })
-    return () => { cancelled = true }
-  }, [])
+  // Unified retry for all hero data
+  const retryAll = useCallback(() => {
+    retryDirectory()
+    retryStats()
+    retryRecent()
+  }, [retryDirectory, retryStats, retryRecent])
 
   const previewScholarships = useMemo(
-    () => (recentScholarships.length > 0 ? recentScholarships : scholarships.slice(0, MAX_PREVIEW)),
-    [recentScholarships, scholarships]
+    () => (recentScholarships.length > 0 ? recentScholarships : directoryScholarships.slice(0, MAX_PREVIEW)),
+    [recentScholarships, directoryScholarships]
   )
 
   // Select a scholarship with an image for the hero showcase
-  // Prefer recently added with images, then fall back to directory data
   const showcaseScholarship = useMemo(() => {
-    // First try recently added
     let withImage = previewScholarships.find((s) => s.image_url)
     if (withImage) return withImage
-    // Then try the full directory data
-    withImage = scholarships.find((s) => s.image_url)
+    withImage = directoryScholarships.find((s) => s.image_url)
     if (withImage) return withImage
-    // Fall back to first available
-    return previewScholarships[0] ?? scholarships[0]
-  }, [previewScholarships, scholarships])
+    return previewScholarships[0] ?? directoryScholarships[0]
+  }, [previewScholarships, directoryScholarships])
 
-  /* Writes two custom properties to one node. No state, no animation
-     frame, no measurement beyond the rect the browser already has for
-     hit-testing. The three planes read them and offset by different
-     fractions, which is what produces the parallax. */
+  /* Pointer parallax handlers. */
+  const showcaseRef = useRef(null)
+
   const handlePointerMove = useCallback((event) => {
     const node = showcaseRef.current
     if (!node) return
@@ -195,8 +309,6 @@ export default function ScholarZoneHero() {
     const x = (event.clientX - rect.left) / rect.width - 0.5
     const y = (event.clientY - rect.top) / rect.height - 0.5
 
-    // Capped at 7px. Enough to separate the planes, not enough to read
-    // as the page following the cursor.
     node.style.setProperty('--sx-px', `${(x * 7).toFixed(2)}px`)
     node.style.setProperty('--sx-py', `${(y * 7).toFixed(2)}px`)
   }, [])
@@ -209,17 +321,17 @@ export default function ScholarZoneHero() {
     node.style.setProperty('--sx-py', '0px')
   }, [])
 
-  /* The hero's one-sentence goal. It lives in the URL fragment so the
-     Match page can pick it up: a hero is the wrong place to run a match
-     engine, and duplicating the parser here would be two parsers to
-     keep in step. The page that owns matching reads the sentence and
-     does the work. */
+  /* Goal match handler. */
   const [goal, setGoal] = useState('')
   const startMatch = useCallback(() => {
     const text = goal.trim()
     if (!text) return
     navigate(`/match?goal=${encodeURIComponent(text)}`)
   }, [goal, navigate])
+
+  // Derive loading/error states
+  const isLoading = isDirectoryLoading || stats === null || recentScholarships.length === 0
+  const error = directoryError || statsError || recentError
 
   return (
     <section className="sz-hero" aria-label="ScholarZone introduction">
@@ -241,9 +353,6 @@ export default function ScholarZoneHero() {
           </p>
 
           <div className="sz-hero__actions">
-            {/* p-btn is the reference's button: gradient, four-layer
-                shadow, spring press. It also picks up the magnetic
-                offset from the shell-level pointer listener. */}
             <Link to="/scholarships" className="p-btn sz-hero__cta sz-hero__cta--primary">
               Explore Scholarships
               <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
@@ -255,12 +364,6 @@ export default function ScholarZoneHero() {
             </Link>
           </div>
 
-          {/* The reference's focal point: one sentence in, and the
-              directory answers. It is the interaction the whole reference
-              is built around, so it is a real control here rather than a
-              decorative one — the sentence is read on the Match page by
-              the same parser the form uses, and the chips below are what
-              that parser found. */}
           <div className="sz-hero__panel p-panel">
             <label className="sz-hero__panel-label" htmlFor="sz-hero-goal">
               Describe your goal in one sentence
@@ -304,7 +407,7 @@ export default function ScholarZoneHero() {
             </div>
           ) : (
             <>
-              {stats && !isUsingLocalFallback && (
+              {stats && (
                 <LiveDataIndicator
                   count={stats.count}
                   countries={stats.countries}
@@ -312,18 +415,7 @@ export default function ScholarZoneHero() {
                   verified={stats.verified}
                 />
               )}
-              {statsLoading && !isUsingLocalFallback && !stats && (
-                <div className="sz-hero__loading" aria-label="Loading directory figures">
-                  <span className="sz-hero__loading-spinner" aria-hidden="true" />
-                  <span>Loading directory figures...</span>
-                </div>
-              )}
-              {isUsingLocalFallback && (
-                <p className="sz-hero__fallback-notice" role="status">
-                  ⚠️ Live directory and snapshot unavailable — showing minimal local data.
-                </p>
-              )}
-              {!stats && !statsLoading && !isUsingLocalFallback && (
+              {!stats && !statsError && (
                 <p className="sz-hero__fallback-notice" role="status">
                   ⚠️ Live stats unavailable — showing directory data.
                 </p>
@@ -334,7 +426,7 @@ export default function ScholarZoneHero() {
           {error && (
             <div className="sz-hero__error" role="alert">
               <span>⚠️ Failed to load scholarship data. </span>
-              <button type="button" onClick={() => window.location.reload()}>
+              <button type="button" onClick={retryAll}>
                 Retry
               </button>
             </div>
@@ -358,16 +450,10 @@ export default function ScholarZoneHero() {
           </Link>
         </div>
 
-        {(recentLoading || isLoading) ? (
+        {(recentScholarships.length === 0 && directoryScholarships.length === 0) ? (
           <div className="sz-hero__grid" aria-hidden="true">
             {[1, 2, 3, 4].map((item) => (
               <ScholarshipCardSkeleton key={item} />
-            ))}
-          </div>
-        ) : recentError ? (
-          <div className="sz-hero__grid">
-            {previewScholarships.map((scholarship) => (
-              <ScholarshipCard key={scholarship.id} scholarship={scholarship} />
             ))}
           </div>
         ) : (

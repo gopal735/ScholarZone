@@ -1,4 +1,4 @@
-"""Account creation and sessions.
+﻿"""Account creation and sessions.
 
 Thin by design: this module validates input, calls the password and session
 helpers, and shapes a response. It never decides *who* the caller is - that is
@@ -47,8 +47,18 @@ from ..services.auth import (
     token_fingerprint,
     verify_password,
 )
+from ..services.request_origin import require_trusted_origin
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _cookie_attributes() -> dict:
+    return {
+        "httponly": True,
+        "samesite": "lax",
+        "secure": request_is_production(),
+        "path": "/",
+    }
 
 
 def _issue_session(db: Session, user: User, payload: SessionResponse) -> JSONResponse:
@@ -57,8 +67,7 @@ def _issue_session(db: Session, user: User, payload: SessionResponse) -> JSONRes
     The cookie is ``httpOnly`` (invisible to JavaScript, so an injected script
     cannot read the session), ``SameSite=Lax`` (not sent on cross-site POSTs,
     which is what blocks cookie-riding an authenticated request), ``Secure`` in
-    production, and ``__Host-`` prefixed so it cannot be read by a subdomain or
-    loosened by a ``Domain`` attribute.
+    production, and named ``scholarzone_session`` with ``Path=/'.
 
     Built as a ``JSONResponse`` rather than by mutating a bare ``Response``: a
     bare response already carries ``content-length: 0`` in its headers, so
@@ -83,10 +92,7 @@ def _issue_session(db: Session, user: User, payload: SessionResponse) -> JSONRes
         SESSION_COOKIE_NAME,
         token,
         max_age=SESSION_TTL_DAYS * 24 * 60 * 60,
-        httponly=True,
-        samesite="lax",
-        secure=request_is_production(),
-        path="/",
+        **_cookie_attributes(),
     )
     return response
 
@@ -179,6 +185,7 @@ def session_state(user: User | None = Depends(current_user)) -> SessionResponse:
 def logout(
     request: Request,
     db: Session = Depends(get_db),
+    _origin: None = Depends(require_trusted_origin),
 ) -> Response:
     """End the current session server-side.
 
@@ -196,7 +203,7 @@ def logout(
             db.commit()
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(SESSION_COOKIE_NAME, **_cookie_attributes())
     return response
 
 
