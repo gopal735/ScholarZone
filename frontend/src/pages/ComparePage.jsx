@@ -132,7 +132,6 @@ export default function ComparePage() {
           }
         })
         setSelectedScholarships(ids.map((id) => byId.get(id)).filter(Boolean))
-        notifyUserDataChanged()
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false)
