@@ -334,8 +334,8 @@ class TestDryRunIssuesNoDestructiveStatement:
             "scholarship_snapshots", "scholarship_restore_records", "image_reviews",
             "scholarship_fetch_attempts", "discovery_candidates", "maintenance_runs",
             "saved_scholarships", "application_records",
-            "scholarship_supervisor_coverage", "scholarship_professor_links",
-            "supervisor_source_evidence", "professor_outreach_records",
+            "scholarship_supervisor_coverage", "scholarship_supervisor_applicability",
+            "scholarship_professor_links", "supervisor_source_evidence", "professor_outreach_records",
             "official_contacts", "scholarship_evidence", "study_plans", "study_plan_tasks",
         }, sorted(tables_read)
 

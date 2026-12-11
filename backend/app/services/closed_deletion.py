@@ -207,7 +207,7 @@ def _unknown_fks_after_lock(db: Session) -> list[dict]:
         ("public", t) for t in (
             "application_records", "saved_scholarships", "discovery_candidates",
             "professor_outreach_records", "scholarship_professor_links",
-            "scholarship_supervisor_coverage", "supervisor_source_evidence",
+            "scholarship_supervisor_applicability", "scholarship_supervisor_coverage", "supervisor_source_evidence",
             "official_contacts", "scholarship_snapshots", "scholarship_fetch_attempts",
             "scholarship_verification_history", "scholarship_reviews", "image_reviews",
             "scholarship_restore_records",

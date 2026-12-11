@@ -214,7 +214,7 @@ class TestReferenceIntegrity:
         assert report["integrity_uncertain"] is False
         assert report["unclassified_relationships"] == []
         assert report["verdict"] == "ALL_RELATIONSHIPS_CLASSIFIED"
-        assert report["relationship_count"] == 17
+        assert report["relationship_count"] == 18
 
     def test_the_report_is_introspected_not_hardcoded(self):
         """A table added later must appear, or it is invisible to the audit."""
@@ -244,6 +244,7 @@ class TestReferenceIntegrity:
             "SavedScholarship",
             "ApplicationRecord",
             "ScholarshipSupervisorCoverage",
+            "ScholarshipSupervisorApplicability",
             "ScholarshipProfessorLink",
             "SupervisorSourceEvidence",
             "ProfessorOutreachRecord",

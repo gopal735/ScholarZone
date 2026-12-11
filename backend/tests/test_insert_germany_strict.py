@@ -18,10 +18,43 @@ if str(BACKEND_ROOT) not in sys.path:
 @pytest.fixture(autouse=True)
 def _patch_module_paths(tmp_path, monkeypatch):
     """Keep importer module globals pointed at temporary files so tests never mutate real research artifacts."""
-    real_candidates = Path(__file__).resolve().parents[1] / "research_output" / "germany_strict_candidates.json"
     tmp_candidates = tmp_path / "germany_strict_candidates.json"
-    if real_candidates.exists():
-        tmp_candidates.write_text(real_candidates.read_text(encoding="utf-8"), encoding="utf-8")
+    # Write test candidates with future deadlines instead of using real research artifacts
+    # that may have expired deadlines
+    now = datetime.now(timezone.utc)
+    test_candidates = [
+        {
+            "title": "VDA Test Scholarship",
+            "country": "Germany",
+            "provider": "Regione Valle d'Aosta",
+            "academic_year": "2026/2027",
+            "status": "open",
+            "application_deadline": (now + timedelta(days=30)).date().isoformat(),
+            "deadline_display": f"{(now + timedelta(days=30)).date()}, 12:00",
+            "official_source_url": "https://www.regione.vda.it/test",
+            "preferred_id": 1337,
+            "is_verified": True,
+            "last_verified_at": now.date().isoformat(),
+            "verification_status": "active",
+        },
+        {
+            "title": "PoliTo PhD Test",
+            "country": "Germany",
+            "provider": "Politecnico di Torino",
+            "academic_year": "2026/2027",
+            "status": "upcoming",
+            "application_open_date": (now + timedelta(days=7)).date().isoformat(),
+            "application_deadline": (now + timedelta(days=30)).date().isoformat(),
+            "opening_display": f"{(now + timedelta(days=7)).date()}",
+            "deadline_display": f"{(now + timedelta(days=30)).date()}, 14:00",
+            "official_source_url": "https://www.polito.it/test",
+            "preferred_id": 1338,
+            "is_verified": True,
+            "last_verified_at": now.date().isoformat(),
+            "verification_status": "active",
+        },
+    ]
+    tmp_candidates.write_text(json.dumps(test_candidates), encoding="utf-8")
     monkeypatch.setattr("scripts.insert_germany_strict.CANDIDATES_PATH", tmp_candidates)
     monkeypatch.setattr("scripts.insert_germany_strict.REPORT_PATH", tmp_path / "germany_insert_report.json")
 
