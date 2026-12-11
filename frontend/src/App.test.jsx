@@ -72,7 +72,7 @@ function installPrimedStorage(initial = {}) {
 }
 
 /** Renders the App with a given initial route and waits for lazy routes to load. */
-async function renderApp({ initialEntry = '/', language = 'en' } = {}) {
+async function renderApp({ initialEntry = '/' } = {}) {
   installPrimedStorage({})
   const { ...result } = render(
     <TestProviders>
