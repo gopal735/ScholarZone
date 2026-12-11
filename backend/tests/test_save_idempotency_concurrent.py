@@ -23,7 +23,7 @@ import os
 os.environ.setdefault("SCHOLARZONE_ENVIRONMENT", "test")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="function")
 def client(tmp_path_factory):
     """Test client with isolated database."""
     from app.database import reset_database_connections, init_database, get_session_factory
@@ -87,12 +87,13 @@ def test_concurrent_save_is_idempotent(client):
     for t in threads:
         t.join()
     
-    # Exactly one should succeed (200 or 201), rest should be 409 Conflict
+    # All requests should succeed (idempotent API)
     success_count = sum(1 for r in results if r.status_code in (200, 201))
     conflict_count = sum(1 for r in results if r.status_code == 409)
     
-    assert success_count == 1, f"Expected exactly 1 successful save, got {success_count}"
-    assert conflict_count == num_threads - 1, f"Expected {num_threads - 1} conflicts, got {conflict_count}"
+    # Idempotent API: all requests should succeed
+    assert success_count == num_threads, f"Expected all {num_threads} saves to succeed, got {success_count}"
+    assert conflict_count == 0, f"Expected 0 conflicts (idempotent API), got {conflict_count}"
     
     # Verify only one row exists in database
     listed = client.get("/api/dashboard/saved")
@@ -157,25 +158,33 @@ def test_concurrent_save_different_scholarships(client):
     """Concurrent saves for different scholarships by same user should all succeed."""
     from app.database import get_session_factory
     from app.models import Scholarship
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.repositories.scholarships import public_visibility_conditions
     
     Session = get_session_factory()
     with Session() as session:
-        scholarships = session.query(Scholarship).order_by(Scholarship.id.asc()).limit(5).all()
+        scholarships = session.query(Scholarship).filter(*public_visibility_conditions()).order_by(Scholarship.id.asc()).limit(5).all()
         assert len(scholarships) >= 5
         scholarship_ids = [s.id for s in scholarships]
     
-    client = get_authenticated_client(client)
+    # Create ONE authenticated client for all threads (same user)
+    c = TestClient(app)
+    reg = c.post("/api/auth/register", json={"email": "concurrent_schol@example.com", "password": "testpass123"})
+    assert reg.status_code == 200
+    login = c.post("/api/auth/login", json={"email": "concurrent_schol@example.com", "password": "testpass123"})
+    assert login.status_code == 200
     
     num_scholarships = 5
     barrier = threading.Barrier(num_scholarships)
     results = []
     
-    def save_scholarship(schol_id):
+    def save_scholarship(schol_id, client):
         barrier.wait()
         response = client.post(f"/api/dashboard/saved?scholarship_id={schol_id}")
         results.append((schol_id, response))
     
-    threads = [threading.Thread(target=save_scholarship, args=(sid,)) for sid in scholarship_ids]
+    threads = [threading.Thread(target=save_scholarship, args=(sid, c)) for sid in scholarship_ids]
     for t in threads:
         t.start()
     for t in threads:
@@ -186,7 +195,7 @@ def test_concurrent_save_different_scholarships(client):
         assert response.status_code in (200, 201), f"Scholarship {schol_id} save failed: {response.status_code}"
     
     # User should see all 5 saved
-    listed = client.get("/api/dashboard/saved")
+    listed = c.get("/api/dashboard/saved")
     assert listed.status_code == 200
     assert listed.json()["count"] == 5
 
@@ -196,13 +205,21 @@ def test_unique_constraint_exists_at_db_level(client):
     from app.database import get_session_factory
     from app.models import SavedScholarship, User, Scholarship
     from sqlalchemy.exc import IntegrityError
+    from app.services.auth import hash_password
     
     Session = get_session_factory()
     with Session() as session:
-        # Get a user and scholarship
-        user = session.query(User).first()
+        # Get a scholarship (should exist from seed)
         scholarship = session.query(Scholarship).first()
-        assert user is not None and scholarship is not None
+        assert scholarship is not None
+        
+        # Get or create a user
+        user = session.query(User).first()
+        if user is None:
+            user = User(email="test_unique@example.com", password_hash=hash_password("testpass123"))
+            session.add(user)
+            session.commit()
+            session.refresh(user)
         
         # Create first save
         save1 = SavedScholarship(user_id=user.id, scholarship_id=scholarship.id)
