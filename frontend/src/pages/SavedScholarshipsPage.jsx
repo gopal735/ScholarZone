@@ -131,7 +131,7 @@ export default function SavedScholarshipsPage() {
   }, [loadSaved])
 
   return (
-    <section className="saved-scholarships-page">
+    <section className="saved-scholarships-page" data-testid="saved-scholarships">
       <div className="saved-scholarships-page__heading">
         <div>
           <p className="saved-scholarships-page__eyebrow">Your shortlist</p>

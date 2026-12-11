@@ -232,7 +232,7 @@ export default function ComparePage() {
     .slice(0, 4)
 
   return (
-    <section className="compare-page">
+    <section className="compare-page" data-testid="compare-page">
       <div className="compare-page__heading">
         <div>
           <p className="compare-page__eyebrow">Decision support</p>

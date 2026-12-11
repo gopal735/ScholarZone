@@ -387,7 +387,7 @@ export default function ScholarshipList({ items, initialCountry }) {
   }
 
   return (
-    <section className="scholarship-list" aria-label="Scholarship directory">
+    <section className="scholarship-list" aria-label="Scholarship directory" data-testid="scholarship-list">
       <div className="filter-section" role="search">
         <div className="filter-section__intro">
           <p>Find your fit</p>

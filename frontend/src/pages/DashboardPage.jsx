@@ -251,7 +251,7 @@ export default function DashboardPage() {
 
   if (status === DASHBOARD_STATUS.CHECKING || status === DASHBOARD_STATUS.LOADING) {
     return (
-      <div className="dashboard" aria-busy="true">
+      <div className="dashboard" aria-busy="true" data-testid="dashboard">
         <p className="sz-sr-only" role="status">
           Loading your dashboard
         </p>
