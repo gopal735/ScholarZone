@@ -89,3 +89,12 @@ backend/app/build_revision.txt
 
 # Local Netlify folder
 .netlify
+
+# V16 temp files
+backend/_test_func*.txt
+fix_fixture_scope*.py
+fix_scholarship_query*.py
+fix_scholarship_test_v*.py
+fix_test_*.py
+fix_scholarships_v*.py
+fix_unique_test.py
