@@ -79,6 +79,7 @@ from ..models_supervisor import (
     ProfessorOutreachRecord,
     ScholarshipProfessorLink,
     ScholarshipSupervisorCoverage,
+    ScholarshipSupervisorApplicability,
     SupervisorSourceEvidence,
     OfficialContact,
 )
@@ -284,6 +285,18 @@ REFERENCE_INTEGRITY: dict[str, dict[str, str]] = {
             "delete. Any record carrying an official contact is never a deletion candidate."
         ),
     },
+    "ScholarshipSupervisorApplicability": {
+        "table": "scholarship_supervisor_applicability",
+        "disposition": "PRESERVE",
+        "rationale": (
+            "Supervisor applicability classification and policy evidence for a scholarship. "
+            "This table contains the applicability status, policy evidence, source URL, "
+            "retrieval timestamp, classification method, reviewer status, and confidence "
+            "for one scholarship's supervisor discovery. Removing the scholarship would "
+            "destroy this evidence chain, and the foreign key refuses the parent delete. "
+            "Any record carrying supervisor applicability evidence is never a deletion candidate."
+        ),
+    },
     "ScholarshipEvidence": {
         "table": "scholarship_evidence",
         "disposition": "PRESERVE",
@@ -346,6 +359,7 @@ DEPENDENT_MODELS: Mapping[str, type] = {
     "SavedScholarship": SavedScholarship,
     "ApplicationRecord": ApplicationRecord,
     "ScholarshipSupervisorCoverage": ScholarshipSupervisorCoverage,
+    "ScholarshipSupervisorApplicability": ScholarshipSupervisorApplicability,
     "ScholarshipProfessorLink": ScholarshipProfessorLink,
     "SupervisorSourceEvidence": SupervisorSourceEvidence,
     "ProfessorOutreachRecord": ProfessorOutreachRecord,
