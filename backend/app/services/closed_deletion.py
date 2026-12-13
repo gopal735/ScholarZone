@@ -215,6 +215,9 @@ def _unknown_fks_after_lock(db: Session) -> list[dict]:
             "scholarship_evidence_archive",
             "study_plans",
             "study_plan_tasks",
+            "scholarship_institution_relationships",
+            "faculty_directory_research",
+            "scholarship_supervisor_applicability",
         )
     }
     return [dict(r) for r in rows if (r["schema_name"], r["table_name"]) not in known]
@@ -1275,6 +1278,94 @@ def _populate_application_snapshot(app: ApplicationRecord, s: Scholarship) -> No
 
 
 
+def _compute_canonical_lock_key(
+    official_source_url: Optional[str],
+    application_link: Optional[str],
+    legacy_id: Optional[int],
+    title: Optional[str],
+    country: Optional[str],
+    degree: Optional[str],
+) -> int:
+    """
+    Compute a deterministic 64-bit advisory lock key from canonical identity fields.
+    
+    This is the SINGLE source of truth for lock key derivation across all paths:
+    - Deletion (execute_deletion)
+    - Canonical ingestion (scholarship_ingestion._is_tombstoned)
+    - Legacy seed (seed._is_tombstoned_for_seed)
+    
+    Uses: normalized URLs, legacy_id, primary title, country, degree.
+    Does NOT include legacy_titles to ensure consistent cross-path locking.
+    """
+    import hashlib
+    from urllib.parse import urlsplit, urlunsplit
+
+    def _normalize_url(url):
+        if not url:
+            return None
+        u = str(url).strip().rstrip("/")
+        if not u:
+            return None
+        parts = urlsplit(u)
+        normalized = urlunsplit((
+            parts.scheme.lower(),
+            parts.netloc.lower(),
+            parts.path,
+            parts.query,
+            parts.fragment,
+        ))
+        return normalized if normalized else None
+
+    def _normalize_text(value):
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        return text if text else None
+
+    # URLs (same canonical fields as tombstone matching priority 1)
+    urls = []
+    for u in (official_source_url, application_link):
+        nu = _normalize_url(u)
+        if nu:
+            urls.append(nu)
+    urls.sort()
+    url_part = "|".join(urls) if urls else ""
+
+    # Legacy ID (same as tombstone matching priority 2)
+    legacy_part = str(legacy_id) if legacy_id is not None else ""
+
+    # Primary title/country/degree fingerprint (same as tombstone matching priority 3/4)
+    # Use ONLY the primary title (not legacy_titles) for lock key consistency
+    record_country = _normalize_text(country)
+    record_degree = _normalize_text(degree)
+    record_title = _normalize_text(title)
+    
+    candidate_fps = set()
+    if record_title and (record_country or record_degree):
+        fp_src = "|".join(str(x or "") for x in (record_title, record_country, record_degree))
+        candidate_fps.add(hashlib.sha256(fp_src.encode("utf-8")).hexdigest())
+    
+    fp_part = "|".join(sorted(candidate_fps)) if candidate_fps else ""
+
+    # Combine all parts into a single string and hash to 64-bit integer
+    combined = f"url:{url_part}|legacy:{legacy_part}|fp:{fp_part}"
+    lock_hash = hashlib.sha256(combined.encode("utf-8")).hexdigest()
+    # Use first 16 hex chars (64 bits) for advisory lock, but ensure it fits in signed 64-bit
+    lock_key = int(lock_hash[:16], 16)
+    # pg_advisory_xact_lock expects signed bigint, so clamp to 2^63-1
+    return lock_key % (2**63)
+
+
+def _acquire_tombstone_lock(session: Session, lock_key: int) -> None:
+    """
+    Acquire a transaction-scoped PostgreSQL advisory lock.
+    The lock is automatically released when the transaction commits or rolls back.
+    Uses pg_advisory_xact_lock which is transaction-scoped.
+    """
+    from sqlalchemy import text
+    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+
+
 def execute_deletion(
     db: Session,
     manifest: List[ClosedScholarshipManifest],
@@ -1740,7 +1831,16 @@ def execute_deletion(
                 .values(related_scholarship_id=None)
             )
 
-            # tombstone (idempotent)
+            # tombstone (idempotent) - acquire advisory lock first to serialize with ingestion paths
+            lock_key = _compute_canonical_lock_key(
+                official_source_url=getattr(locked, "official_source_url", None),
+                application_link=getattr(locked, "application_link", None),
+                legacy_id=getattr(locked, "legacy_id", None),
+                title=getattr(locked, "title", None),
+                country=getattr(locked, "country", None),
+                degree=getattr(locked, "degree", None),
+            )
+            _acquire_tombstone_lock(db, lock_key)
 
             url = getattr(locked, "official_source_url", None)
 
@@ -1757,8 +1857,6 @@ def execute_deletion(
                     select(DeletedClosedScholarship).where(DeletedClosedScholarship.official_source_url == url)
 
                 ).scalar_one_or_none()
-
-            import hashlib
 
             fp_src = "|".join(str(x or "") for x in (title, getattr(locked, "country", None), getattr(locked, "degree", None)))
 

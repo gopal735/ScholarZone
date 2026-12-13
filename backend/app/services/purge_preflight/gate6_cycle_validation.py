@@ -183,7 +183,7 @@ class Gate6Result:
 
     test_name: str = "gate6_cycle_validation"
 
-    total_records: int = 34
+    total_records: int = 0
 
     expired_cycles: int = 0
 
@@ -689,11 +689,13 @@ def run_gate6(accessor: DatabaseAccessor, target_ids: list[int], reference_date:
 
             records = enriched_records
 
-            if len(records) != 34:
+            # Dynamic target count from manifest - no hardcoded constant
+            expected_count = len(target_ids)
+            if len(records) != expected_count:
 
                 result.status = "FAIL"
 
-                result.error = f"Expected 34 records, got {len(records)}"
+                result.error = f"Expected {expected_count} records, got {len(records)}"
 
                 return result
 
@@ -753,7 +755,7 @@ def run_gate6(accessor: DatabaseAccessor, target_ids: list[int], reference_date:
 
 
 
-            # Gate 6 passes ONLY if ALL 34 records have expired cycles with sufficient evidence
+            # Gate 6 passes ONLY if ALL target records have expired cycles with sufficient evidence
 
             if result.blocked_ids:
 
@@ -765,11 +767,11 @@ def run_gate6(accessor: DatabaseAccessor, target_ids: list[int], reference_date:
 
 
 
-            if result.expired_cycles != 34:
+            if result.expired_cycles != expected_count:
 
                 result.status = "FAIL"
 
-                result.error = f"Only {result.expired_cycles}/34 records have verified expired cycles"
+                result.error = f"Only {result.expired_cycles}/{expected_count} records have verified expired cycles"
 
                 return result
 
