@@ -28,6 +28,7 @@ import {
   setChecklistItem,
   updateApplication,
 } from '../../services/applicationsService'
+import { notifyUserDataChanged } from '../../hooks/useScholarshipDirectory'
 import {
   availableOutcomes,
   availableTransitions,
@@ -193,6 +194,7 @@ export default function ApplicationWorkspace({ applicationId, onClose }) {
       setApplication(updated)
       setNotes(updated.notes || '')
       setNotice({ type: 'success', message: successMessage })
+      notifyUserDataChanged()
       return true
     } catch (caught) {
       if (caught && caught.status === 409) {

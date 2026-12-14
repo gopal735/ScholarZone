@@ -33,9 +33,13 @@ export default defineConfig(({ mode }) => {
     process.env.NETLIFY === 'true' ||
     env.NETLIFY === 'true'
 
+  // Use '/' as base for development, '/ScholarZone/' for production builds
+  const isDev = mode === 'development'
+  const base = isDev ? '/' : (isVercel || isNetlify ? '/' : '/ScholarZone/')
+
   return {
     plugins: [react()],
-    base: isVercel || isNetlify ? '/' : '/ScholarZone/',
+    base,
     test: {
       // The supervisor panel is a React component, so its tests need a document.
       // Master already runs `vitest run` and already depends on jsdom and

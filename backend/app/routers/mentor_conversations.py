@@ -163,7 +163,8 @@ def get_conv(conversation_id: int, db: Session = Depends(get_db), user: User = D
 
 
 @router.patch("/conversations/{conversation_id}", response_model=MentorConversationResponse)
-def rename_conv(conversation_id: int, payload: MentorConversationCreate, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def rename_conv(conversation_id: int, payload: MentorConversationCreate, request: Request, db: Session = Depends(get_db), user: User = Depends(require_user)):
+    _same_origin_guard(request)
     conv = rename_conversation(db, user.id, conversation_id, payload.title or "")
     if conv is None:
         raise HTTPException(status_code=404, detail="conversation_not_found")
@@ -171,7 +172,8 @@ def rename_conv(conversation_id: int, payload: MentorConversationCreate, db: Ses
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_conv(conversation_id: int, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def delete_conv(conversation_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_user)):
+    _same_origin_guard(request)
     ok = delete_conversation(db, user.id, conversation_id)
     if not ok:
         raise HTTPException(status_code=404, detail="conversation_not_found")

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { clientPreferenceStorage } from '../services/clientPreferenceStorage'
 import { removeSavedScholarship, saveScholarship } from '../services/dashboardService'
 import { useAuth } from '../hooks/useAuth'
+import { notifyUserDataChanged } from '../hooks/useScholarshipDirectory'
 import { SavedScholarshipsContext } from './savedScholarshipsContext'
 
 /**
@@ -109,7 +110,7 @@ export function SavedScholarshipsProvider({ children }) {
         const operation = willBeSaved ? saveScholarship(normalizedId) : removeSavedScholarship(normalizedId)
 
         operation
-          .then(() => setRemoteSync('synced'))
+          .then(() => { setRemoteSync('synced'); notifyUserDataChanged() })
           .catch(() => {
             setSavedIds((currentIds) => (
               willBeSaved

@@ -16,11 +16,16 @@ from ..schemas_study_planner import (
     StudyPlanTaskUpdate,
     StudyPlanUpdate,
 )
+from ..services.request_origin import require_trusted_origin
 from ..services.study_planner import service as sp
 from ..study_planner_readiness import study_planner_ready
 from ..services.study_planner.service import StaleWriteError
 
-router = APIRouter(prefix="/study-plans", tags=["study-plans"], dependencies=[Depends(study_planner_ready)])
+router = APIRouter(
+    prefix="/study-plans",
+    tags=["study-plans"],
+    dependencies=[Depends(study_planner_ready)],
+)
 
 
 def _plan_to_response(plan) -> StudyPlanResponse:
@@ -67,7 +72,12 @@ def list_plans(db: Session = Depends(get_db), user: User = Depends(require_user)
 
 
 @router.post("", response_model=StudyPlanResponse, status_code=status.HTTP_201_CREATED)
-def create_plan(payload: StudyPlanCreate, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def create_plan(
+    payload: StudyPlanCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
+):
     try:
         plan = sp.create_plan(db, user, payload)
     except ValueError as exc:
@@ -86,7 +96,13 @@ def get_plan(plan_id: int, db: Session = Depends(get_db), user: User = Depends(r
 
 
 @router.patch("/{plan_id}", response_model=StudyPlanResponse)
-def update_plan(plan_id: int, payload: StudyPlanUpdate, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def update_plan(
+    plan_id: int,
+    payload: StudyPlanUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
+):
     try:
         plan = sp.update_plan(db, user, plan_id, payload)
     except StaleWriteError:
@@ -101,14 +117,25 @@ def update_plan(plan_id: int, payload: StudyPlanUpdate, db: Session = Depends(ge
 
 
 @router.delete("/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_plan(plan_id: int, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def delete_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
+):
     ok = sp.delete_plan(db, user, plan_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Plan not found.")
 
 
 @router.post("/{plan_id}/tasks", response_model=StudyPlanTaskResponse, status_code=status.HTTP_201_CREATED)
-def add_task(plan_id: int, payload: StudyPlanTaskCreate, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def add_task(
+    plan_id: int,
+    payload: StudyPlanTaskCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
+):
     try:
         t = sp.add_task(db, user, plan_id, payload)
     except ValueError as exc:
@@ -127,7 +154,13 @@ def add_task(plan_id: int, payload: StudyPlanTaskCreate, db: Session = Depends(g
 
 
 @router.patch("/tasks/{task_id}", response_model=StudyPlanTaskResponse)
-def update_task(task_id: int, payload: StudyPlanTaskUpdate, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def update_task(
+    task_id: int,
+    payload: StudyPlanTaskUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
+):
     try:
         t = sp.update_task(db, user, task_id, payload)
     except StaleWriteError:
@@ -148,7 +181,12 @@ def update_task(task_id: int, payload: StudyPlanTaskUpdate, db: Session = Depend
 
 
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_task(task_id: int, db: Session = Depends(get_db), user: User = Depends(require_user)):
+def delete_task(
+    task_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
+):
     ok = sp.delete_task(db, user, task_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Task not found.")

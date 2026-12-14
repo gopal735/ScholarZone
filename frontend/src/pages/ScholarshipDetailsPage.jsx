@@ -1,9 +1,8 @@
-import { Children, useEffect, useRef, useState } from 'react'
+﻿import { Children, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ScholarshipActions from '../components/ScholarshipActions'
 import SupervisorPanel from '../components/SupervisorPanel'
-import { fetchScholarshipById, ScholarshipApiError } from '../services/scholarshipService'
-import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
+import { fetchScholarshipById, ScholarshipApiError, fetchScholarships } from '../services/scholarshipService'
 import { getDeadlineLabel, getLastVerifiedLabel, getScholarshipStatus } from '../utils/scholarshipPresentation'
 import {
   buildOfficialLinks,
@@ -193,9 +192,23 @@ export default function ScholarshipDetailsPage() {
   const [retryVersion, setRetryVersion] = useState(0)
   const [imageFailed, setImageFailed] = useState(false)
   const requestIdRef = useRef(0)
-  const { scholarships: allScholarships } = useScholarshipDirectory()
+  const [allScholarships, setAllScholarships] = useState([])
   const scholarshipId = Number(id)
   const hasValidScholarshipId = Number.isInteger(scholarshipId) && scholarshipId > 0
+
+  // D-015: load directory once for related cards only; do not tie detail fetch to it.
+  useEffect(() => {
+    let cancelled = false
+    fetchScholarships({ page: 1, limit: 100 })
+      .then((directory) => {
+        if (cancelled) return
+        setAllScholarships(Array.isArray(directory?.items) ? directory.items : [])
+      })
+      .catch(() => {
+        if (!cancelled) setAllScholarships([])
+      })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     if (!hasValidScholarshipId) return undefined
@@ -203,8 +216,6 @@ export default function ScholarshipDetailsPage() {
     const controller = new AbortController()
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    const localScholarship = allScholarships.find((item) => item.id === scholarshipId)
-
     const startRequest = window.setTimeout(() => {
       setScholarship(null)
       setLoadState('loading')
@@ -224,14 +235,6 @@ export default function ScholarshipDetailsPage() {
             return
           }
 
-          // Fallback is only ever used when the API could not be reached
-          // at all. A successful API response is never overwritten.
-          if (localScholarship) {
-            setScholarship(localScholarship)
-            setLoadState('fallback')
-            return
-          }
-
           setLoadState('error')
         })
     }, 0)
@@ -240,7 +243,7 @@ export default function ScholarshipDetailsPage() {
       window.clearTimeout(startRequest)
       controller.abort()
     }
-  }, [hasValidScholarshipId, retryVersion, scholarshipId, allScholarships])
+  }, [hasValidScholarshipId, retryVersion, scholarshipId])
 
   // SEO: inject meta tags and JSON-LD structured data
   useEffect(() => {
@@ -1078,3 +1081,4 @@ const description = readText(scholarship.description)
     </article>
   )
 }
+

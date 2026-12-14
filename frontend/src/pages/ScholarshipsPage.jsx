@@ -1,6 +1,5 @@
-import { useSearchParams, Link } from 'react-router-dom'
+﻿import { useSearchParams, Link } from 'react-router-dom'
 import { useEffect } from 'react'
-import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
 import ScholarshipList from '../components/ScholarshipList'
 import './ScholarshipsPage.css'
 import { CANONICAL_ORIGIN } from '../services/canonicalOrigin'
@@ -8,7 +7,6 @@ import { CANONICAL_ORIGIN } from '../services/canonicalOrigin'
 export default function ScholarshipsPage() {
   const [searchParams] = useSearchParams()
   const countryParam = searchParams.get('country') || undefined
-  const { isUsingLocalFallback } = useScholarshipDirectory()
 
   // Every variant of this route - country, degree, funding, search, sort,
   // status, page - is the same catalogue at a different offset. The clean URL is
@@ -49,8 +47,8 @@ export default function ScholarshipsPage() {
     // meta tag asserts on the catalogue's behalf what each card deliberately
     // withholds, and search engines index that sentence as a claim about us.
     const description = countryParam
-      ? `Compare scholarship opportunities in ${countryParam} by funding, degree level and deadline. Each listing states whether its details were re-checked against the awarding body’s own page.`
-      : 'Compare key funding details, degree levels, countries and deadlines in one focused directory. Each listing states whether its details were re-checked against the awarding body’s own official page.'
+      ? `Compare scholarship opportunities in ${countryParam} by funding, degree level and deadline. Each listing states whether its details were re-checked against the awarding bodyâ€™s own page.`
+      : 'Compare key funding details, degree levels, countries and deadlines in one focused directory. Each listing states whether its details were re-checked against the awarding bodyâ€™s own official page.'
 
     const previousTitle = document.title
 
@@ -125,11 +123,6 @@ export default function ScholarshipsPage() {
           </div>
         </div>
         <ScholarshipList initialCountry={countryParam} />
-        {isUsingLocalFallback && (
-          <div className="scholarships-page__fallback-notice" role="status">
-            <span>⚠️ Live directory and snapshot unavailable — showing minimal local data.</span>
-          </div>
-        )}
       </div>
     </div>
   )

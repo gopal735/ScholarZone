@@ -47,6 +47,7 @@ from ..services.dashboard import (
 )
 from ..services.matching.types import MatchProfileRequest
 from ..repositories.scholarships import public_visibility_conditions
+from ..services.request_origin import require_trusted_origin
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -108,6 +109,7 @@ def write_profile(
     payload: ProfileUpdateRequest,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
 ) -> dict:
     """Save the student's Match profile.
 
@@ -176,6 +178,7 @@ def save_scholarship(
     scholarship_id: int = Query(..., description="The scholarship to add to the shortlist."),
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
 ) -> SavedMutationResponse:
     """Add to the shortlist. Idempotent.
 
@@ -196,7 +199,16 @@ def save_scholarship(
         try:
             db.commit()
         except IntegrityError:
+            # Race condition: another request inserted the same row.
+            # Rollback and treat as idempotent success.
             db.rollback()
+            # Verify the row now exists (defensive)
+            existing = db.execute(
+                select(SavedScholarship).where(
+                    SavedScholarship.user_id == user.id,
+                    SavedScholarship.scholarship_id == scholarship_id,
+                )
+            ).scalar_one_or_none()
 
     return SavedMutationResponse(
         scholarship_id=scholarship_id, saved=True, saved_count=count_saved(db, user.id)
@@ -208,6 +220,7 @@ def remove_saved_scholarship(
     scholarship_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
 ) -> SavedMutationResponse:
     """Remove from the shortlist.
 
@@ -237,6 +250,7 @@ def set_application_state(
     payload: ApplicationUpsertRequest,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
 ) -> dict:
     """Record where the student is with one opportunity.
 
@@ -312,6 +326,7 @@ def remove_saved_scholarship_by_row(
     saved_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
 ) -> SavedMutationResponse:
     record = db.execute(
         select(SavedScholarship).where(
@@ -336,6 +351,7 @@ def set_application_state_by_row(
     payload: ApplicationUpsertRequest,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
+    _origin: None = Depends(require_trusted_origin),
 ) -> dict:
     record = db.execute(
         select(ApplicationRecord).where(

@@ -33,6 +33,7 @@ from ..services.supervisor_email import (
     verified_relationship,
 )
 from ..services.supervisor_public import ScholarshipNotPublic, get_public_scholarship_or_404
+from ..services.request_origin import require_trusted_origin
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ def draft(
     payload: EmailDraftRequest,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
+    _origin: None = Depends(require_trusted_origin),
 ) -> EmailDraftResponse:
     """Build one personalised draft for the signed-in student.
 

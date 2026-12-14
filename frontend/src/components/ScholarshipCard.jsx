@@ -99,7 +99,7 @@ export default function ScholarshipCard({ scholarship, onOpenDetails }) {
   return (
     <article
       className={`scholarship-card p-card scholarship-card--${deadlineStatus.className}`}
-    >
+      data-testid="scholarship-card">
       <span className="scholarship-card__edge" aria-hidden="true" />
 
       <ScholarshipImage scholarship={scholarship} className="scholarship-card__image" />

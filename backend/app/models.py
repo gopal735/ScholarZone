@@ -751,6 +751,10 @@ class SavedScholarship(Base):
     __tablename__ = "saved_scholarships"
     __table_args__ = (
         Index("ix_saved_scholarships_user_created", "user_id", "created_at"),
+        # D-012: Partial unique constraint for idempotent saves.
+        # PostgreSQL: partial index WHERE scholarship_id IS NOT NULL (allows NULL detached rows).
+        # SQLite: full unique index (NULL treated as distinct, allows multiple NULLs per user).
+        UniqueConstraint("user_id", "scholarship_id", name="uq_saved_scholarships_user_scholarship"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

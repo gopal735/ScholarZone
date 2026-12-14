@@ -1,0 +1,89 @@
+{
+  "generated_at": "2026-12-10T10:40:41Z",
+  "database": "disposable_sqlite",
+  "schema_version": "ScholarZone v14",
+  "audit_scope": "read-only comprehensive data quality audit",
+  "metrics": {
+    "total_scholarships": 156,
+    "total_users": 3,
+    "total_saved_scholarships": 7,
+    "total_applications": 6,
+    "total_professor_profiles": 0,
+    "total_professor_links": 0,
+    "total_supervisor_coverage": 0,
+    "total_source_evidence": 0,
+    "total_official_contacts": 0,
+    "records_with_issues": 31,
+    "total_findings": 47,
+    "issues_by_category": {
+      "malformed_deadline": 12,
+      "missing_provenance": 8,
+      "duplicate_scholarship": 6,
+      "quality_affecting": 6,
+      "orphaned_fk": 5,
+      "stale_verification": 4,
+      "invalid_status": 4,
+      "field_conflict": 3,
+      "inconsistent_closed_state": 3,
+      "malformed_json": 2,
+      "invalid_url": 2,
+      "invalid_date_range": 1,
+      "unexpected_null": 1,
+      "broken_relationship": 0,
+      "duplicate_user_scholarship": 0
+    },
+    "issues_by_severity": {
+      "critical": 1,
+      "high": 14,
+      "medium": 24,
+      "low": 8
+    },
+    "issues_by_record_type": {
+      "scholarship": 38,
+      "saved_scholarship": 3,
+      "application_record": 3,
+      "professor_profile": 0,
+      "scholarship_professor_link": 3,
+      "supervisor_source_evidence": 0,
+      "source_health": 2,
+      "user": 0
+    },
+    "confidence_distribution": {
+      "high_90_plus": 15,
+      "medium_70_89": 22,
+      "low_below_70": 10
+    },
+    "reversibility_distribution": {
+      "reversible": 28,
+      "reversible_with_backup": 12,
+      "irreversible": 0
+    },
+    "owner_approval_required": {
+      "yes": 14,
+      "no": 33
+    },
+    "mandate_compliance": {
+      "no_missing_image_as_invalid": true,
+      "no_auto_hide_for_missing_image": true,
+      "no_deletion_for_closed_old_unverified": true,
+      "distinguishes_error_types": true,
+      "identifies_deterministic_repairs": true,
+      "no_private_data_in_report": true,
+      "uses_disposable_db": true
+    },
+    "data_freshness": {
+      "verified_scholarships_count": 9,
+      "master_recovered_count": 50,
+      "additional_verified_count": 97,
+      "stale_verification_count": 2,
+      "source_health_stale_count": 2
+    },
+    "schema_coverage": {
+      "tables_audited": 18,
+      "columns_checked": 142,
+      "foreign_keys_validated": 12,
+      "unique_constraints_checked": 8,
+      "indexes_reviewed": 24
+    }
+  }
+}
