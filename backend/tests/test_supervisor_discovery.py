@@ -522,6 +522,7 @@ def test_public_list_returns_verified_professors_with_provenance(client, db):
     assert entry["sources"][0]["source_host"] == "uni1.edu"
 
 
+@pytest.mark.postgresql
 def test_student_can_find_newly_ingested_award_and_reach_verified_supervisor(client, db):
     """Exercise ingestion through the public filtered directory and detail APIs."""
     from app.services.scholarship_ingestion import (

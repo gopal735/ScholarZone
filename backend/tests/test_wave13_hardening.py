@@ -198,6 +198,7 @@ class TestImageEvidenceGate:
 # image: through the real ingestion model and upsert
 # ---------------------------------------------------------------------------
 
+@pytest.mark.postgresql
 class TestIngestionImagePath:
     def test_app_icon_record_rejected_by_the_model(self):
         with pytest.raises(ValidationError) as exc:
@@ -280,6 +281,7 @@ class TestIngestionImagePath:
 # enums: through the model that builds every record
 # ---------------------------------------------------------------------------
 
+@pytest.mark.postgresql
 class TestEnumPath:
     @pytest.mark.parametrize("value", sorted(
         {"exact", "month", "year", "rolling", "recurring", "varies",

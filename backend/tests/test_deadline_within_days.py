@@ -28,6 +28,7 @@ def test_deadline_within_days_rejects_invalid_values(isolated_db):
         assert client.get("/scholarships", params={"deadline_within_days": -1}).status_code == 422
 
 
+@pytest.mark.postgresql
 def test_deadline_within_days_accepts_valid_value_and_returns_windowed_results(isolated_db):
     seed_database()
     with TestClient(app) as client:
