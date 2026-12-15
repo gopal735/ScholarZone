@@ -653,6 +653,8 @@ def test_a_duplicate_relationship_is_refused_by_the_database(db):
         canonical_name="Ada Lovelace",
         institution_name="U",
         official_profile_url="https://uni1.edu/people/ada",
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     db.add(professor)
     db.commit()
@@ -1408,6 +1410,7 @@ def test_primary_page_timeout_preserved_despite_cleanup_failures(monkeypatch):
     assert observation.outcome == SourceOutcome.ERROR
     # Cleanup errors should not replace the primary result
     assert "cleanup" not in observation.detail.lower()
+
 
 
 
