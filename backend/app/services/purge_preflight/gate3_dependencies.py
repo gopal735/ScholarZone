@@ -401,6 +401,8 @@ def run_gate3(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate3Result:
                 ("public", "scholarship_evidence_archive"),
                 ("public", "study_plans"),
                 ("public", "study_plan_tasks"),
+                # Supervisor Intelligence tables (from PR #126)
+                ("public", "scholarship_supervisor_applicability"),
             }
 
             dependency_policy = {
@@ -422,6 +424,8 @@ def run_gate3(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate3Result:
                 ("public", "scholarship_evidence_archive"): "IMMUTABLE_AUDIT_ARCHIVE",
                 ("public", "study_plans"): "DETACH",
                 ("public", "study_plan_tasks"): "DETACH",
+                # Supervisor Intelligence tables (from PR #126)
+                ("public", "scholarship_supervisor_applicability"): "PRESERVE_AND_DETACH",
             }
 
             def _key_identity(key: str) -> tuple[str, str]:
