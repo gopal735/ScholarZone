@@ -4,7 +4,7 @@ Scholarship Evidence Registry Population Tool
 ==============================================
 
 This script provides a framework for populating the scholarship_evidence table
-with verified application-cycle evidence for the 34 purge target scholarships.
+with verified application-cycle evidence for the canonical purge target scholarships.
 
 IMPORTANT: This script does NOT fabricate evidence. It provides a structured
 interface for operators to enter verified evidence from official sources.
@@ -52,11 +52,11 @@ def compute_excerpt_hash(excerpt: str) -> str:
 
 
 def list_targets(session):
-    """List all 34 canonical target scholarships with basic info."""
+    """List all canonical target scholarships with basic info."""
     scholarships = session.scalars(
         select(Scholarship).where(Scholarship.id.in_(CANONICAL_TARGET_IDS))
     ).all()
-    
+
     print(f"Found {len(scholarships)} target scholarships:\n")
     for s in scholarships:
         print(f"  ID: {s.id}")
@@ -99,7 +99,7 @@ def create_evidence_template():
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "targets": []
     }
-    
+
     for tid in CANONICAL_TARGET_IDS:
         template["targets"].append({
             "scholarship_id": tid,
@@ -115,7 +115,7 @@ def create_evidence_template():
             "decision": "EXPIRED_VERIFIED",  # Must be this for purge
             "provenance": None        # Optional context
         })
-    
+
     return template
 
 
@@ -127,31 +127,31 @@ def validate_evidence_entry(entry: dict) -> list[str]:
         "official_url", "source_title", "deadline", "deadline_precision",
         "supporting_excerpt", "retrieval_date", "reviewer", "decision"
     ]
-    
+
     for field in required:
         if field not in entry or not entry[field]:
             errors.append(f"Missing required field: {field}")
-    
+
     if entry.get("decision") != "EXPIRED_VERIFIED":
         errors.append("decision must be 'EXPIRED_VERIFIED' for purge authorization")
-    
+
     if entry.get("deadline_precision") not in ("day", "month", "unknown"):
         errors.append("deadline_precision must be 'day', 'month', or 'unknown'")
-    
+
     # Validate deadline format
     if entry.get("deadline"):
         try:
             date.fromisoformat(entry["deadline"])
         except ValueError:
             errors.append("deadline must be ISO format date (YYYY-MM-DD)")
-    
+
     # Validate retrieval_date format
     if entry.get("retrieval_date"):
         try:
             date.fromisoformat(entry["retrieval_date"])
         except ValueError:
             errors.append("retrieval_date must be ISO format date (YYYY-MM-DD)")
-    
+
     # Validate official_domain matches official_url
     if entry.get("official_url") and entry.get("official_domain"):
         from urllib.parse import urlparse
@@ -162,26 +162,37 @@ def validate_evidence_entry(entry: dict) -> list[str]:
                 errors.append(f"official_domain '{entry['official_domain']}' does not match official_url host '{host}'")
         except Exception:
             errors.append("official_url is not a valid URL")
-    
+
     return errors
 
 
-def populate_evidence(template_path: str, dry_run: bool = True):
-    """Populate evidence from template file."""
-    with open(template_path, 'r') as f:
+def populate_evidence(
+    template_path: str,
+    dry_run: bool = True,
+    confirm_production_safety: bool = False,
+):
+    """Populate evidence from a reviewed template file.
+
+    Safety rules:
+    - dry-run validates and writes nothing
+    - execute requires explicit confirmation
+    - validation happens before any write
+    - any validation failure aborts the whole batch (no partial writes)
+    """
+    with open(template_path, 'r', encoding='utf-8') as f:
         template = json.load(f)
-    
+
     if template.get("version") != "1.0":
         print("ERROR: Unsupported template version")
         return False
-    
+
     session_factory = get_session_factory()
     session = session_factory()
-    
+
     try:
         all_valid = True
-        results = []
-        
+        validated = []
+
         for entry in template.get("targets", []):
             errors = validate_evidence_entry(entry)
             if errors:
@@ -190,63 +201,82 @@ def populate_evidence(template_path: str, dry_run: bool = True):
                     print(f"  - {err}")
                 all_valid = False
                 continue
-            
-            # Check if scholarship exists
+
             scholarship = session.get(Scholarship, entry["scholarship_id"])
             if not scholarship:
-                print(f"WARNING: Scholarship {entry['scholarship_id']} not found in database")
-                continue
-            
-            # Compute excerpt hash
-            excerpt_hash = compute_excerpt_hash(entry["supporting_excerpt"])
-            
-            # Check for existing evidence
-            existing = session.scalars(
-                select(ScholarshipEvidence).where(
-                    ScholarshipEvidence.scholarship_id == entry["scholarship_id"],
-                    ScholarshipEvidence.application_cycle == entry["application_cycle"]
+                print(
+                    f"Validation error for scholarship {entry['scholarship_id']}: scholarship not found in database"
                 )
-            ).first()
-            
-            if existing:
-                print(f"Evidence for scholarship {entry['scholarship_id']}, cycle {entry['application_cycle']} already exists (ID: {existing.id})")
-                if not dry_run:
-                    # Update existing
-                    existing.official_domain = entry["official_domain"]
-                    existing.official_url = entry["official_url"]
-                    existing.source_title = entry["source_title"]
-                    existing.deadline = date.fromisoformat(entry["deadline"]) if entry["deadline"] else None
-                    existing.deadline_precision = entry["deadline_precision"]
-                    existing.supporting_excerpt = entry["supporting_excerpt"]
-                    existing.excerpt_hash = excerpt_hash
-                    existing.retrieval_date = date.fromisoformat(entry["retrieval_date"])
-                    existing.reviewer = entry["reviewer"]
-                    existing.decision = entry["decision"]
-                    existing.provenance = entry.get("provenance")
-                    print(f"  -> Would update existing record")
-            else:
-                print(f"Would create new evidence for scholarship {entry['scholarship_id']}, cycle {entry['application_cycle']}")
-            
-            results.append({
-                "scholarship_id": entry["scholarship_id"],
-                "application_cycle": entry["application_cycle"],
-                "valid": True
-            })
-        
+                all_valid = False
+                continue
+
+            excerpt = entry.get("supporting_excerpt") or ""
+            if not str(excerpt).strip():
+                print(
+                    f"Validation error for scholarship {entry.get('scholarship_id')}: supporting_excerpt must not be empty"
+                )
+                all_valid = False
+                continue
+
+            validated.append(entry)
+
         if not all_valid:
             print("\nSome entries have validation errors. Fix them before proceeding.")
             return False
-        
+
         if dry_run:
             print("\n=== DRY RUN COMPLETE ===")
-            print("No changes were written. Run with --execute to apply.")
+            print(f"Validated {len(validated)} evidence row(s). No changes were written.")
             return True
-        
-        # Commit changes
+
+        if not confirm_production_safety:
+            print("ERROR: execute mode requires explicit production-safety confirmation")
+            return False
+
+        for entry in validated:
+            excerpt_hash = compute_excerpt_hash(entry["supporting_excerpt"])
+            existing = session.scalars(
+                select(ScholarshipEvidence).where(
+                    ScholarshipEvidence.scholarship_id == entry["scholarship_id"],
+                    ScholarshipEvidence.application_cycle == entry["application_cycle"],
+                )
+            ).first()
+
+            if existing:
+                existing.official_domain = entry["official_domain"]
+                existing.official_url = entry["official_url"]
+                existing.source_title = entry["source_title"]
+                existing.deadline = date.fromisoformat(entry["deadline"]) if entry["deadline"] else None
+                existing.deadline_precision = entry["deadline_precision"]
+                existing.supporting_excerpt = entry["supporting_excerpt"]
+                existing.excerpt_hash = excerpt_hash
+                existing.retrieval_date = date.fromisoformat(entry["retrieval_date"])
+                existing.reviewer = entry["reviewer"]
+                existing.decision = entry["decision"]
+                existing.provenance = entry.get("provenance")
+            else:
+                session.add(
+                    ScholarshipEvidence(
+                        scholarship_id=entry["scholarship_id"],
+                        application_cycle=entry["application_cycle"],
+                        official_domain=entry["official_domain"],
+                        official_url=entry["official_url"],
+                        source_title=entry["source_title"],
+                        deadline=date.fromisoformat(entry["deadline"]) if entry["deadline"] else None,
+                        deadline_precision=entry["deadline_precision"],
+                        supporting_excerpt=entry["supporting_excerpt"],
+                        excerpt_hash=excerpt_hash,
+                        retrieval_date=date.fromisoformat(entry["retrieval_date"]),
+                        reviewer=entry["reviewer"],
+                        decision=entry["decision"],
+                        provenance=entry.get("provenance"),
+                    )
+                )
+
         session.commit()
         print("\n=== EVIDENCE POPULATED SUCCESSFULLY ===")
         return True
-        
+
     except Exception as e:
         session.rollback()
         print(f"ERROR: {e}")
@@ -269,27 +299,29 @@ Examples:
   python scripts/populate_evidence_registry.py --populate evidence_template.json --execute
 """
     )
-    
+
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--list-targets", action="store_true", 
-                       help="List all 34 target scholarships")
+    group.add_argument("--list-targets", action="store_true",
+                       help="List all canonical target scholarships")
     group.add_argument("--show-existing", action="store_true",
                        help="Show existing evidence in registry")
     group.add_argument("--template", action="store_true",
                        help="Generate empty evidence template (outputs to stdout)")
     group.add_argument("--populate", metavar="FILE",
                        help="Populate evidence from JSON template file")
-    
+
     parser.add_argument("--dry-run", action="store_true", default=True,
                        help="Validate only, don't write to database (default)")
     parser.add_argument("--execute", action="store_true",
-                       help="Actually write to database (requires --populate)")
-    
+                       help="Actually write to database (requires --populate and --confirm-production-safety)")
+    parser.add_argument("--confirm-production-safety", action="store_true",
+                       help="Required with --execute to acknowledge the write is intentional")
+
     args = parser.parse_args()
-    
+
     session_factory = get_session_factory()
     session = session_factory()
-    
+
     try:
         if args.list_targets:
             list_targets(session)
@@ -301,7 +333,11 @@ Examples:
             print()
         elif args.populate:
             if args.execute:
-                success = populate_evidence(args.populate, dry_run=False)
+                success = populate_evidence(
+                    args.populate,
+                    dry_run=False,
+                    confirm_production_safety=args.confirm_production_safety,
+                )
             else:
                 success = populate_evidence(args.populate, dry_run=True)
             sys.exit(0 if success else 1)

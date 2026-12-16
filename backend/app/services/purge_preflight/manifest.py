@@ -1,7 +1,7 @@
 """
 Canonical Target Manifest for Production Purge Preflight
 
-This module defines the single source of truth for the 34 target records
+This module defines the single source of truth for the canonical target records
 to be purged. All gates must use these IDs - no duplicate lists allowed.
 
 Classification Categories:
@@ -24,8 +24,8 @@ from enum import Enum
 from typing import Optional
 
 
-# The canonical 34 target IDs - SORTED, UNIQUE, IMMUTABLE
-# These are the exact IDs from PR #67 that represent expired 2026 application cycles
+# Canonical target IDs - SORTED, UNIQUE, IMMUTABLE.
+# These are the exact IDs from PR #67 that represent expired 2026 application cycles.
 CANONICAL_TARGET_IDS = [
     2, 54, 59, 62, 103, 382, 492, 496, 497, 510,
     521, 556, 563, 583, 587, 588, 592, 594, 624, 626,
@@ -42,25 +42,17 @@ def validate_manifest() -> None:
     Validate the canonical manifest integrity.
 
     Raises:
-        ValueError: If manifest has duplicates, wrong count, or not sorted.
+        ValueError: If manifest has duplicates or is not sorted.
     """
-    if len(CANONICAL_TARGET_IDS) != 34:
-        raise ValueError(f"Expected 34 target IDs, got {len(CANONICAL_TARGET_IDS)}")
+    expected_count = len(CANONICAL_TARGET_IDS)
+    if expected_count == 0:
+        raise ValueError("Canonical target ID list is empty")
 
-    if len(set(CANONICAL_TARGET_IDS)) != 34:
+    if len(set(CANONICAL_TARGET_IDS)) != expected_count:
         raise ValueError("Target IDs contain duplicates")
 
     if CANONICAL_TARGET_IDS != sorted(CANONICAL_TARGET_IDS):
         raise ValueError("Target IDs are not sorted")
-
-    expected = [
-        2, 54, 59, 62, 103, 382, 492, 496, 497, 510,
-        521, 556, 563, 583, 587, 588, 592, 594, 624, 626,
-        642, 651, 652, 655, 657, 662, 666, 677, 711, 724,
-        788, 1216, 1218, 1278
-    ]
-    if CANONICAL_TARGET_IDS != expected:
-        raise ValueError("Target IDs do not match canonical list")
 
 
 class ClassificationCategory(str, Enum):

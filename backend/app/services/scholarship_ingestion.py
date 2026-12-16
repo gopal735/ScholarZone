@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import hashlib
 import logging
 
 from typing import Iterable
@@ -878,86 +879,22 @@ def _normalize_tombstone_url(url):
 
 
 
+from app.services.tombstone_locking import (
+    acquire_tombstone_lock as _acquire_tombstone_lock,
+    compute_canonical_lock_key,
+)
+
+
 def _compute_tombstone_lock_key(record: ScholarshipIngestionRecord) -> int:
-    """
-    Compute a deterministic 64-bit advisory lock key for a scholarship ingestion record.
-
-    Uses the SAME canonical identity fields as deletion and legacy seed paths to ensure
-    that concurrent ingestion, deletion, and seeding for the same canonical identity
-    serialize on the same advisory lock.
-
-    Fields: normalized URLs, legacy_id, PRIMARY title (name), country, degree_levels.
-    Does NOT include legacy_titles to ensure cross-path lock consistency.
-    """
-    import hashlib
-    from urllib.parse import urlsplit, urlunsplit
-
-    def _normalize_url(url):
-        if not url:
-            return None
-        u = str(url).strip().rstrip("/")
-        if not u:
-            return None
-        parts = urlsplit(u)
-        normalized = urlunsplit((
-            parts.scheme.lower(),
-            parts.netloc.lower(),
-            parts.path,
-            parts.query,
-            parts.fragment,
-        ))
-        return normalized if normalized else None
-
-    def _normalize_text(value):
-        if value is None:
-            return None
-        text = str(value).strip().lower()
-        return text if text else None
-
-    # URLs (same canonical fields as tombstone matching priority 1)
-    urls = []
-    for u in (getattr(record, "official_source_url", None), getattr(record, "application_link", None)):
-        nu = _normalize_url(u)
-        if nu:
-            urls.append(nu)
-
-    # Sort URLs for deterministic ordering
-    urls.sort()
-    url_part = "|".join(urls) if urls else ""
-
-    # Legacy ID if present (same as tombstone matching priority 2)
-    legacy_id = getattr(record, "legacy_id", None)
-    legacy_part = str(legacy_id) if legacy_id is not None else ""
-
-    # PRIMARY title/country/degree fingerprint (same as tombstone matching priority 3/4)
-    # Use ONLY the primary title (name) - NOT legacy_titles - for lock key consistency
-    record_country = _normalize_text(getattr(record, "country", None))
-    record_degree = _normalize_text(getattr(record, "degree_levels", None))
-    record_title = _normalize_text(getattr(record, "name", None))
-
-    candidate_fps = set()
-    if record_title and (record_country or record_degree):
-        fp_src = "|".join(str(x or "") for x in (record_title, record_country, record_degree))
-        candidate_fps.add(hashlib.sha256(fp_src.encode("utf-8")).hexdigest())
-
-    fp_part = "|".join(sorted(candidate_fps)) if candidate_fps else ""
-
-    # Combine all parts into a single string and hash to 64-bit integer
-    combined = f"url:{url_part}|legacy:{legacy_part}|fp:{fp_part}"
-    lock_hash = hashlib.sha256(combined.encode("utf-8")).hexdigest()
-    # Use first 16 hex chars (64 bits) for advisory lock
-    return int(lock_hash[:16], 16)
-
-
-def _acquire_tombstone_lock(session: Session, lock_key: int) -> None:
-    """
-    Acquire a transaction-scoped PostgreSQL advisory lock.
-
-    The lock is automatically released when the transaction commits or rolls back.
-    Uses pg_advisory_xact_lock which is transaction-scoped.
-    """
-    from sqlalchemy import text
-    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+    """Deterministic lock key for an ingestion record (canonical identity only)."""
+    return compute_canonical_lock_key(
+        official_source_url=getattr(record, "official_source_url", None),
+        application_link=getattr(record, "application_link", None),
+        legacy_id=getattr(record, "legacy_id", None),
+        title=getattr(record, "name", None),
+        country=getattr(record, "country", None),
+        degree=getattr(record, "degree_levels", None),
+    )
 
 
 def _normalize_tombstone_url(url):

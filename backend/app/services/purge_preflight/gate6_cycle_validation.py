@@ -689,14 +689,10 @@ def run_gate6(accessor: DatabaseAccessor, target_ids: list[int], reference_date:
 
             records = enriched_records
 
-            # Dynamic target count from manifest - no hardcoded constant
             expected_count = len(target_ids)
             if len(records) != expected_count:
-
                 result.status = "FAIL"
-
                 result.error = f"Expected {expected_count} records, got {len(records)}"
-
                 return result
 
 
