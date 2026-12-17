@@ -17,25 +17,59 @@ from .image_audit import audit_trigger_is_installed, create_image_audit_schema
 
 _PRODUCTION_DB_PATH = (Path(__file__).resolve().parents[2] / "scholarzone.db").as_posix()
 
-# Marker attribute set on SQLite engines whose "begin" event emits BEGIN IMMEDIATE.
+import contextvars
+
+# Marker attribute set on SQLite engines whose "begin" event can emit
+# BEGIN IMMEDIATE for tombstone-protected transactions.
 # tombstone_locking refuses to run on an untagged SQLite engine (fail closed).
 _SQLITE_IMMEDIATE_ATTR = "_sz_sqlite_begin_immediate"
 
+# Per-connection flag set by tombstone_locking before it starts a write-critical
+# transaction. The begin listener only escalates when this flag is present, so
+# ordinary read/write sessions keep SQLite's default deferred behavior.
+_SQLITE_IMMEDIATE_REQUESTED = "_sz_sqlite_begin_immediate_requested"
+
+# Context-local request flag. Set by tombstone_locking immediately before a
+# session connection() triggers the lazy begin event, then reset. This avoids
+# global BEGIN IMMEDIATE (which causes lock contention on normal reads) while
+# still allowing a tombstone-protected transaction to begin as IMMEDIATE.
+_sqlite_begin_immediate_requested = contextvars.ContextVar(
+    "sz_sqlite_begin_immediate_requested", default=False
+)
+
+
+def request_sqlite_begin_immediate() -> contextvars.Token:
+    """Request BEGIN IMMEDIATE for the next SQLite begin event on this context."""
+    return _sqlite_begin_immediate_requested.set(True)
+
+
+def reset_sqlite_begin_immediate(token: contextvars.Token) -> None:
+    """Reset the BEGIN IMMEDIATE request flag."""
+    _sqlite_begin_immediate_requested.reset(token)
+
 
 def _install_sqlite_begin_immediate(engine: Engine) -> None:
-    """Install a BEGIN IMMEDIATE listener and tag the engine for tombstone locking.
+    """Install a conditional BEGIN IMMEDIATE listener for tombstone locking.
 
     SQLite's default deferred transaction does not take the write lock until the
     first write statement. A tombstone check followed by a write can therefore
-    race. BEGIN IMMEDIATE acquires the write lock at transaction start, which is
-    what the tombstone lock requires.
+    race. For tombstone-protected transactions, tombstone_locking marks the
+    context and this listener escalates the transaction start to BEGIN IMMEDIATE.
+
+    The listener is conditional: sessions that do not request tombstone locking
+    keep the default deferred behavior, avoiding global lock contention.
     """
     if getattr(engine, _SQLITE_IMMEDIATE_ATTR, False):
         return
 
     @event.listens_for(engine, "begin")
     def _do_begin_immediate(conn):  # pragma: no cover - exercised via lock tests
-        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        requested = conn.info.pop(_SQLITE_IMMEDIATE_REQUESTED, False)
+        if requested or _sqlite_begin_immediate_requested.get(False):
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            # Consume the context flag so it does not leak to unrelated begins.
+            if _sqlite_begin_immediate_requested.get(False):
+                _sqlite_begin_immediate_requested.set(False)
 
     setattr(engine, _SQLITE_IMMEDIATE_ATTR, True)
 

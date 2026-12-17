@@ -28,8 +28,9 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
-# Must match the attribute set by app.database._install_sqlite_begin_immediate.
+# Must match the attributes set by app.database._install_sqlite_begin_immediate.
 _SQLITE_IMMEDIATE_ATTR = "_sz_sqlite_begin_immediate"
+_SQLITE_IMMEDIATE_REQUESTED = "_sz_sqlite_begin_immediate_requested"
 
 
 class LockError(RuntimeError):
@@ -176,11 +177,44 @@ def _ensure_sqlite_immediate(session: Session) -> None:
             "engine (app.database.get_engine) or configure isolation_level=None "
             "with a BEGIN IMMEDIATE 'begin' listener."
         )
-    if not session.in_transaction():
-        session.begin()
-    # Session.begin() is lazy: check out the connection so the engine-level
-    # BEGIN IMMEDIATE listener actually starts the write transaction.
-    session.connection()
+
+    if session.in_transaction():
+        # A deferred transaction may already be active (autoflush/SELECT before the
+        # tombstone check). SQLite cannot upgrade a deferred transaction to
+        # IMMEDIATE. If no writes are pending, roll back the read-only transaction
+        # and restart as IMMEDIATE so the lock is real. If writes are pending,
+        # fail closed.
+        has_pending_writes = bool(session.new or session.dirty or session.deleted)
+        if has_pending_writes:
+            print(f"DEBUG: session.new={session.new}, session.dirty={session.dirty}, session.deleted={session.deleted}")
+            raise LockError(
+                "SQLite transaction is already active with pending writes before "
+                "tombstone lock acquisition; refusing to continue because a deferred "
+                "transaction cannot be safely upgraded to BEGIN IMMEDIATE."
+            )
+        # Read-only autobegun transaction: safe to restart as IMMEDIATE.
+        session.rollback()
+
+    session.begin()
+    # Request BEGIN IMMEDIATE for the lazy begin triggered by connection checkout.
+    try:
+        from app.database import request_sqlite_begin_immediate, reset_sqlite_begin_immediate
+
+        token = request_sqlite_begin_immediate()
+    except Exception:
+        token = None
+    try:
+        conn = session.connection()
+        # Also set the per-connection marker (used by the listener as a fallback).
+        conn.info[_SQLITE_IMMEDIATE_REQUESTED] = True
+    finally:
+        if token is not None:
+            try:
+                from app.database import reset_sqlite_begin_immediate as _reset
+
+                _reset(token)
+            except Exception:
+                pass
 
 
 def acquire_tombstone_lock(session: Session, lock_key: int) -> None:
@@ -363,6 +397,112 @@ def is_tombstoned(
             title,
             len(matched_tombstones),
         )
+    return True
+
+
+def _is_tombstoned_no_lock(
+    session: Session,
+    official_source_url: Optional[str],
+    application_link: Optional[str],
+    legacy_id: Optional[int],
+    title: Optional[str],
+    country: Optional[str],
+    degree: Optional[str],
+    legacy_titles: tuple[str, ...] = (),
+) -> bool:
+    """
+    Check if a scholarship identity is tombstoned WITHOUT acquiring the lock.
+
+    This is used when the caller has already acquired the tombstone lock
+    (e.g., in upsert_verified_scholarships where the lock is acquired upfront).
+
+    Args match is_tombstoned() - see that function for full documentation.
+    """
+    from ..models import DeletedClosedScholarship
+    from sqlalchemy import select
+
+    # Normalize URLs for matching
+    urls = set()
+    for u in (official_source_url, application_link):
+        nu = _normalize_url(u)
+        if nu:
+            urls.add(nu)
+
+    # Load all tombstones
+    tombstones = session.scalars(select(DeletedClosedScholarship)).all()
+
+    record_country = _normalize_text(country)
+    record_degree = _normalize_text(degree)
+
+    # Candidate titles include the incoming title and legacy titles
+    candidate_titles = []
+    for t in [title] + list(legacy_titles or ()):
+        nt = _normalize_text(t)
+        if nt and nt not in [_normalize_text(x) for x in candidate_titles]:
+            candidate_titles.append(t)
+
+    # Build fingerprint set from candidate titles
+    candidate_fps = set()
+    for t in candidate_titles:
+        fp_src = "|".join(str(x or "") for x in (t, record_country, record_degree))
+        candidate_fps.add(hashlib.sha256(fp_src.encode("utf-8")).hexdigest())
+
+    matched_tombstones = set()
+    for ts in tombstones:
+        ts_urls = set()
+        for u in (ts.official_source_url, ts.application_link):
+            nu = _normalize_url(u)
+            if nu:
+                ts_urls.add(nu)
+
+        # 1. Exact URL match (strongest).
+        if urls and ts_urls and (urls & ts_urls):
+            matched_tombstones.add(ts.id)
+            continue
+
+        # 2. Legacy ID match (stable immutable identity).
+        if legacy_id is not None and getattr(ts, "legacy_id", None) is not None and legacy_id == ts.legacy_id:
+            matched_tombstones.add(ts.id)
+            continue
+
+        # 3. Exact fingerprint match (title/country/degree, including legacy titles).
+        if getattr(ts, "record_fingerprint", None) and (ts.record_fingerprint in candidate_fps):
+            matched_tombstones.add(ts.id)
+            continue
+
+        # 4. Direct title + country + degree match for tombstones without fingerprint.
+        ts_title = _normalize_text(getattr(ts, "title", None))
+        if ts_title in [_normalize_text(t) for t in candidate_titles]:
+            ts_country = _normalize_text(getattr(ts, "country", None))
+            ts_degree = _normalize_text(getattr(ts, "degree", None))
+            if ts_country in (None, record_country) and ts_degree in (None, record_degree):
+                if record_country is not None or record_degree is not None:
+                    matched_tombstones.add(ts.id)
+                    continue
+
+    if not matched_tombstones:
+        # Legacy URL-less tombstones: fingerprint comparison (existing behaviour).
+        url_less_tombstones = [
+            ts for ts in tombstones
+            if not any(_normalize_url(u) for u in (ts.official_source_url, ts.application_link))
+        ]
+        if url_less_tombstones:
+            for ts in url_less_tombstones:
+                if getattr(ts, "record_fingerprint", None) and ts.record_fingerprint in candidate_fps:
+                    matched_tombstones.add(ts.id)
+
+    if not matched_tombstones:
+        return False
+
+    # Ambiguity: multiple distinct tombstones matched. Fail safe: block import
+    if len(matched_tombstones) > 1:
+        logger.warning(
+            "ambiguous tombstone match for %r: %d candidates; blocking import",
+            title,
+            len(matched_tombstones),
+        )
         return True
+
+    return True
 
     return True

@@ -391,7 +391,7 @@ describe('next actions', () => {
         residencyNotes: 'Dhaka',
       },
       documents: [{ title: 'Passport', template: false, requirement: 'mandatory', progress: 'done' }],
-      timeline: [{ label: 'A', personalTarget: '2026-12-01', progress: 'done' }],
+      timeline: [{ label: 'A', personalTarget: '2030-12-01', progress: 'done' }],
       costs: {
         items: [{ label: 'Tuition', amount: '1000', category: 'tuition', sourceType: 'official', sourceLabel: 'Site', sourceDate: '2026-01-01' }],
       },
