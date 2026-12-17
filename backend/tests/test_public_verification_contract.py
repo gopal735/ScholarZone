@@ -271,6 +271,7 @@ def _first_public_id() -> int:
         session.close()
 
 
+@pytest.mark.postgresql
 def test_api_detail_never_contradicts_its_status(client):
     sid = _first_public_id()
     for status, expected in (("active", True), ("needs_review", False), ("uncertain", False)):
@@ -283,6 +284,7 @@ def test_api_detail_never_contradicts_its_status(client):
         assert (body["verified"] is True) == (status == "active")
 
 
+@pytest.mark.postgresql
 def test_api_list_never_contradicts_its_status(client):
     sid = _first_public_id()
     _set_status(sid, "needs_review")

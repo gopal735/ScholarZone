@@ -215,6 +215,9 @@ def _unknown_fks_after_lock(db: Session) -> list[dict]:
             "scholarship_evidence_archive",
             "study_plans",
             "study_plan_tasks",
+            "scholarship_institution_relationships",
+            "faculty_directory_research",
+            "scholarship_supervisor_applicability",
         )
     }
     return [dict(r) for r in rows if (r["schema_name"], r["table_name"]) not in known]
@@ -1275,6 +1278,12 @@ def _populate_application_snapshot(app: ApplicationRecord, s: Scholarship) -> No
 
 
 
+from app.services.tombstone_locking import (
+    acquire_tombstone_lock as _acquire_tombstone_lock,
+    compute_canonical_lock_key as _compute_canonical_lock_key,
+)
+
+
 def execute_deletion(
     db: Session,
     manifest: List[ClosedScholarshipManifest],
@@ -1740,7 +1749,16 @@ def execute_deletion(
                 .values(related_scholarship_id=None)
             )
 
-            # tombstone (idempotent)
+            # tombstone (idempotent) - acquire advisory lock first to serialize with ingestion paths
+            lock_key = _compute_canonical_lock_key(
+                official_source_url=getattr(locked, "official_source_url", None),
+                application_link=getattr(locked, "application_link", None),
+                legacy_id=getattr(locked, "legacy_id", None),
+                title=getattr(locked, "title", None),
+                country=getattr(locked, "country", None),
+                degree=getattr(locked, "degree", None),
+            )
+            _acquire_tombstone_lock(db, lock_key)
 
             url = getattr(locked, "official_source_url", None)
 
@@ -1757,8 +1775,6 @@ def execute_deletion(
                     select(DeletedClosedScholarship).where(DeletedClosedScholarship.official_source_url == url)
 
                 ).scalar_one_or_none()
-
-            import hashlib
 
             fp_src = "|".join(str(x or "") for x in (title, getattr(locked, "country", None), getattr(locked, "degree", None)))
 

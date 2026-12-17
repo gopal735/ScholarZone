@@ -74,6 +74,10 @@ def _mock_extraction_complete() -> ScholarshipExtractionResult:
     )
 
 
+import pytest
+
+
+@pytest.mark.postgresql
 class ScholarshipVerifierFoundationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

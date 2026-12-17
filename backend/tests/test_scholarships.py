@@ -38,6 +38,7 @@ def _quality_gates_off():
     yield
 
 
+@pytest.mark.postgresql
 class ScholarshipApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

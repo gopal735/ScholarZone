@@ -17,6 +17,62 @@ from .image_audit import audit_trigger_is_installed, create_image_audit_schema
 
 _PRODUCTION_DB_PATH = (Path(__file__).resolve().parents[2] / "scholarzone.db").as_posix()
 
+import contextvars
+
+# Marker attribute set on SQLite engines whose "begin" event can emit
+# BEGIN IMMEDIATE for tombstone-protected transactions.
+# tombstone_locking refuses to run on an untagged SQLite engine (fail closed).
+_SQLITE_IMMEDIATE_ATTR = "_sz_sqlite_begin_immediate"
+
+# Per-connection flag set by tombstone_locking before it starts a write-critical
+# transaction. The begin listener only escalates when this flag is present, so
+# ordinary read/write sessions keep SQLite's default deferred behavior.
+_SQLITE_IMMEDIATE_REQUESTED = "_sz_sqlite_begin_immediate_requested"
+
+# Context-local request flag. Set by tombstone_locking immediately before a
+# session connection() triggers the lazy begin event, then reset. This avoids
+# global BEGIN IMMEDIATE (which causes lock contention on normal reads) while
+# still allowing a tombstone-protected transaction to begin as IMMEDIATE.
+_sqlite_begin_immediate_requested = contextvars.ContextVar(
+    "sz_sqlite_begin_immediate_requested", default=False
+)
+
+
+def request_sqlite_begin_immediate() -> contextvars.Token:
+    """Request BEGIN IMMEDIATE for the next SQLite begin event on this context."""
+    return _sqlite_begin_immediate_requested.set(True)
+
+
+def reset_sqlite_begin_immediate(token: contextvars.Token) -> None:
+    """Reset the BEGIN IMMEDIATE request flag."""
+    _sqlite_begin_immediate_requested.reset(token)
+
+
+def _install_sqlite_begin_immediate(engine: Engine) -> None:
+    """Install a conditional BEGIN IMMEDIATE listener for tombstone locking.
+
+    SQLite's default deferred transaction does not take the write lock until the
+    first write statement. A tombstone check followed by a write can therefore
+    race. For tombstone-protected transactions, tombstone_locking marks the
+    context and this listener escalates the transaction start to BEGIN IMMEDIATE.
+
+    The listener is conditional: sessions that do not request tombstone locking
+    keep the default deferred behavior, avoiding global lock contention.
+    """
+    if getattr(engine, _SQLITE_IMMEDIATE_ATTR, False):
+        return
+
+    @event.listens_for(engine, "begin")
+    def _do_begin_immediate(conn):  # pragma: no cover - exercised via lock tests
+        requested = conn.info.pop(_SQLITE_IMMEDIATE_REQUESTED, False)
+        if requested or _sqlite_begin_immediate_requested.get(False):
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            # Consume the context flag so it does not leak to unrelated begins.
+            if _sqlite_begin_immediate_requested.get(False):
+                _sqlite_begin_immediate_requested.set(False)
+
+    setattr(engine, _SQLITE_IMMEDIATE_ATTR, True)
+
 
 def _enforce_test_isolation(database_url: str) -> None:
     """Prevent tests from accidentally connecting to the production SQLite database.
@@ -81,57 +137,53 @@ def _enforce_ssl_policy(database_url, environment):
 def _create_migration_engine(database_url: str) -> Engine:
     """
     Create a migration engine with explicit SQLite transaction behavior.
-    
+
     SQLite's default implicit transaction only wraps DML; explicit BEGIN IMMEDIATE
     is required for DDL statements (ALTER TABLE, CREATE INDEX, etc.) to be
     rolled back on error. This creates a dedicated engine with isolation_level=None
     and an engine-specific event listener that emits BEGIN IMMEDIATE.
-    
+
     For in-memory databases (:memory:), returns the standard engine because
     each connection to :memory: creates a separate database instance.
     """
     # Apply the same URL transformations as get_engine()
     if database_url.startswith("postgresql://"):
         database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
-    
+
     if not database_url.startswith("sqlite"):
         # For PostgreSQL, use the standard engine configuration
         connect_args = {"connect_timeout": 10}
         database_url = _enforce_ssl_policy(database_url, get_settings().environment)
         engine_kwargs: dict = {"connect_args": connect_args, "pool_pre_ping": True, "pool_timeout": 10}
         return create_engine(database_url, **engine_kwargs)
-    
+
     # For in-memory SQLite, each connection is a separate database.
     # The migration engine must be the same as the main engine to share the database.
     if database_url in ("sqlite:///:memory:", "sqlite:///:memory:"):
         connect_args = {"check_same_thread": False}
         return create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
-    
+
     connect_args = {"check_same_thread": False}
     engine_kwargs: dict = {"connect_args": connect_args, "pool_pre_ping": True, "isolation_level": None}
-    
+
     engine = create_engine(database_url, **engine_kwargs)
-    
-    # Install engine-specific event listener to emit BEGIN IMMEDIATE
-    # This is scoped to this engine only, avoiding conflicts with other connections
-    @event.listens_for(engine, "begin")
-    def _do_begin_immediate(conn):
-        # Execute BEGIN IMMEDIATE to start a real transaction that supports DDL rollback
-        # Use exec_driver_sql to bypass SQLAlchemy's transaction state
-        conn.exec_driver_sql("BEGIN IMMEDIATE")
-    
+
+    # Install engine-specific event listener to emit BEGIN IMMEDIATE.
+    # Scoped to this engine only and tagged so tombstone_locking can verify it.
+    _install_sqlite_begin_immediate(engine)
+
     return engine
 
 
 def _get_migration_engine() -> Engine:
     """
     Get an engine configured for migrations with explicit SQLite transaction behavior.
-    
+
     SQLite's default implicit transaction only wraps DML; explicit BEGIN IMMEDIATE
     is required for DDL statements (ALTER TABLE, CREATE INDEX, etc.) to be
     rolled back on error. This creates a dedicated engine with isolation_level=None
     and an engine-specific event listener that emits BEGIN IMMEDIATE.
-    
+
     For in-memory databases (:memory:), returns the standard engine because
     each connection to :memory: creates a separate database instance.
     """
@@ -158,6 +210,11 @@ def init_database() -> None:
     from .models import Base
 
     engine = get_engine()
+    if engine.dialect.name == "sqlite":
+        # Ensure tombstone-protected writes on the app engine take a write lock at
+        # transaction start (BEGIN IMMEDIATE). Also marks the engine so
+        # tombstone_locking can fail closed if this is missing.
+        _install_sqlite_begin_immediate(engine)
     Base.metadata.create_all(bind=engine)
     # ``maintenance_slots`` itself is a new table and therefore created by
     # create_all above. ``maintenance_runs`` already exists in every deployed
@@ -316,17 +373,17 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
             # Check if NOT NULL constraint exists
             has_not_null = connection.execute(text("""
                 SELECT 1 FROM information_schema.columns
-                WHERE table_name = 'scholarships' 
+                WHERE table_name = 'scholarships'
                 AND column_name = 'fully_funded'
                 AND is_nullable = 'NO'
             """)).scalar()
             if has_not_null:
                 connection.execute(text("ALTER TABLE scholarships ALTER COLUMN fully_funded DROP NOT NULL"))
-            
+
             # Check if DEFAULT exists
             has_default = connection.execute(text("""
                 SELECT 1 FROM information_schema.columns
-                WHERE table_name = 'scholarships' 
+                WHERE table_name = 'scholarships'
                 AND column_name = 'fully_funded'
                 AND column_default IS NOT NULL
             """)).scalar()
@@ -742,7 +799,7 @@ def _migrate_fully_funded_to_nullable_sqlite(connection) -> None:
     - AUTOINCREMENT behavior and sqlite_sequence high-water mark
     - Child table foreign key references
     Only changes: fully_funded column nullability (NOT NULL -> nullable) AND remove DEFAULT FALSE
-    
+
     NOTE: This function runs inside an active transaction (from engine.begin()).
     SQLite's PRAGMA foreign_keys cannot be changed inside an active transaction -
     it only affects new connections after the current transaction commits.
@@ -758,20 +815,20 @@ def _migrate_fully_funded_to_nullable_sqlite(connection) -> None:
 
     # 2. Get the exact original CREATE TABLE SQL
     create_table_result = connection.execute(text("""
-        SELECT sql FROM sqlite_master 
+        SELECT sql FROM sqlite_master
         WHERE type = 'table' AND name = 'scholarships'
     """)).fetchone()
-    
+
     if not create_table_result or not create_table_result[0]:
         raise RuntimeError("Could not find scholarships table definition")
-    
+
     original_create_sql = create_table_result[0]
-    
+
     # 3. Modify the CREATE TABLE SQL to make fully_funded nullable AND remove DEFAULT FALSE
     # The original has: "fully_funded <type> NOT NULL DEFAULT FALSE" or similar
     # We need to remove both NOT NULL and DEFAULT FALSE from fully_funded column only
     import re
-    
+
     # Find the fully_funded column definition and remove NOT NULL and DEFAULT FALSE
     # Pattern matches: fully_funded <type> NOT NULL DEFAULT FALSE (followed by comma, ), CONSTRAINT, etc.)
     modified_create_sql = re.sub(
@@ -780,7 +837,7 @@ def _migrate_fully_funded_to_nullable_sqlite(connection) -> None:
         original_create_sql,
         flags=re.IGNORECASE
     )
-    
+
     # Also handle case where NOT NULL and DEFAULT are separate (order may vary)
     if "fully_funded" in modified_create_sql:
         ff_section = modified_create_sql[modified_create_sql.lower().find("fully_funded"):]
@@ -805,7 +862,7 @@ def _migrate_fully_funded_to_nullable_sqlite(connection) -> None:
                 modified_create_sql,
                 flags=re.IGNORECASE
             )
-    
+
     # Final verification
     if "fully_funded" in modified_create_sql:
         ff_section = modified_create_sql[modified_create_sql.lower().find("fully_funded"):]
@@ -819,19 +876,19 @@ def _migrate_fully_funded_to_nullable_sqlite(connection) -> None:
             raise RuntimeError(f"Failed to remove NOT NULL from fully_funded column. Column def: {ff_section}")
         if "DEFAULT FALSE" in ff_section.upper():
             raise RuntimeError(f"Failed to remove DEFAULT FALSE from fully_funded column. Column def: {ff_section}")
-    
+
     # 4. Get all indexes on the scholarships table
     indexes = connection.execute(text("""
-        SELECT name, sql FROM sqlite_master 
+        SELECT name, sql FROM sqlite_master
         WHERE type = 'index' AND tbl_name = 'scholarships' AND sql IS NOT NULL
     """)).fetchall()
-    
+
     # 5. Get all triggers on the scholarships table
     triggers = connection.execute(text("""
-        SELECT name, sql FROM sqlite_master 
+        SELECT name, sql FROM sqlite_master
         WHERE type = 'trigger' AND tbl_name = 'scholarships'
     """)).fetchall()
-    
+
     # 6. Get the current sqlite_sequence value (high-water mark)
     _seq_tbl = connection.execute(
         text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
@@ -844,78 +901,78 @@ def _migrate_fully_funded_to_nullable_sqlite(connection) -> None:
         current_seq = seq_row[0] if seq_row else None
     else:
         current_seq = None
-    
+
     # 7. Get child tables that reference scholarships (to verify they still work)
     child_tables = connection.execute(text("""
-        SELECT name, sql FROM sqlite_master 
+        SELECT name, sql FROM sqlite_master
         WHERE type = 'table' AND sql LIKE '%REFERENCES scholarships%'
     """)).fetchall()
-    
+
     # NOTE: Do NOT use PRAGMA foreign_keys = OFF/ON here.
     # This function runs inside an active transaction from engine.begin().
     # SQLite's PRAGMA foreign_keys setting cannot be changed inside a transaction
     # - it only takes effect on new connections after the current transaction commits.
     # The table recreation approach naturally preserves FK enforcement for new connections.
-    
+
     # 8. Create new table with modified schema
     new_table_sql = modified_create_sql.replace("CREATE TABLE scholarships", "CREATE TABLE scholarships_new")
     connection.execute(text(new_table_sql))
-    
+
     # 9. Copy all data with explicit column list
     # Get column names from PRAGMA table_info
     table_info = connection.execute(text("PRAGMA table_info(scholarships)")).fetchall()
     column_names = [col[1] for col in table_info]
     columns_list = ", ".join(column_names)
     connection.execute(text(f'INSERT INTO scholarships_new ({columns_list}) SELECT {columns_list} FROM scholarships'))
-    
+
     # 10. Verify data integrity
     old_count = connection.execute(text("SELECT COUNT(*) FROM scholarships")).scalar()
     new_count = connection.execute(text("SELECT COUNT(*) FROM scholarships_new")).scalar()
     if old_count != new_count:
         raise RuntimeError(f"Data copy failed: old={old_count}, new={new_count}")
-    
+
     # 11. Verify foreign key integrity on new table
     fk_check = connection.execute(text("PRAGMA foreign_key_check(scholarships_new)")).fetchall()
     if fk_check:
         raise RuntimeError(f"Foreign key check failed after copy: {fk_check}")
-    
+
     # 12. Drop old table
     connection.execute(text("DROP TABLE scholarships"))
-    
+
     # 13. Rename new table
     connection.execute(text("ALTER TABLE scholarships_new RENAME TO scholarships"))
-    
+
     # 14. Restore sqlite_sequence high-water mark
     if current_seq is not None:
         connection.execute(text('UPDATE sqlite_sequence SET seq = :seq WHERE name = "scholarships"'), {"seq": current_seq})
-    
+
     # 15. Recreate all indexes
     for name, sql in indexes:
         if sql:
             connection.execute(text(sql))
-    
+
     # 16. Recreate all triggers
     for name, sql in triggers:
         if sql:
             connection.execute(text(sql))
-    
+
     # 16b. Verify foreign key integrity after migration (on this connection)
     fk_check = connection.execute(text("PRAGMA foreign_key_check(scholarships)")).fetchall()
     if fk_check:
         raise RuntimeError(f"Foreign key check failed after migration: {fk_check}")
-    
+
     # 17. Verify NOT NULL constraint is removed for fully_funded
     pragma_result = connection.execute(text("PRAGMA table_info(scholarships)")).fetchall()
     for row in pragma_result:
         if row[1] == "fully_funded" and row[3] == 1:
             raise RuntimeError("Migration failed: fully_funded still has NOT NULL constraint")
-    
+
     # 18. Verify DEFAULT is removed for fully_funded
     pragma_result = connection.execute(text("PRAGMA table_info(scholarships)")).fetchall()
     for row in pragma_result:
         if row[1] == "fully_funded" and row[4] is not None and "FALSE" in str(row[4]).upper():
             raise RuntimeError(f"Migration failed: fully_funded still has DEFAULT FALSE: {row[4]}")
-    
+
     # 19. Verify child table references still work
     for table_name, _ in child_tables:
         fk_check = connection.execute(text(f'PRAGMA foreign_key_check("{table_name}")')).fetchall()
@@ -925,7 +982,7 @@ def _migrate_fully_funded_to_nullable_sqlite(connection) -> None:
 
 def _extract_column_definition(sql: str, column_name: str) -> tuple[str, int]:
     """Extract a column definition from CREATE TABLE SQL, handling nested parentheses.
-    
+
     Returns (column_definition, end_position_in_sql).
     """
     # Find the column name (case-insensitive)
@@ -934,7 +991,7 @@ def _extract_column_definition(sql: str, column_name: str) -> tuple[str, int]:
     start = lower_sql.find(lower_col)
     if start == -1:
         return "", -1
-    
+
     # Parse from the column name forward, tracking parenthesis depth
     depth = 0
     i = start
@@ -954,22 +1011,22 @@ def _extract_column_definition(sql: str, column_name: str) -> tuple[str, int]:
             in_col_def = False
             break
         i += 1
-    
+
     # Find the actual end of the column definition (before comma or CONSTRAINT)
     end = i
     while end > start and sql[end-1].isspace():
         end -= 1
-    
+
     return sql[start:end], end
 
 
 def _migrate_column_to_nullable_sqlite(connection, table_name: str, column_name: str) -> None:
     """Migrate a column to nullable in SQLite by rebuilding the table.
-    
+
     Preserves all indexes, triggers, constraints, foreign keys, and data.
     """
     import re
-    
+
     # 1. Check if migration is already done (idempotency)
     pragma_result = connection.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
     for row in pragma_result:
@@ -979,15 +1036,15 @@ def _migrate_column_to_nullable_sqlite(connection, table_name: str, column_name:
 
     # 2. Get the exact original CREATE TABLE SQL
     create_table_result = connection.execute(text(f"""
-        SELECT sql FROM sqlite_master 
+        SELECT sql FROM sqlite_master
         WHERE type = 'table' AND name = '{table_name}'
     """)).fetchone()
-    
+
     if not create_table_result or not create_table_result[0]:
         raise RuntimeError(f"Could not find {table_name} table definition")
-    
+
     original_create_sql = create_table_result[0]
-    
+
     # 3. Modify the CREATE TABLE SQL to make the column nullable AND remove DEFAULT
     modified_create_sql = re.sub(
         rf'({column_name}\s+\w+\s+)NOT NULL\s+DEFAULT\s+FALSE\s*(?=\s*(?:,|\)|CONSTRAINT|PRIMARY KEY|UNIQUE|CHECK|REFERENCES))',
@@ -995,7 +1052,7 @@ def _migrate_column_to_nullable_sqlite(connection, table_name: str, column_name:
         original_create_sql,
         flags=re.IGNORECASE
     )
-    
+
     # Also handle case where NOT NULL and DEFAULT are separate
     if column_name in modified_create_sql:
         col_def, _ = _extract_column_definition(modified_create_sql, column_name)
@@ -1014,7 +1071,7 @@ def _migrate_column_to_nullable_sqlite(connection, table_name: str, column_name:
                 modified_create_sql,
                 flags=re.IGNORECASE
             )
-    
+
     # Final verification using proper column definition extraction
     if column_name in modified_create_sql:
         col_def, _ = _extract_column_definition(modified_create_sql, column_name)
@@ -1022,19 +1079,19 @@ def _migrate_column_to_nullable_sqlite(connection, table_name: str, column_name:
             raise RuntimeError(f"Failed to remove NOT NULL from {table_name}.{column_name} column. Column def: {col_def}")
         if "DEFAULT FALSE" in col_def.upper():
             raise RuntimeError(f"Failed to remove DEFAULT FALSE from {table_name}.{column_name} column. Column def: {col_def}")
-    
+
     # 4. Get all indexes on the table
     indexes = connection.execute(text(f"""
-        SELECT name, sql FROM sqlite_master 
+        SELECT name, sql FROM sqlite_master
         WHERE type = 'index' AND tbl_name = '{table_name}' AND sql IS NOT NULL
     """)).fetchall()
-    
+
     # 5. Get all triggers on the table
     triggers = connection.execute(text(f"""
-        SELECT name, sql FROM sqlite_master 
+        SELECT name, sql FROM sqlite_master
         WHERE type = 'trigger' AND tbl_name = '{table_name}'
     """)).fetchall()
-    
+
 # 6. Get the current sqlite_sequence value (high-water mark)
     _seq_tbl = connection.execute(
         text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
@@ -1047,74 +1104,74 @@ def _migrate_column_to_nullable_sqlite(connection, table_name: str, column_name:
         current_seq = seq_row[0] if seq_row else None
     else:
         current_seq = None
-    
+
     # 7. Get child tables that reference this table
     child_tables = connection.execute(text(f"""
-        SELECT name, sql FROM sqlite_master 
+        SELECT name, sql FROM sqlite_master
         WHERE type = 'table' AND sql LIKE '%REFERENCES {table_name}%'
     """)).fetchall()
-    
+
     # 8. Create new table with modified schema
     new_table_sql = modified_create_sql.replace(f"CREATE TABLE {table_name}", f"CREATE TABLE {table_name}_new")
     connection.execute(text(new_table_sql))
-    
+
     # 9. Copy all data with explicit column list
     table_info = connection.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
     column_names = [col[1] for col in table_info]
     columns_list = ", ".join(column_names)
     connection.execute(text(f'INSERT INTO {table_name}_new ({columns_list}) SELECT {columns_list} FROM {table_name}'))
-    
+
     # 10. Verify data integrity
     old_count = connection.execute(text(f"SELECT COUNT(*) FROM {table_name}")).scalar()
     new_count = connection.execute(text(f"SELECT COUNT(*) FROM {table_name}_new")).scalar()
     if old_count != new_count:
         raise RuntimeError(f"Data copy failed for {table_name}: old={old_count}, new={new_count}")
-    
+
     # 11. Verify foreign key integrity on new table
     fk_check = connection.execute(text(f"PRAGMA foreign_key_check({table_name}_new)")).fetchall()
     if fk_check:
         raise RuntimeError(f"Foreign key check failed after copy for {table_name}: {fk_check}")
-    
+
     # 12. Drop old table
     connection.execute(text(f"DROP TABLE {table_name}"))
-    
+
     # 13. Rename new table
     connection.execute(text(f"ALTER TABLE {table_name}_new RENAME TO {table_name}"))
-    
+
     # 14. Restore sqlite_sequence high-water mark
     if current_seq is not None:
         connection.execute(
             text('UPDATE sqlite_sequence SET seq = :seq WHERE name = :name'),
             {"seq": current_seq, "name": table_name}
         )
-    
+
     # 15. Recreate all indexes
     for name, sql in indexes:
         if sql:
             connection.execute(text(sql))
-    
+
     # 16. Recreate all triggers
     for name, sql in triggers:
         if sql:
             connection.execute(text(sql))
-    
+
     # 16b. Verify foreign key integrity after migration
     fk_check = connection.execute(text(f"PRAGMA foreign_key_check({table_name})")).fetchall()
     if fk_check:
         raise RuntimeError(f"Foreign key check failed after migration for {table_name}: {fk_check}")
-    
+
     # 17. Verify NOT NULL constraint is removed
     pragma_result = connection.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
     for row in pragma_result:
         if row[1] == column_name and row[3] == 1:
             raise RuntimeError(f"Migration failed: {table_name}.{column_name} still has NOT NULL constraint")
-    
+
     # 18. Verify DEFAULT is removed
     pragma_result = connection.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
     for row in pragma_result:
         if row[1] == column_name and row[4] is not None and "FALSE" in str(row[4]).upper():
             raise RuntimeError(f"Migration failed: {table_name}.{column_name} still has DEFAULT FALSE: {row[4]}")
-    
+
     # 19. Verify child table references still work
     for child_table_name, _ in child_tables:
         fk_check = connection.execute(text(f'PRAGMA foreign_key_check("{child_table_name}")')).fetchall()

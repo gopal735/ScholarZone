@@ -529,13 +529,17 @@ class TestBrokenImage:
         assert updated.image_alt_text is None
 
 
+@pytest.mark.postgresql
 class TestImageApiSerialization:
     @classmethod
     def setup_class(cls):
         os.environ["SCHOLARZONE_DATABASE_URL"] = f"sqlite:///{TEST_DATABASE_PATH.as_posix()}"
         os.environ["SCHOLARZONE_ENVIRONMENT"] = "test"
-        from app.database import reset_database_connections
+        from app.database import reset_database_connections, init_database, get_session_factory
+        from app.seed import seed_database
         reset_database_connections()
+        init_database()
+        seed_database()
         from app.main import app
         from starlette.testclient import TestClient
         cls.client = TestClient(app)

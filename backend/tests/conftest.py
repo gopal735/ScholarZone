@@ -147,6 +147,21 @@ os.environ.setdefault("SCHOLARZONE_PUBLIC_REQUIRE_VERIFIED_IMAGE", "false")
 import pytest
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "postgresql: mark test as requiring PostgreSQL (skipped on SQLite)"
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip PostgreSQL-marked tests when TEST_POSTGRESQL_URL is not set."""
+    if not os.getenv("TEST_POSTGRESQL_URL"):
+        skip_marker = pytest.mark.skip(reason="Requires PostgreSQL (TEST_POSTGRESQL_URL not set)")
+        for item in items:
+            if "postgresql" in item.keywords:
+                item.add_marker(skip_marker)
+
+
 @pytest.fixture(autouse=True)
 def _clear_shared_page_cache():
     """Keep the process-wide discovery page cache out of test isolation.

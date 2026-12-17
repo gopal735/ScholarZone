@@ -202,6 +202,7 @@ def test_lifespan_always_calls_close_database(monkeypatch):
     assert close_called is True, "close_database() should be called on shutdown"
 
 
+@pytest.mark.postgresql
 def test_seed_database_idempotent_on_empty_sqlite():
     """seed_database() should be safe to call multiple times on SQLite (dev/test)."""
     with patch.dict(os.environ, {
