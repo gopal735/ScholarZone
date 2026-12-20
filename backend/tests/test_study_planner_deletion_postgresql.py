@@ -74,7 +74,12 @@ class TestStudyPlannerDeletionPostgreSQL:
                 "scholarship_evidence_archive", "scholarship_evidence", "scholarships",
                 "users",
             ):
-                conn.execute(text("TRUNCATE TABLE " + tbl + " RESTART IDENTITY CASCADE"))
+                exists = conn.execute(
+                    text("SELECT to_regclass(:name) IS NOT NULL"),
+                    {"name": f"public.{tbl}"},
+                ).scalar()
+                if exists:
+                    conn.execute(text("TRUNCATE TABLE " + tbl + " RESTART IDENTITY CASCADE"))
         yield
         reset_database_connections()
 
