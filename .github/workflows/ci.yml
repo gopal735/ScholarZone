@@ -1009,6 +1009,44 @@ jobs:
           exit 1
         fi
         echo "Closed deletion PostgreSQL tests executed and passed"
+    - name: Run direct deletion PostgreSQL integration tests
+      run: |
+        cd backend
+        set -o pipefail
+        python -m pytest tests/test_closed_deletion_direct_evidence.py -q -ra --tb=short --junitxml=closed_deletion_direct_evidence_pg.xml 2>&1 | tee closed_deletion_direct_evidence_pg.log
+    - name: Verify direct deletion tests executed (not skipped)
+      run: |
+        cd backend
+        if [ ! -f closed_deletion_direct_evidence_pg.xml ]; then
+          echo "ERROR: direct deletion JUnit XML missing"
+          exit 1
+        fi
+        skipped=$(grep -o 'skipped="[0-9]*"' closed_deletion_direct_evidence_pg.xml | head -1 | grep -o '[0-9]*')
+        if [ "$skipped" != "0" ]; then
+          echo "ERROR: direct deletion PostgreSQL tests were SKIPPED ($skipped)"
+          cat closed_deletion_direct_evidence_pg.log
+          exit 1
+        fi
+        collected=$(grep -o 'tests="[0-9]*"' closed_deletion_direct_evidence_pg.xml | head -1 | grep -o '[0-9]*')
+        failures=$(grep -o 'failures="[0-9]*"' closed_deletion_direct_evidence_pg.xml | head -1 | grep -o '[0-9]*')
+        errors=$(grep -o 'errors="[0-9]*"' closed_deletion_direct_evidence_pg.xml | head -1 | grep -o '[0-9]*')
+        echo "collected=$collected failures=$failures errors=$errors"
+        if [ "$collected" != "5" ]; then
+          echo "ERROR: expected 5 direct deletion tests collected, got $collected"
+          cat closed_deletion_direct_evidence_pg.log
+          exit 1
+        fi
+        if [ "$failures" != "0" ] || [ "$errors" != "0" ]; then
+          echo "ERROR: direct deletion tests failed or errored"
+          cat closed_deletion_direct_evidence_pg.log
+          exit 1
+        fi
+        if ! grep -q "5 passed" closed_deletion_direct_evidence_pg.log; then
+          echo "ERROR: expected '5 passed' in direct deletion log"
+          cat closed_deletion_direct_evidence_pg.log
+          exit 1
+        fi
+        echo "Direct deletion PostgreSQL tests executed: 5 passed, 0 skipped"
     - name: Run Study Planner PostgreSQL integration tests
       run: |
         cd backend
@@ -1055,5 +1093,7 @@ jobs:
         path: |
           backend/closed_deletion_pg.log
           backend/closed_deletion_pg.xml
+          backend/closed_deletion_direct_evidence_pg.log
+          backend/closed_deletion_direct_evidence_pg.xml
           backend/study_planner_pg.log
           backend/study_planner_pg.xml
