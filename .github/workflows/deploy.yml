@@ -39,7 +39,9 @@ jobs:
         env:
           # The commit this workflow is verifying. A deployment that is healthy
           # but serving an older build is a failed deployment, not a success.
-          EXPECTED_REVISION: ${{ github.sha }}
+          # For workflow_run events github.sha is the workflow file's default-branch
+          # ref; the actual built/tested commit is the upstream run's head_sha.
+          EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
 

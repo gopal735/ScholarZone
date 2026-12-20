@@ -491,6 +491,8 @@ _PR107_ALLOWED_FILES = frozenset({
     "backend/migrations/20261123_purge_hardening.sql",
     "backend/migrations/20261124_scholarship_evidence.sql",
     "backend/migrations/20261124_scholarship_evidence_archive.sql",
+    "backend/migrations/20261219_direct_permanent_evidence_deletion.sql",
+    "backend/tests/test_closed_deletion_direct_evidence.py",
     "backend/requirements.txt",
     "backend/scripts/closed_deletion_cli.py",
     "backend/scripts/init_gate2_test_db.py",
