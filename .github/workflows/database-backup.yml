@@ -237,9 +237,8 @@ jobs:
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          for f in backup-out/*.manifest.json; do
-            python - "$f" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+            for f in backup-out/*.manifest.json; do
+              python - "$f" <<'PY'
           import json, sys
           data = json.load(open(sys.argv[1], encoding="utf-8"))
           rows = [
@@ -269,8 +268,9 @@ jobs:
           for label, value in rows:
               print(f"| {label} | {value} |")
           PY
-          done
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "The plaintext dump was deleted on the runner after encryption and" >> "$GITHUB_STEP_SUMMARY"
-          echo "verification. Only the ciphertext is retained, and the passphrase" >> "$GITHUB_STEP_SUMMARY"
-          echo "lives only in the repository secret." >> "$GITHUB_STEP_SUMMARY"
+            done
+            echo ""
+            echo "The plaintext dump was deleted on the runner after encryption and"
+            echo "verification. Only the ciphertext is retained, and the passphrase"
+            echo "lives only in the repository secret."
+          } >> "$GITHUB_STEP_SUMMARY"
