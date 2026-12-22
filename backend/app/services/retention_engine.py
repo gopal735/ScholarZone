@@ -81,6 +81,7 @@ from ..models_supervisor import (
     ScholarshipSupervisorCoverage,
     SupervisorSourceEvidence,
     OfficialContact,
+    ScholarshipSupervisorApplicability,
 )
 from ..repositories.scholarships import public_visibility_conditions
 from .auto_delete_policy import (
@@ -267,21 +268,30 @@ REFERENCE_INTEGRITY: dict[str, dict[str, str]] = {
     },
     "ProfessorOutreachRecord": {
         "table": "professor_outreach_records",
-        "disposition": "PRESERVE",
+        "disposition": "PRESERVE_AND_DETACH",
         "rationale": (
-            "A student's private record of contacting a professor about a scholarship. "
-            "Removing the scholarship would destroy the outreach record, and the foreign "
-            "key refuses the parent delete. Any record carrying an outreach record is "
-            "never a deletion candidate."
+            "A student's private outreach record linked to a scholarship. The scholarship "
+            "reference is nullable (ORM/DB upgrade) and detached on parent deletion so the "
+            "student's history is preserved. This matches gate3/closed_deletion."
         ),
     },
     "OfficialContact": {
         "table": "official_contacts",
-        "disposition": "PRESERVE",
+        "disposition": "SAFE_CHILD_CLEANUP",
         "rationale": (
-            "An official institutional contact for a scholarship. Removing the scholarship "
-            "would destroy the contact record, and the foreign key refuses the parent "
-            "delete. Any record carrying an official contact is never a deletion candidate."
+            "An official institutional contact is a child row of the scholarship (RESTRICT FK, "
+            "not nullable). Gate3 allows safe child cleanup and closed_deletion removes these "
+            "rows only when the parent scholarship is permanently deleted in the same guarded "
+            "transaction. It must never be deleted independently."
+        ),
+    },
+    "ScholarshipSupervisorApplicability": {
+        "table": "scholarship_supervisor_applicability",
+        "disposition": "DIRECT_PERMANENT_DELETE_WITH_PARENT",
+        "rationale": (
+            "Supervisor applicability is a child row with NOT NULL FK to scholarships and no "
+            "detach field. It cannot be nulled; closed_deletion/gate3 remove it only with the "
+            "parent scholarship in the same transaction."
         ),
     },
     "ScholarshipEvidence": {
@@ -297,20 +307,18 @@ REFERENCE_INTEGRITY: dict[str, dict[str, str]] = {
     },
     "StudyPlan": {
         "table": "study_plans",
-        "disposition": "PRESERVE",
+        "disposition": "PRESERVE_AND_DETACH",
         "rationale": (
-            "A user-owned study plan linked to a scholarship. Removing the scholarship "
-            "would destroy or orphan the plan, so any record carrying a study plan is "
-            "never a deletion candidate."
+            "A user-owned study plan may reference a scholarship. The scholarship_id is "
+            "nullable; gate3/closed_deletion detach it on parent deletion to preserve the plan."
         ),
     },
     "StudyPlanTask": {
         "table": "study_plan_tasks",
-        "disposition": "PRESERVE",
+        "disposition": "PRESERVE_AND_DETACH",
         "rationale": (
-            "A task within a user-owned study plan linked to a scholarship. Removing the "
-            "scholarship would destroy or orphan the task, so any record carrying a "
-            "study plan task is never a deletion candidate."
+            "A study-plan task may reference a scholarship via related_scholarship_id. The "
+            "reference is nullable; gate3/closed_deletion detach it on parent deletion."
         ),
     },
 }
@@ -350,6 +358,7 @@ DEPENDENT_MODELS: Mapping[str, type] = {
     "SupervisorSourceEvidence": SupervisorSourceEvidence,
     "ProfessorOutreachRecord": ProfessorOutreachRecord,
     "OfficialContact": OfficialContact,
+    "ScholarshipSupervisorApplicability": ScholarshipSupervisorApplicability,
     "ScholarshipEvidence": ScholarshipEvidence,
     "StudyPlan": StudyPlan,
     "StudyPlanTask": StudyPlanTask,
@@ -357,6 +366,7 @@ DEPENDENT_MODELS: Mapping[str, type] = {
 
 #: Actual scholarship-linking column for each dependent model.
 DEPENDENT_MODEL_COLUMNS: dict[str, str] = {
+    "ScholarshipSupervisorApplicability": "scholarship_id",
     "ScholarshipEvidence": "scholarship_id",
     "StudyPlan": "scholarship_id",
     "StudyPlanTask": "related_scholarship_id",
@@ -1559,9 +1569,17 @@ def _delete_batch(
     the record live or reviewable, causes the statement to match zero rows: the row
     survives, which is the correct outcome for a lost race.
 
-    Only the two relationships whose disposition permits it are touched: the
-    nullable discovery link is detached, and settled fetch telemetry is removed.
-    No PRESERVE table is read for deletion at all, so the evidence cannot be
+    Relationships whose disposition permits parent deletion are handled explicitly:
+    - DiscoveryCandidate: detached (nullable link preserved as unmatched).
+    - ScholarshipFetchAttempt: settled telemetry removed.
+    - ProfessorOutreachRecord / StudyPlan / StudyPlanTask: scholarship refs detached
+      (nullable FKs) to preserve user-owned history, matching gate3/closed_deletion.
+    - OfficialContact: deleted as SAFE_CHILD_CLEANUP only for the parent being deleted
+      in this same transaction (RESTRICT FK, no detach field).
+    - ScholarshipSupervisorApplicability: deleted with parent when present
+      (DIRECT_PERMANENT_DELETE_WITH_PARENT, NOT NULL FK, no detach field).
+
+    No PRESERVE table is read for deletion at all, so preserved evidence cannot be
     destroyed by a side effect.
     """
     outcome: dict[str, Any] = {"deleted": [], "aborted": [], "decisions": []}
@@ -1630,6 +1648,50 @@ def _delete_batch(
             )
         ):
             session.delete(attempt)
+        session.flush()
+
+        # Preserve student-owned history by detaching nullable scholarship refs.
+        # This matches gate3 PRESERVE_AND_DETACH / DETACH and closed_deletion.
+        for outreach in session.scalars(
+            select(ProfessorOutreachRecord).where(
+                ProfessorOutreachRecord.scholarship_id.in_(target_ids)
+            )
+        ):
+            outreach.scholarship_id = None
+        for plan in session.scalars(
+            select(StudyPlan).where(StudyPlan.scholarship_id.in_(target_ids))
+        ):
+            plan.scholarship_id = None
+        for task in session.scalars(
+            select(StudyPlanTask).where(StudyPlanTask.related_scholarship_id.in_(target_ids))
+        ):
+            task.related_scholarship_id = None
+        session.flush()
+
+        # SAFE_CHILD_CLEANUP: official contacts are child rows (RESTRICT, NOT NULL FK)
+        # and are removed only as part of this guarded parent deletion transaction.
+        for contact in session.scalars(
+            select(OfficialContact).where(OfficialContact.scholarship_id.in_(target_ids))
+        ):
+            session.delete(contact)
+
+        # DIRECT_PERMANENT_DELETE_WITH_PARENT: applicability has NOT NULL FK and no
+        # detach field; remove with parent when present. Table may be absent on
+        # older DBs before supervisor applicability DDL was applied.
+        bind = session.get_bind()
+        has_applicability = False
+        if bind is not None:
+            try:
+                from sqlalchemy import inspect as sa_inspect
+                has_applicability = bool(sa_inspect(bind).has_table("scholarship_supervisor_applicability"))
+            except Exception:
+                has_applicability = False
+        if has_applicability:
+            session.execute(
+                delete(ScholarshipSupervisorApplicability).where(
+                    ScholarshipSupervisorApplicability.scholarship_id.in_(target_ids)
+                )
+            )
         session.flush()
 
         for sid, expected in clocks.items():

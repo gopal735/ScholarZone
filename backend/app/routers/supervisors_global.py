@@ -36,6 +36,7 @@ from ..services.supervisor_public import (
     GlobalSupervisorSearchRequest,
     GlobalSupervisorSearchResponse,
     GlobalSupervisorSearchResult,
+    _missing_schema_error,
 )
 
 logger = logging.getLogger(__name__)
@@ -249,9 +250,18 @@ def search_supervisors(
 
     try:
         result = global_supervisor_search(db, search_request)
+    except SchemaNotReadyError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            {
+                "error_code": "schema_not_ready",
+                "message": "Supervisor discovery schema is not ready. Missing required database object.",
+                "missing_object": exc.missing_object,
+                "retry_after_seconds": 300,
+            },
+            headers={"Retry-After": "300"},
+        )
     except (ProgrammingError, DBAPIError) as exc:
-        # Check if it's a missing schema error
-        from ..services.supervisor_public import _missing_schema_error
         if _missing_schema_error(exc):
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -327,8 +337,18 @@ def coverage_report(
     
     try:
         report = get_coverage_report(db)
+    except SchemaNotReadyError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            {
+                "error_code": "schema_not_ready",
+                "message": "Supervisor discovery schema is not ready. Missing required database object.",
+                "missing_object": exc.missing_object,
+                "retry_after_seconds": 300,
+            },
+            headers={"Retry-After": "300"},
+        )
     except (ProgrammingError, DBAPIError) as exc:
-        from ..services.supervisor_public import _missing_schema_error
         if _missing_schema_error(exc):
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
