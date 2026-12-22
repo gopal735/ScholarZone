@@ -1552,6 +1552,9 @@ def _create_supervisor_tables(connection) -> None:
 
 def close_database() -> None:
     get_engine().dispose()
+    # Prevent stale engine/session-factory reuse across app/test lifecycles.
+    get_engine.cache_clear()
+    get_session_factory.cache_clear()
 
 
 def reset_database_connections() -> None:

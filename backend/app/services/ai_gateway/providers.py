@@ -699,6 +699,19 @@ class OpenAICompatibleProvider:
                 pass
             _close()
             worker_thread.join(timeout=5.0)
+            # Fallback: if worker is stuck (e.g. uninterruptible socket read),
+            # ensure queue/lease invariants do not leak/hang callers.
+            try:
+                if not getattr(q, "_closed", False):
+                    q.close()
+            except Exception:
+                pass
+            _lease = getattr(request, "capacity_lease", None)
+            if _lease is not None and not getattr(_lease, "released", False):
+                try:
+                    _lease.release()
+                except Exception:
+                    pass
     def health(self) -> ProviderHealth:
         # Lightweight: report configured. Avoid network calls by default.
         return ProviderHealth(provider=self.name, available=bool(self._api_key))
