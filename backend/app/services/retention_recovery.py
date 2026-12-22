@@ -389,15 +389,17 @@ def recovery_capability_inventory() -> list[dict[str, Any]]:
         entry(
             "R3",
             "Scheduled database snapshots via CI",
-            PROVEN if backups else ABSENT,
+            CONFIGURED_NOT_PROVEN if backups else ABSENT,
             "every .github/workflows/*.yml read and matched against backup *actions* "
             "(pg_dump, pg_restore, aws s3, gsutil, rclone, neonctl, wal-g, barman, "
             "pgbackrest) rather than against the words 'backup' or 'snapshot'",
             (
                 f"backup-capable workflows found: "
-                f"{[w['workflow'] for w in backups]}"
+                f"{[w['workflow'] for w in backups]} "
+                "(workflow/config presence is not backup success or restore proof; "
+                "noun-only mentions such as scholarship_snapshots are not backups)"
                 if backups
-                else "all seven workflows were read; none invokes a dump, transfer or "
+                else "all workflows were read; none invokes a dump, transfer or "
                 "platform-backup action. db-state-check.yml runs a read-only state query, "
                 "which is not a backup, and verification-cron.yml mentions 'snapshot' only "
                 "because the temporal-versioning table is named scholarship_snapshots."

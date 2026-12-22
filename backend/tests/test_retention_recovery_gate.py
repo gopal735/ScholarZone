@@ -343,13 +343,23 @@ class TestRecoveryContract:
 
 
 class TestInventoryHonesty:
-    def test_a_workflow_mentioning_a_backup_noun_is_not_a_backup(self):
+    def test_a_workflow_mentioning_a_backup_noun_is_not_a_backup(self, tmp_path, monkeypatch):
         """Guards a real defect: 'snapshot' in verification-cron.yml is the
         temporal-versioning table name, not a backup job."""
-        inventory = recovery_capability_inventory()
-        workflows = [i for i in inventory if i["id"] == "R3"][0]
-        assert workflows["status"] == ABSENT
-        assert "scholarship_snapshots" in workflows["note"]
+        import app.services.retention_recovery as recovery
+
+        root = tmp_path / "repo"
+        workflows = root / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "verification-cron.yml").write_text(
+            "name: Verification Cron\n# writes to scholarship_snapshots table\nrun: echo snapshot\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(recovery, "_repo_root", lambda: root)
+        inventory = recovery.recovery_capability_inventory()
+        workflows_entry = [i for i in inventory if i["id"] == "R3"][0]
+        assert workflows_entry["status"] == ABSENT
+        assert "scholarship_snapshots" in workflows_entry["note"]
 
     def test_backup_detection_matches_actions_not_words(self, tmp_path, monkeypatch):
         import app.services.retention_recovery as recovery
@@ -722,7 +732,10 @@ class TestReleaseGateIsClosed:
         for row in report["conditions"]:
             if row["source"] == "evidence":
                 assert not row["satisfied"], row["id"]
-                assert row["status"] == "ABSENT"
+                # ABSENT is the common case; live recovery-contract-derived condition 1
+                # may be CONFIGURED_NOT_PROVEN when a backup workflow exists but no
+                # restore/recovery proof is demonstrated.
+                assert row["status"] in {ABSENT, "CONFIGURED_NOT_PROVEN"}, row
 
     def test_the_recovery_contract_holds_condition_one(self):
         report = evaluate_release_gate(None)

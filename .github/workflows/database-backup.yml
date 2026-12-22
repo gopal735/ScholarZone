@@ -232,10 +232,12 @@ jobs:
       - name: Report the backup identity
         if: steps.secrets.outputs.skipped != 'true'
         run: |
-          echo "### Database backup" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Field | Value |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Database backup"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
           for f in backup-out/*.manifest.json; do
             python - "$f" <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json, sys
