@@ -455,26 +455,25 @@ def test_encrypted_restore_rejects_non_empty_target_before_pg_restore(monkeypatc
 
 
 def test_encrypted_restore_rejects_digest_mismatch_before_restore(monkeypatch, tmp_path):
-    # Build a framed artefact whose header digest does not match the plaintext.
-    header = {
-        "backend": "manual",
-        "kdf": "pbkdf2-sha256",
-        "iterations": 1,
-        "salt": "00" * 16,
-        "nonce": "00" * 12,
-        "plaintext_sha256": "0" * 64,
-        "plaintext_bytes": 9,
-    }
-    # Use a dummy decrypt path by monkeypatching decrypt_artefact to bypass crypto but keep digest contract.
+    # Build a real encrypted artefact, then tamper the recorded digest while
+    # keeping the ciphertext decryptable. This exercises the real digest-check
+    # path without fragile cross-module monkeypatching of read_manifest.
+    try:
+        real_backend = backup_crypto.available_backends()[0]
+    except Exception:
+        pytest.skip("no real crypto backend available")
+
+    plaintext = b"PGDMP-xyz"
     artefact = tmp_path / "backup.szbak"
-    artefact.write_bytes(b"dummy")
+    good_payload = real_backend.encrypt(plaintext, "test-passphrase")
+    header, body = backup_crypto._unframe(good_payload)
+    header["plaintext_sha256"] = "0" * 64
+    artefact.write_bytes(backup_crypto._frame(header, body))
+
     monkeypatch.setenv("SZ_BACKUP_PASSPHRASE", "test-passphrase")
     monkeypatch.setenv("SZ_RESTORE_DEST_URL", SAFE_URL)
     monkeypatch.setenv(backup_source.ALLOW_LIST_ENV, SAFE_HOST)
     monkeypatch.setattr(enc_restore, "_which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(enc_restore, "_decrypt_artefact", lambda a, p: b"PGDMP-xyz")
-    import app.services.backup_crypto as real_crypto
-    monkeypatch.setattr(real_crypto, "read_manifest", lambda payload: header)
     monkeypatch.setattr(enc_restore, "_assert_destination_is_empty", lambda destination: None)
     called = {"restore": False}
     monkeypatch.setattr(enc_restore, "_run_restore", lambda *a, **k: called.__setitem__("restore", True))
