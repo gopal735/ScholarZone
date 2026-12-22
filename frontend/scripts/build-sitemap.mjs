@@ -20,10 +20,14 @@
  * Scope rules applied:
  *   - every scholarship detail URL comes from a record in the public snapshot
  *   - the record must exist and be public (the snapshot only holds public ones)
- *   - no closed, archived or quarantined record is included
+ *   - no closed, archived, quarantined, or country-excluded record is included
  *   - no private, admin, per-user, login, saved or compare route is included
  *   - no query-parameter or filter variant is included
  *   - every URL is unique and on the canonical host
+ *
+ * Country exclusion: the snapshot excludes countries per country_policy.py
+ * (Kazakhstan, Romania, Greece, Saudi Arabia, United Arab Emirates, Israel).
+ * Russia is explicitly preserved.
  *
  * lastmod is taken from each record's own last_verified_at when it is a real
  * ISO date. It is never invented: a record with no verifiable date is emitted

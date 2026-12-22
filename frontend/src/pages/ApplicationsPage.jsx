@@ -13,7 +13,7 @@
  * is nothing in it for a search index.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import ApplicationCard from '../components/applications/ApplicationCard'
 import ApplicationWorkspace from '../components/applications/ApplicationWorkspace'
@@ -39,6 +39,10 @@ export default function ApplicationsPage() {
   // reader back to the list.
   const { applicationId } = useParams()
   const navigate = useNavigate()
+
+  /** Throttle timestamp for background refreshes. */
+  const lastBackgroundRefreshRef = useRef(0)
+  const BACKGROUND_REFRESH_THROTTLE_MS = 5000
 
   // Retry only. The mount path sets its own state inside promise callbacks, so
   // this is the single place that enters LOADING synchronously.
@@ -97,6 +101,69 @@ export default function ApplicationsPage() {
       document.head.removeChild(robots)
     }
   }, [])
+
+  /** Silent background refresh on focus/visibility/cross-tab events. */
+  useEffect(() => {
+    const now = Date.now
+    const throttle = () => {
+      const elapsed = now() - lastBackgroundRefreshRef.current
+      if (elapsed < BACKGROUND_REFRESH_THROTTLE_MS) return false
+      lastBackgroundRefreshRef.current = now()
+      return true
+    }
+
+    const doBackgroundRefresh = () => {
+      if (status !== PAGE_STATUS.READY) return
+      if (!throttle()) return
+      fetchApplications().then(
+        (data) => {
+          setPayload(data)
+          setError(null)
+          setStatus(PAGE_STATUS.READY)
+        },
+        (caught) => {
+          // Background refresh must not destroy visible data on transient failure.
+          if (caught instanceof ApplicationUnauthenticatedError) {
+            setPayload(null)
+            setStatus(PAGE_STATUS.UNAUTHENTICATED)
+            return
+          }
+          // Keep current payload/status; next focus/visibility tick can retry.
+        },
+      )
+    }
+
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') doBackgroundRefresh()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') doBackgroundRefresh()
+    }
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:user-data-refresh') doBackgroundRefresh()
+    }
+    let channel = null
+    const onBroadcast = (event) => {
+      if (event?.data?.type === 'user:refresh' && event?.data?.source !== (window.__szTabId || '')) {
+        doBackgroundRefresh()
+      }
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('user:refresh')
+      channel.addEventListener('message', onBroadcast)
+    }
+
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('storage', onStorage)
+
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('storage', onStorage)
+      if (channel) channel.removeEventListener('message', onBroadcast)
+    }
+  }, [status])
 
   if (status === PAGE_STATUS.LOADING) {
     return (

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { clientPreferenceStorage } from '../services/clientPreferenceStorage'
 import { removeSavedScholarship, saveScholarship } from '../services/dashboardService'
 import { useAuth } from '../hooks/useAuth'
+import { notifyUserDataChanged } from '../hooks/useScholarshipDirectory'
 import { SavedScholarshipsContext } from './savedScholarshipsContext'
 
 /**
@@ -41,6 +42,18 @@ export function SavedScholarshipsProvider({ children }) {
     clientPreferenceStorage.writeSavedIds(savedIds)
   }, [savedIds])
 
+  // Cross-tab local sync for anonymous/local usage.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone.saved-scholarship-ids.v1') {
+        setSavedIds(clientPreferenceStorage.readSavedIds())
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   // Reconcile from the server when an account appears. This is the point where
   // localStorage stops being the source of truth: the server's list replaces it,
   // so signing in on a second device shows that device's shortlist rather than
@@ -78,6 +91,56 @@ export function SavedScholarshipsProvider({ children }) {
     }
   }, [isAuthenticated])
 
+  // Cross-tab/session refresh signal: reconcile server shortlist for authenticated users.
+  const lastUserRefreshRef = useRef(0)
+  const mutatingRef = useRef(0)
+  const tabRef = useRef('')
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (!window.__szTabId) {
+      window.__szTabId = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    }
+    tabRef.current = window.__szTabId
+  }, [])
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return undefined
+    const refresh = () => {
+      if (mutatingRef.current > 0) return
+      const now = Date.now()
+      if (now - lastUserRefreshRef.current < 1500) return
+      lastUserRefreshRef.current = now
+      fetch(`${import.meta.env.VITE_API_BASE_URL || '/api'}/dashboard/saved`, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((payload) => {
+          if (!payload) return
+          if (mutatingRef.current > 0) return
+          const ids = Array.isArray(payload.scholarship_ids) ? payload.scholarship_ids : []
+          setSavedIds(ids.map((id) => clientPreferenceStorage.normalizeId(id)).filter(Boolean))
+          setRemoteSync('synced')
+        })
+        .catch(() => {})
+    }
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:user-data-refresh') refresh()
+    }
+    let channel = null
+    const onBroadcast = (event) => {
+      if (event?.data?.type === 'user:refresh' && event?.data?.source !== tabRef.current) refresh()
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('user:refresh')
+      channel.addEventListener('message', onBroadcast)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      if (channel) channel.removeEventListener('message', onBroadcast)
+    }
+  }, [isAuthenticated])
+
   const isSaved = useCallback(
     (id) => {
       const normalizedId = clientPreferenceStorage.normalizeId(id)
@@ -105,11 +168,15 @@ export function SavedScholarshipsProvider({ children }) {
       ))
 
       if (isAuthenticated) {
+        mutatingRef.current += 1
         setRemoteSync('syncing')
         const operation = willBeSaved ? saveScholarship(normalizedId) : removeSavedScholarship(normalizedId)
 
         operation
-          .then(() => setRemoteSync('synced'))
+          .then(() => {
+            setRemoteSync('synced')
+            notifyUserDataChanged()
+          })
           .catch(() => {
             setSavedIds((currentIds) => (
               willBeSaved
@@ -117,6 +184,9 @@ export function SavedScholarshipsProvider({ children }) {
                 : [...currentIds, normalizedId]
             ))
             setRemoteSync('error')
+          })
+          .finally(() => {
+            mutatingRef.current = Math.max(0, mutatingRef.current - 1)
           })
       }
 

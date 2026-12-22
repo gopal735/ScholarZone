@@ -75,8 +75,13 @@ def make_user(db, email: str) -> User:
 
 
 def login(client, email: str) -> None:
-    response = client.post("/auth/login", json={"email": email, "password": PASSWORD})
+    response = client.post(
+        "/auth/login",
+        json={"email": email, "password": PASSWORD},
+        headers={"Origin": "http://localhost:5173"},
+    )
     assert response.status_code == 200, response.text
+    client.headers.update({"Origin": "http://localhost:5173"})
 
 
 def make_scholarship(db, **overrides) -> Scholarship:

@@ -40,15 +40,38 @@ from ..schemas_dashboard import (
 from ..services.auth import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_DAYS,
+    cookie_secure,
     generate_session_token,
     hash_password,
     normalise_email,
+    session_cookie_kwargs,
+    session_cookie_name,
+    session_cookie_names,
     session_expiry,
     token_fingerprint,
     verify_password,
 )
 
+from ..services.request_origin import RequestOriginError, enforce_same_origin
+
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _same_origin_guard(request: Request) -> None:
+    try:
+        enforce_same_origin(request)
+    except RequestOriginError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+def _clear_session_cookie(response: Response) -> None:
+    # Clear both preferred and legacy names so logout is effective across the
+    # secure-cookie migration window. Attributes/path must match the set cookie.
+    for name in session_cookie_names():
+        response.delete_cookie(name, **session_cookie_kwargs())
+    # Also clear legacy name when running in secure mode primary; harmless if absent.
+    if session_cookie_name() != SESSION_COOKIE_NAME:
+        response.delete_cookie(SESSION_COOKIE_NAME, **session_cookie_kwargs())
 
 
 def _issue_session(db: Session, user: User, payload: SessionResponse) -> JSONResponse:
@@ -79,15 +102,17 @@ def _issue_session(db: Session, user: User, payload: SessionResponse) -> JSONRes
     db.commit()
 
     response = JSONResponse(content=payload.model_dump(mode="json"), status_code=status.HTTP_200_OK)
+    # Preferred cookie name (secure __Host- in production, legacy in local HTTP).
     response.set_cookie(
-        SESSION_COOKIE_NAME,
+        session_cookie_name(),
         token,
         max_age=SESSION_TTL_DAYS * 24 * 60 * 60,
-        httponly=True,
-        samesite="lax",
-        secure=request_is_production(),
-        path="/",
+        **session_cookie_kwargs(),
     )
+    # Migration safety: clear legacy cookie name when a preferred secure name is used,
+    # so old non-__Host- cookies do not linger.
+    if session_cookie_name() != SESSION_COOKIE_NAME:
+        response.delete_cookie(SESSION_COOKIE_NAME, **session_cookie_kwargs())
     return response
 
 
@@ -102,7 +127,8 @@ def _public(user: User) -> PublicUser:
 
 
 @router.post("/register", response_model=SessionResponse)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> Response:
+def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)) -> Response:
+    _same_origin_guard(request)
     email = normalise_email(payload.email)
 
     existing = db.execute(select(User).where(func.lower(User.email) == email)).scalar_one_or_none()
@@ -134,7 +160,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> Respons
 
 
 @router.post("/login", response_model=SessionResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Response:
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> Response:
+    _same_origin_guard(request)
     email = normalise_email(payload.email)
     user = db.execute(select(User).where(func.lower(User.email) == email)).scalar_one_or_none()
 
@@ -186,17 +213,27 @@ def logout(
     browser to forget a token that is still valid, so a sign-out that did not
     revoke would leave a working credential in anyone who had copied it.
     """
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    if token:
+    _same_origin_guard(request)
+    # Accept either preferred/legacy cookie names during migration. Revoke any
+    # matching session token present (dual-cookie migration window can leave both).
+    seen: set[str] = set()
+    revoked_any = False
+    for name in session_cookie_names():
+        token = request.cookies.get(name)
+        if not token or token in seen:
+            continue
+        seen.add(token)
         record = db.execute(
             select(UserSession).where(UserSession.token_hash == token_fingerprint(token))
         ).scalar_one_or_none()
         if record is not None and record.revoked_at is None:
             record.revoked_at = datetime.now(timezone.utc)
-            db.commit()
+            revoked_any = True
+    if revoked_any:
+        db.commit()
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    _clear_session_cookie(response)
     return response
 
 

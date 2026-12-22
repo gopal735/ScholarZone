@@ -16,7 +16,7 @@
  * account, so it carries `noindex, nofollow` like any other private surface.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import ApplicationProgress from '../components/dashboard/ApplicationProgress'
 import DeadlineWatch from '../components/dashboard/DeadlineWatch'
@@ -29,6 +29,7 @@ import {
   SavedScholarships,
 } from '../components/dashboard/DashboardSections'
 import { useReducedMotion } from '../hooks/useReducedMotion'
+import { notifyUserDataChanged } from '../hooks/useScholarshipDirectory'
 import {
   DashboardUnauthenticatedError,
   fetchDashboard,
@@ -56,6 +57,13 @@ export default function DashboardPage() {
   const [notice, setNotice] = useState(null)
   const reducedMotion = useReducedMotion()
   const navigate = useNavigate()
+
+  /** Track in-flight mutations to suppress background refresh during them. */
+  const mutatingRef = useRef(false)
+
+  /** Throttle timestamp for background refreshes. */
+  const lastBackgroundRefreshRef = useRef(0)
+  const BACKGROUND_REFRESH_THROTTLE_MS = 5000
 
   /**
    * Applying a result is separated from fetching it.
@@ -121,22 +129,77 @@ export default function DashboardPage() {
     }
   }, [])
 
+  /** Silent background refresh on focus/visibility/cross-tab events. */
+  useEffect(() => {
+    const now = Date.now
+    const throttle = () => {
+      const elapsed = now() - lastBackgroundRefreshRef.current
+      if (elapsed < BACKGROUND_REFRESH_THROTTLE_MS) return false
+      lastBackgroundRefreshRef.current = now()
+      return true
+    }
+
+    const doBackgroundRefresh = () => {
+      if (mutatingRef.current) return
+      if (status !== DASHBOARD_STATUS.READY) return
+      if (!throttle()) return
+      fetchDashboard().then(applyResult, applyError)
+    }
+
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') doBackgroundRefresh()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') doBackgroundRefresh()
+    }
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:user-data-refresh') doBackgroundRefresh()
+    }
+    let channel = null
+    const onBroadcast = (event) => {
+      if (event?.data?.type === 'user:refresh' && event?.data?.source !== (window.__szTabId || '')) {
+        doBackgroundRefresh()
+      }
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('user:refresh')
+      channel.addEventListener('message', onBroadcast)
+    }
+
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('storage', onStorage)
+
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('storage', onStorage)
+      if (channel) channel.removeEventListener('message', onBroadcast)
+    }
+  }, [status, applyResult, applyError])
+
   /** Run a mutation, then reload so every section reflects it together. */
   const mutate = useCallback(
     async (operation, successNotice) => {
       setNotice(null)
+      mutatingRef.current = true
       try {
         await operation()
         setNotice({ type: 'success', message: successNotice })
         // Reloading the whole aggregate rather than patching one section is
         // what stops the saved count and the saved list from ever disagreeing.
-        applyResult(await fetchDashboard())
+        const freshData = await fetchDashboard()
+        applyResult(freshData)
+        // Notify other tabs/windows that user data has changed.
+        notifyUserDataChanged()
       } catch (caught) {
         if (caught instanceof DashboardUnauthenticatedError) {
           applyError(caught)
           return
         }
         setNotice({ type: 'error', message: caught.message || 'That did not save. Please try again.' })
+      } finally {
+        mutatingRef.current = false
       }
     },
     [applyResult, applyError],

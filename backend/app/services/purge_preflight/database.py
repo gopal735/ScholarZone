@@ -151,7 +151,7 @@ class DatabaseAccessor:
     @contextlib.contextmanager
     def connect_test(self) -> Generator[PgConnection, None, None]:
         """Create a connection to disposable test database (Gate 1 only).
-        
+
         Gate 1 uses tuple-style cursor access (row[0]), so we must NOT use RealDictCursor.
         """
         if not self.config.test_url:
@@ -240,7 +240,9 @@ class DatabaseAccessor:
             )
 
         effective_host = identity.connection_host or identity.server_address
-        if self.config.expected_database_host and (effective_host or "").strip().lower() != self.config.expected_database_host.strip().lower():
+        expected_host = (self.config.expected_database_host or "").strip().lower().rstrip(".")
+        observed_host = (effective_host or "").strip().lower().rstrip(".")
+        if expected_host and observed_host != expected_host:
             errors.append(
                 f"Database host mismatch: expected {self.config.expected_database_host}, got {effective_host}"
             )

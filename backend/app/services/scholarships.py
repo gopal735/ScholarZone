@@ -5,6 +5,7 @@ from math import ceil
 
 from sqlalchemy import asc, func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from ..models import Scholarship
 from ..repositories.scholarships import (
@@ -68,7 +69,6 @@ def get_scholarship_details(session: Session, scholarship_id: int):
     except Exception:
         scholarship.lifecycle = None
 
-    dirty = False
     for field in (
         "eligibility",
         "benefits",
@@ -78,12 +78,9 @@ def get_scholarship_details(session: Session, scholarship_id: int):
         "application_method",
     ):
         if getattr(scholarship, field) is None:
-            setattr(scholarship, field, [])
-            dirty = True
-
-    if dirty:
-        session.commit()
-        session.refresh(scholarship)
+            # Side-effect free: normalize for the response without marking the ORM
+            # instance dirty or issuing a write on a public GET path.
+            set_committed_value(scholarship, field, [])
 
     return scholarship
 

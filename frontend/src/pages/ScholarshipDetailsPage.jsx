@@ -2,8 +2,7 @@ import { Children, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ScholarshipActions from '../components/ScholarshipActions'
 import SupervisorPanel from '../components/SupervisorPanel'
-import { fetchScholarshipById, ScholarshipApiError } from '../services/scholarshipService'
-import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
+import { fetchScholarshipById, ScholarshipApiError, fetchScholarships } from '../services/scholarshipService'
 import { getDeadlineLabel, getLastVerifiedLabel, getScholarshipStatus } from '../utils/scholarshipPresentation'
 import {
   buildOfficialLinks,
@@ -193,9 +192,30 @@ export default function ScholarshipDetailsPage() {
   const [retryVersion, setRetryVersion] = useState(0)
   const [imageFailed, setImageFailed] = useState(false)
   const requestIdRef = useRef(0)
-  const { scholarships: allScholarships } = useScholarshipDirectory()
+  const backgroundRefreshInFlightRef = useRef(false)
+  const lastBackgroundRefreshRef = useRef(0)
+  const BACKGROUND_REFRESH_THROTTLE_MS = 5000
+  const [allScholarships, setAllScholarships] = useState([])
   const scholarshipId = Number(id)
   const hasValidScholarshipId = Number.isInteger(scholarshipId) && scholarshipId > 0
+  const latestScholarshipIdRef = useRef(scholarshipId)
+  useEffect(() => {
+    latestScholarshipIdRef.current = scholarshipId
+  }, [scholarshipId])
+
+  // D-015: load directory once for related cards only; do not tie detail fetch to it.
+  useEffect(() => {
+    let cancelled = false
+    fetchScholarships({ page: 1, limit: 100 })
+      .then((directory) => {
+        if (cancelled) return
+        setAllScholarships(Array.isArray(directory?.items) ? directory.items : [])
+      })
+      .catch(() => {
+        if (!cancelled) setAllScholarships([])
+      })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     if (!hasValidScholarshipId) return undefined
@@ -203,8 +223,6 @@ export default function ScholarshipDetailsPage() {
     const controller = new AbortController()
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    const localScholarship = allScholarships.find((item) => item.id === scholarshipId)
-
     const startRequest = window.setTimeout(() => {
       setScholarship(null)
       setLoadState('loading')
@@ -224,14 +242,6 @@ export default function ScholarshipDetailsPage() {
             return
           }
 
-          // Fallback is only ever used when the API could not be reached
-          // at all. A successful API response is never overwritten.
-          if (localScholarship) {
-            setScholarship(localScholarship)
-            setLoadState('fallback')
-            return
-          }
-
           setLoadState('error')
         })
     }, 0)
@@ -240,7 +250,81 @@ export default function ScholarshipDetailsPage() {
       window.clearTimeout(startRequest)
       controller.abort()
     }
-  }, [hasValidScholarshipId, retryVersion, scholarshipId, allScholarships])
+  }, [hasValidScholarshipId, retryVersion, scholarshipId])
+
+  useEffect(() => {
+    if (!hasValidScholarshipId) return undefined
+    if (typeof window === 'undefined') return undefined
+
+    const refreshDetail = async () => {
+      const now = Date.now()
+      if (now - lastBackgroundRefreshRef.current < BACKGROUND_REFRESH_THROTTLE_MS) return
+      if (backgroundRefreshInFlightRef.current) return
+      if (document.visibilityState !== 'visible') return
+      lastBackgroundRefreshRef.current = now
+      backgroundRefreshInFlightRef.current = true
+      const targetId = latestScholarshipIdRef.current
+
+      try {
+        const [detailResult, directoryResult] = await Promise.allSettled([
+          fetchScholarshipById(targetId),
+          fetchScholarships({ page: 1, limit: 100 }),
+        ])
+        if (targetId !== latestScholarshipIdRef.current) return
+
+        if (detailResult.status === 'fulfilled') {
+          setScholarship(detailResult.value)
+          setLoadState('success')
+        }
+        if (directoryResult.status === 'fulfilled') {
+          const items = Array.isArray(directoryResult.value?.items) ? directoryResult.value.items : []
+          setAllScholarships(items)
+        }
+      } finally {
+        backgroundRefreshInFlightRef.current = false
+      }
+    }
+
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') void refreshDetail()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshDetail()
+    }
+    const onOnline = () => {
+      void refreshDetail()
+    }
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:data-refresh') void refreshDetail()
+    }
+
+    let channel = null
+    const onBroadcast = (event) => {
+      if (event?.data?.type === 'scholarships:refresh' && event?.data?.source !== (window.__szTabId || '')) {
+        void refreshDetail()
+      }
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('scholarzone:data-refresh')
+      channel.addEventListener('message', onBroadcast)
+    }
+
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('online', onOnline)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('storage', onStorage)
+
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('online', onOnline)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('storage', onStorage)
+      if (channel) {
+        channel.removeEventListener('message', onBroadcast)
+        channel.close?.()
+      }
+    }
+  }, [hasValidScholarshipId])
 
   // SEO: inject meta tags and JSON-LD structured data
   useEffect(() => {
@@ -254,12 +338,10 @@ export default function ScholarshipDetailsPage() {
        - loading: initial fetch in progress, no data yet. Do not emit noindex
          (the initial index.html carries index,follow and removing it without
          a replacement would leave no signal; default is index,follow).
-       - fallback: valid scholarship loaded from the version-controlled snapshot.
-         This is real public data and must be indexable (including closed records).
        - success: valid scholarship loaded from the API. Indexable.
        - missing: genuinely not found (404). Emit noindex.
-       - error: failed to load AND no fallback data available. Emit noindex.
-       
+       - error: failed to load and no data available. Emit noindex.
+
        Note: Closed scholarships ARE indexable for historical reference and
        programme identity preservation. Only archived/quarantined/missing records
        get noindex. */
@@ -380,7 +462,6 @@ export default function ScholarshipDetailsPage() {
     }
   }, [scholarship, loadState])
 
-  const showTrustNote = loadState === 'fallback'
   const providerName = readText(scholarship?.official_source)
 
   const related = allScholarships
@@ -495,13 +576,6 @@ const description = readText(scholarship.description)
   return (
     <article className="sz-detail">
       <BackToDirectory />
-
-      {showTrustNote && (
-        <p className="sz-detail__notice" role="status">
-          Live details are unavailable. Showing local scholarship data instead.
-          <button type="button" onClick={() => setRetryVersion((v) => v + 1)}>Retry</button>
-        </p>
-      )}
 
       {/* 01 — HERO: image-led, editorial. The image is the anchor and the
           title is set against it rather than beneath a generic banner. */}

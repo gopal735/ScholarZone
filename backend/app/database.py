@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, inspect, text, event
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .core.config import get_settings
@@ -39,10 +40,19 @@ def _enforce_test_isolation(database_url: str) -> None:
             )
 
 
-@lru_cache
-def get_engine() -> Engine:
-    database_url = get_settings().database_url
-    _enforce_test_isolation(database_url)
+def engine_for(database_url: str) -> Engine:
+    """Build an engine for an arbitrary database URL, with the same
+    normalisation the application uses.
+
+    The repository standardised on psycopg (v3), and SQLAlchemy 2.0 resolves
+    a bare `postgresql://` to the psycopg2 dialect - which is not
+    installed. Every engine in this codebase is therefore built through
+    this one function rather than by calling `create_engine` directly, so
+    a tool that connects to a database it was handed (the restore
+    verification in the backup tooling) resolves the same driver, applies
+    the same timeout and TLS policy, and pools the same way as the
+    application.
+    """
     # SQLAlchemy 2.0 defaults postgresql:// to the psycopg2 driver.
     # The installed driver is psycopg (v3), so rewrite the URL scheme
     # to postgresql+psycopg:// when no explicit driver is specified.
@@ -56,6 +66,13 @@ def get_engine() -> Engine:
     if database_url.startswith("postgresql"):
         engine_kwargs["pool_timeout"] = 10
     return create_engine(database_url, **engine_kwargs)
+
+
+@lru_cache
+def get_engine() -> Engine:
+    database_url = get_settings().database_url
+    _enforce_test_isolation(database_url)
+    return engine_for(database_url)
 
 
 def _enforce_ssl_policy(database_url, environment):
@@ -462,6 +479,7 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
                 completion_tokens INTEGER,
                 error VARCHAR(64),
                 attempt_id VARCHAR(64),
+                discovery_payload JSONB,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 completed_at TIMESTAMPTZ,
                 CONSTRAINT uq_mentor_messages_conv_role_request UNIQUE (conversation_id, role, request_id)
@@ -474,6 +492,7 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
         connection.execute(text("ALTER TABLE mentor_messages ADD COLUMN IF NOT EXISTS source_user_message_id INTEGER REFERENCES mentor_messages(id) ON DELETE SET NULL"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_mentor_messages_source_user ON mentor_messages (source_user_message_id)"))
         connection.execute(text("ALTER TABLE mentor_messages ADD COLUMN IF NOT EXISTS attempt_id VARCHAR(64)"))
+        connection.execute(text("ALTER TABLE mentor_messages ADD COLUMN IF NOT EXISTS discovery_payload JSONB"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_mentor_messages_attempt ON mentor_messages (attempt_id)"))
 
         # Idempotent legacy constraint migration for request_id uniqueness.
@@ -609,16 +628,71 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
         _upgrade_gate6_evidence_retention(connection)
 
 
+def _assert_no_active_saved_scholarship_duplicates(connection) -> None:
+    """Fail closed when active duplicate saved rows exist.
+
+    D-012 requires a read-only inventory / owner-approved remediation before any
+    deduplication. Startup must never silently delete user data.
+    """
+    rows = connection.execute(
+        text(
+            """
+            SELECT user_id, scholarship_id, COUNT(*) AS duplicate_count
+            FROM saved_scholarships
+            WHERE scholarship_id IS NOT NULL
+            GROUP BY user_id, scholarship_id
+            HAVING COUNT(*) > 1
+            ORDER BY duplicate_count DESC, user_id ASC, scholarship_id ASC
+            LIMIT 20
+            """
+        )
+    ).mappings().all()
+    if rows:
+        sample = ", ".join(
+            f"(user_id={row['user_id']}, scholarship_id={row['scholarship_id']}, count={row['duplicate_count']})"
+            for row in rows[:5]
+        )
+        raise RuntimeError(
+            "D-012 migration blocked: duplicate active saved_scholarships rows exist; "
+            "run a read-only inventory and owner-approved remediation before creating "
+            f"uq_saved_scholarships_user_scholarship_active. Sample duplicates: {sample}"
+        )
+
+
 def _upgrade_saved_scholarships_schema(engine: Engine) -> None:
-    """Add scholarship_title_snapshot column to saved_scholarships if missing."""
+    """Upgrade saved_scholarships for detached history + D-012 idempotency.
+
+    Safety contract (D-012): do not auto-delete duplicates at startup. If active
+    duplicates exist, fail with a clear diagnostic so an explicit, reviewed
+    remediation/manifest can be performed before index creation.
+    """
+    index_name = "uq_saved_scholarships_user_scholarship_active"
+    index_sql = (
+        "CREATE UNIQUE INDEX IF NOT EXISTS "
+        f"{index_name} ON saved_scholarships (user_id, scholarship_id) "
+        "WHERE scholarship_id IS NOT NULL"
+    )
+
     with engine.begin() as connection:
         inspector = inspect(connection)
         if not inspector.has_table("saved_scholarships"):
             return
+
         cols = {c["name"] for c in inspector.get_columns("saved_scholarships")}
         if "scholarship_title_snapshot" not in cols:
             add = "ADD COLUMN IF NOT EXISTS" if engine.dialect.name == "postgresql" else "ADD COLUMN"
             connection.execute(text(f"ALTER TABLE saved_scholarships {add} scholarship_title_snapshot VARCHAR(500)"))
+
+        # Re-inspect indexes after possible previous partial runs.
+        inspector = inspect(connection)
+        existing = {idx.get("name") for idx in inspector.get_indexes("saved_scholarships")}
+        if index_name in existing:
+            return
+
+        # Read-only duplicate inventory guard: no silent deletion/merge at startup.
+        _assert_no_active_saved_scholarship_duplicates(connection)
+
+        connection.execute(text(index_sql))
 
 
 def _upgrade_application_outreach_nullable(engine: Engine) -> None:
@@ -1316,6 +1390,8 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
                 error VARCHAR(64),
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 completed_at DATETIME,
+                discovery_payload TEXT,
+                attempt_id VARCHAR(64),
                 CONSTRAINT uq_mentor_messages_conv_role_request UNIQUE (conversation_id, role, request_id)
             )
         """))
@@ -1326,6 +1402,28 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
         if inspect(connection).has_table("mentor_messages") and "source_user_message_id" not in _mentor_cols:
             connection.execute(text("ALTER TABLE mentor_messages ADD COLUMN source_user_message_id INTEGER REFERENCES mentor_messages(id) ON DELETE SET NULL"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_mentor_messages_source_user ON mentor_messages (source_user_message_id)"))
+        # Structured discovery payload (nullable) for history restoration.
+        _mentor_cols_dp = {c["name"] for c in inspect(connection).get_columns("mentor_messages")} if inspect(connection).has_table("mentor_messages") else set()
+        if inspect(connection).has_table("mentor_messages") and "attempt_id" not in _mentor_cols_dp:
+            try:
+                connection.execute(text("ALTER TABLE mentor_messages ADD COLUMN attempt_id VARCHAR(64)"))
+            except OperationalError:
+                _cols_now = {c["name"] for c in inspect(connection).get_columns("mentor_messages")}
+                if "attempt_id" not in _cols_now:
+                    raise
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_mentor_messages_attempt ON mentor_messages (attempt_id)"))
+        _mentor_cols_dp2 = {c["name"] for c in inspect(connection).get_columns("mentor_messages")} if inspect(connection).has_table("mentor_messages") else set()
+        if inspect(connection).has_table("mentor_messages") and "discovery_payload" not in _mentor_cols_dp2:
+            try:
+                connection.execute(text("ALTER TABLE mentor_messages ADD COLUMN discovery_payload TEXT"))
+            except OperationalError:
+                _cols_now = {c["name"] for c in inspect(connection).get_columns("mentor_messages")}
+                if "discovery_payload" not in _cols_now:
+                    raise
+        if inspect(connection).has_table("mentor_messages"):
+            _cols_after = {c["name"] for c in inspect(connection).get_columns("mentor_messages")}
+            if "discovery_payload" not in _cols_after:
+                raise RuntimeError("mentor_messages.discovery_payload column missing after migration")
         for _stmt in (
             "ALTER TABLE study_plans ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE study_plan_tasks ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
@@ -1339,9 +1437,9 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
         # exercises the identical trigger semantics rather than a stub.
         create_image_audit_schema(connection)
 
-        # Make application/outreach scholarship_id nullable for history preservation
+        # Make application/outreach/saved scholarship_id nullable for history preservation
         inspector = inspect(connection)
-        for table in ("application_records", "professor_outreach_records"):
+        for table in ("application_records", "professor_outreach_records", "saved_scholarships"):
             if inspector.has_table(table):
                 cols = {c["name"]: c for c in inspector.get_columns(table)}
                 if "scholarship_id" in cols and cols["scholarship_id"].get("notnull", 1) == 1:

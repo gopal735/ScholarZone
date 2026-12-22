@@ -98,8 +98,13 @@ def make_user(db, email: str) -> User:
 
 
 def login(client, email: str) -> None:
-    response = client.post("/auth/login", json={"email": email, "password": PASSWORD})
+    response = client.post(
+        "/auth/login",
+        json={"email": email, "password": PASSWORD},
+        headers={"Origin": "http://localhost:5173"},
+    )
     assert response.status_code == 200, response.text
+    client.headers.update({"Origin": "http://localhost:5173"})
 
 
 def make_scholarship(db, **overrides) -> Scholarship:
@@ -939,11 +944,16 @@ class TestCrossSiteRequests:
         )
         assert response.status_code == 200
 
-    def test_a_request_with_no_origin_is_allowed(self, client, db):
-        """Server-to-server callers carry no ambient credential to abuse."""
+    def test_a_cookie_authenticated_request_with_no_origin_is_refused(self, client, db):
+        """A credentialled browser-style request must prove origin."""
         user = make_user(db, "mentor-noorigin@example.com")
         login(client, user.email)
-        assert ask(client, "What should I do now?").status_code == 200
+        # Remove default origin header set by login() helper to simulate missing Origin/Referer.
+        client.headers.pop("Origin", None)
+        client.headers.pop("Referer", None)
+        response = ask(client, "What should I do now?")
+        assert response.status_code in (400, 403)
+        assert "origin" in response.json()["detail"].lower()
 
 
 # ----------------------------------------------------------- 14. determinism

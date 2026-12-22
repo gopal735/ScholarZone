@@ -9,6 +9,7 @@ from ..models import Scholarship
 from ..schemas import ScholarshipQuery, ScholarshipSort, ScholarshipStatus
 from ..services.taxonomy import degree_filter_bucket, funding_filter_bucket
 from ..services.lifecycle_classification import compute_lifecycle, lifecycle_counts
+from ..services.country_policy import excluded_country_sql_condition, is_country_publicly_allowed
 
 
 def _normalise_optional_filter(value: str | None) -> str | None:
@@ -116,11 +117,18 @@ def public_visibility_conditions() -> list:
       These are excluded from the public catalogue (directory/list).
     * ``verification_status == "quarantined"`` is a security/safety exclusion.
       Quarantined records represent a genuine safety concern and remain hidden.
+    * Country-based exclusion: scholarships from excluded countries are hidden
+      from all public paths (API, directory, stats, homepage, sitemap, AI Mentor).
+      See country_policy.py for the canonical exclusion list. Russia is explicitly
+      preserved and must remain visible.
     """
     conditions = [
         Scholarship.verification_status != "quarantined",
         Scholarship.is_archived.is_(False),
         Scholarship.status != "closed",
+        # Country exclusion: filter out excluded countries at the database level
+        # using the central country_policy SQL function (handles aliases, normalization).
+        excluded_country_sql_condition(Scholarship.country),
     ]
 
     return conditions
@@ -131,12 +139,15 @@ def detail_visibility_conditions() -> list:
 
     Unlike the public directory, the detail page allows access to closed records
     for historical reference. This preserves programme identity and allows users
-    to reference past cycles. However, archived and quarantined records remain
-    excluded as they represent safety concerns or deliberate removal.
+    to reference past cycles. However, archived, quarantined, and country-excluded
+    records remain excluded as they represent safety concerns or policy exclusions.
     """
     conditions = [
         Scholarship.verification_status != "quarantined",
         Scholarship.is_archived.is_(False),
+        # Country exclusion applies to detail endpoint too - excluded countries
+        # are not accessible even for historical reference.
+        excluded_country_sql_condition(Scholarship.country),
         # status == "closed" is ALLOWED for historical detail access
     ]
 
@@ -173,7 +184,11 @@ def _filter_conditions(query: ScholarshipQuery):
             )
         )
     if country:
-        conditions.append(func.lower(Scholarship.country) == country.casefold())
+        # Public country filter must not be usable to surface excluded countries.
+        if not is_country_publicly_allowed(country):
+            conditions.append(Scholarship.id == -1)
+        else:
+            conditions.append(func.lower(Scholarship.country) == country.casefold())
     if degree:
         conditions.extend(_degree_conditions(Scholarship.degree, degree))
     if funding:

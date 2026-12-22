@@ -21,13 +21,14 @@
  * disappear rather than leading somewhere that cannot help.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   fetchApplication,
   setChecklistItem,
   updateApplication,
 } from '../../services/applicationsService'
+import { notifyUserDataChanged } from '../../hooks/useScholarshipDirectory'
 import {
   availableOutcomes,
   availableTransitions,
@@ -117,6 +118,22 @@ export default function ApplicationWorkspace({ applicationId, onClose }) {
   const [notice, setNotice] = useState(null)
   const [notes, setNotes] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
+  const mutatingRef = useRef(false)
+  const lastBackgroundRefreshRef = useRef(0)
+  const BACKGROUND_REFRESH_THROTTLE_MS = 5000
+  const applicationRef = useRef(null)
+  const notesRef = useRef('')
+  const savingNotesRef = useRef(false)
+
+  useEffect(() => {
+    applicationRef.current = application
+  }, [application])
+  useEffect(() => {
+    notesRef.current = notes
+  }, [notes])
+  useEffect(() => {
+    savingNotesRef.current = savingNotes
+  }, [savingNotes])
 
   // Fetch and apply are split, so the mount effect performs no synchronous
   // setState - the component already starts in 'loading', and setting it again
@@ -149,12 +166,27 @@ export default function ApplicationWorkspace({ applicationId, onClose }) {
    * its skeleton, which unmounts the conflict notice and the reload button the
    * reader needs in order to understand what happened and recover.
    */
-  const refreshSilently = useCallback(async () => {
+  const refreshSilently = useCallback(async (options = {}) => {
+    const preserveDirtyNotes = options.preserveDirtyNotes !== false
     try {
       const latest = await fetchApplication(applicationId)
+      const current = applicationRef.current
+      const localNotes = notesRef.current
+      const serverNotesBefore = current?.notes || ''
+      const latestNotes = latest?.notes || ''
+      const noteDirty = savingNotesRef.current || localNotes !== serverNotesBefore
+
       setApplication(latest)
-      setNotes(latest.notes || '')
       setError(null)
+
+      if (preserveDirtyNotes && noteDirty) {
+        if (latestNotes !== serverNotesBefore && latestNotes !== localNotes) {
+          setConflict((existing) => existing || 'The notes changed on another device. Reload to review the latest version before saving your draft.')
+        }
+        return
+      }
+
+      setNotes(latestNotes)
     } catch {
       // Leave what is on screen. It is the reader's work, and replacing it with
       // an error because a recovery fetch failed would destroy it.
@@ -176,9 +208,55 @@ export default function ApplicationWorkspace({ applicationId, onClose }) {
     }
   }, [applicationId, applyPayload, applyError])
 
+  /** Silent background refresh on focus/visibility/cross-tab user-data events. */
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+
+    const doBackgroundRefresh = () => {
+      const now = Date.now()
+      if (now - lastBackgroundRefreshRef.current < BACKGROUND_REFRESH_THROTTLE_MS) return
+      if (mutatingRef.current) return
+      if (document.visibilityState !== 'visible') return
+      lastBackgroundRefreshRef.current = now
+      refreshSilently({ preserveDirtyNotes: true })
+    }
+
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') doBackgroundRefresh()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') doBackgroundRefresh()
+    }
+    const onStorage = (event) => {
+      if (event.key === 'scholarzone:user-data-refresh') doBackgroundRefresh()
+    }
+    let channel = null
+    const onBroadcast = (event) => {
+      if (event?.data?.type === 'user:refresh' && event?.data?.source !== (window.__szTabId || '')) {
+        doBackgroundRefresh()
+      }
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('user:refresh')
+      channel.addEventListener('message', onBroadcast)
+    }
+
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('storage', onStorage)
+
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('storage', onStorage)
+      if (channel) channel.removeEventListener('message', onBroadcast)
+    }
+  }, [refreshSilently])
+
   const mutate = async (operation, successMessage, { optimistic } = {}) => {
     setNotice(null)
     setConflict(null)
+    mutatingRef.current = true
 
     // A checkbox is a control the reader has already operated. Waiting for a
     // round trip before it moves makes the click look ignored and invites a
@@ -193,6 +271,7 @@ export default function ApplicationWorkspace({ applicationId, onClose }) {
       setApplication(updated)
       setNotes(updated.notes || '')
       setNotice({ type: 'success', message: successMessage })
+      notifyUserDataChanged()
       return true
     } catch (caught) {
       if (caught && caught.status === 409) {
@@ -201,12 +280,14 @@ export default function ApplicationWorkspace({ applicationId, onClose }) {
         // The optimistic value may now disagree with the stored record, so the
         // authoritative copy is fetched - silently, so the conflict notice and
         // its reload button stay on screen.
-        refreshSilently()
+        refreshSilently({ preserveDirtyNotes: false })
       } else {
         setNotice({ type: 'error', message: caught.message || 'That change did not save.' })
-        if (optimistic) refreshSilently()
+        if (optimistic) refreshSilently({ preserveDirtyNotes: false })
       }
       return false
+    } finally {
+      mutatingRef.current = false
     }
   }
 

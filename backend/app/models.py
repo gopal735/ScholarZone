@@ -2,7 +2,8 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from .maintenance_slots import LogicalSource, SlotState
@@ -743,14 +744,25 @@ class StudentProfile(Base):
 class SavedScholarship(Base):
     """A scholarship the student is keeping on a shortlist.
 
-    The unique pair makes saving idempotent, so a double click or a retried
-    request cannot produce two rows that then disagree about how many times the
-    student saved something.
+    The (user_id, scholarship_id) pair is unique for active (non-detached) rows
+    so a double click or a retried request cannot produce duplicates. Detached
+    history rows keep scholarship_id NULL and preserve the student's title
+    snapshot after a scholarship leaves the public catalogue.
     """
 
     __tablename__ = "saved_scholarships"
     __table_args__ = (
         Index("ix_saved_scholarships_user_created", "user_id", "created_at"),
+        # D-012: enforce idempotent saves at DB level for non-detached rows.
+        # Partial unique index allows multiple NULL scholarship_id rows (detached history).
+        Index(
+            "uq_saved_scholarships_user_scholarship_active",
+            "user_id",
+            "scholarship_id",
+            unique=True,
+            sqlite_where=text("scholarship_id IS NOT NULL"),
+            postgresql_where=text("scholarship_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -1078,6 +1090,9 @@ class MentorMessage(Base):
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Structured discovery result payload (JSON, stored as JSONB on PostgreSQL).
+    # Nullable for legacy/text-only messages.
+    discovery_payload: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), nullable=True)
     # Unique generation-attempt identity for retry isolation. Each reservation
     # or retry claims a new UUID; stale attempts cannot mutate a newer one.
     attempt_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)

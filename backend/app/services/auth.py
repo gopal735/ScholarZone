@@ -33,6 +33,9 @@ import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 
+from ..core.config import get_settings
+
+
 #: 600,000 iterations is the OWASP-recommended floor for PBKDF2-HMAC-SHA256.
 #: It costs roughly 0.3s per verification on commodity serverless hardware,
 #: which is the point: it makes an offline cracking of a leaked table expensive
@@ -46,9 +49,44 @@ DIGEST_BYTES = 32
 #: enough that a stolen cookie has a bounded useful life.
 SESSION_TTL_DAYS = 30
 
-#: The cookie the browser is given. ``__Host-`` requires Secure and forbids
-#: Domain, so it cannot be weakened by a subdomain or read by a sibling origin.
-SESSION_COOKIE_NAME = "scholarzone_session"
+# Cookie names.
+# - Legacy/stable name keeps existing sessions valid.
+# - Preferred name uses __Host- prefix in secure (production HTTPS) contexts.
+#   __Host- requires Secure + Path=/ + no Domain, preventing subdomain/domain
+#   weakening. It is only emitted when cookie_secure() is true (local HTTP dev
+#   cannot set Secure cookies).
+LEGACY_SESSION_COOKIE_NAME = "scholarzone_session"
+HOST_SESSION_COOKIE_NAME = "__Host-scholarzone_session"
+
+
+def cookie_secure() -> bool:
+    return get_settings().environment == "production"
+
+
+def session_cookie_name() -> str:
+    return HOST_SESSION_COOKIE_NAME if cookie_secure() else LEGACY_SESSION_COOKIE_NAME
+
+
+def session_cookie_names() -> tuple[str, ...]:
+    # Read order: preferred first, then legacy.
+    primary = session_cookie_name()
+    if primary == LEGACY_SESSION_COOKIE_NAME:
+        return (LEGACY_SESSION_COOKIE_NAME,)
+    return (primary, LEGACY_SESSION_COOKIE_NAME)
+
+
+# Backward-compatible constant used by existing imports/tests.
+SESSION_COOKIE_NAME = LEGACY_SESSION_COOKIE_NAME
+
+
+def session_cookie_kwargs() -> dict[str, object]:
+    """Security attributes for the session cookie (set and delete must match)."""
+    return {
+        "httponly": True,
+        "samesite": "lax",
+        "secure": cookie_secure(),
+        "path": "/",
+    }
 
 
 def hash_password(password: str) -> str:
@@ -144,12 +182,18 @@ def is_session_valid(record, now: datetime | None = None) -> bool:
 
 
 __all__ = [
+    "HOST_SESSION_COOKIE_NAME",
+    "LEGACY_SESSION_COOKIE_NAME",
     "SESSION_COOKIE_NAME",
     "SESSION_TTL_DAYS",
+    "cookie_secure",
     "generate_session_token",
     "hash_password",
     "is_session_valid",
     "normalise_email",
+    "session_cookie_kwargs",
+    "session_cookie_name",
+    "session_cookie_names",
     "session_expiry",
     "token_fingerprint",
     "verify_password",

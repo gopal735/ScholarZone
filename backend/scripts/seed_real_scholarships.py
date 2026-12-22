@@ -23,7 +23,8 @@ from app.data.additional_scholarships import (
 )  # noqa: E402
 from app.database import get_session_factory, init_database  # noqa: E402
 from app.models import Scholarship  # noqa: E402
-from app.services.scholarship_ingestion import ScholarshipIngestionRecord, upsert_verified_scholarships  # noqa: E402
+from app.services.scholarship_ingestion import ScholarshipIngestionRecord, upsert_verified_scholarships
+from app.services.country_policy import is_excluded_country  # noqa: E402
 
 
 RESULT_URLS = (EIFFEL_OFFICIAL_SOURCE_URL, SWISS_ESKAS_OFFICIAL_SOURCE_URL)
@@ -167,6 +168,12 @@ def _seed_catalogue(session, master_id_map, verified_urls, additional_urls, cano
 
     print(f"Canonical catalogue: {len(master_recovered_filtered)} RECOVERED + {len(VERIFIED_SCHOLARSHIPS)} VERIFIED + {len(additional_filtered)} ADDITIONAL = {len(canonical_catalogue)} total")
 
+    # Country exclusion policy: never seed excluded countries into public catalogue.
+    _before = len(canonical_catalogue)
+    canonical_catalogue = [r for r in canonical_catalogue if not is_excluded_country(getattr(r, "country", None))]
+    _excluded = _before - len(canonical_catalogue)
+    if _excluded:
+        print(f"Country exclusion: filtered out {_excluded} excluded-country records before seed")
     created_count, updated_count = upsert_verified_scholarships(session, canonical_catalogue)
     return created_count, updated_count
 
