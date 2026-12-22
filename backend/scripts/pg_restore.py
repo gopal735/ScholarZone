@@ -129,6 +129,49 @@ def _decrypt_artefact(artefact: Path, passphrase: str) -> bytes:
         ) from exc
 
 
+def _assert_destination_is_empty(destination: str) -> None:
+    """Refuse to restore into a database that already holds relations.
+
+    A restore is a replacement operation, not a merge. Restoring into a
+    non-empty target can produce a partial or silently mixed schema, so the
+    script fails closed before invoking pg_restore. The check is limited to
+    public-schema relations (tables, partitioned tables, views, materialized
+    views, sequences) because those are the objects this backup/restore path
+    manages.
+    """
+    from sqlalchemy import text
+
+    from app.database import engine_for
+
+    engine = engine_for(destination)
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    "SELECT format('%I.%I', n.nspname, c.relname) "
+                    "FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'public' "
+                    "AND c.relkind IN ('r','p','v','m','S') "
+                    "ORDER BY c.oid DESC LIMIT 20"
+                )
+            ).fetchall()
+    except Exception as exc:  # noqa: BLE001
+        raise RestoreRefused(
+            f"could not verify that the restore target is empty: {exc}"
+        ) from exc
+    finally:
+        engine.dispose()
+
+    existing = [str(row[0]) for row in rows if row and row[0]]
+    if existing:
+        raise RestoreRefused(
+            "the restore target is not empty (existing relations: "
+            f"{existing[:8]}); refusing to restore into a database that already "
+            "holds objects"
+        )
+
+
 def _run_restore(pg_restore: str, plaintext_path: Path, destination: str) -> None:
     """Feed the decrypted custom-format dump into `pg_restore`.
 
@@ -240,6 +283,8 @@ def run_restore(args: argparse.Namespace) -> dict[str, Any]:
             "pg_restore is not on PATH; a PostgreSQL restore needs it and no "
             "substitute is offered."
         )
+
+    _assert_destination_is_empty(destination)
 
     # The digest check is what makes this a proof rather than a best effort: the
     # bytes restored must be the bytes that were backed up.
