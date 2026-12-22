@@ -517,8 +517,6 @@ def retry_msg(conversation_id: int, message_id: int, request: Request, db: Sessi
         claimed = claim_retry_attempt(db, user.id, msg.id)
         if claimed is None:
             raise HTTPException(status_code=404, detail="message_not_found")
-        if claimed is None:
-            raise HTTPException(status_code=409, detail="retry_not_allowed")
         if claimed.status != "pending":
             if claimed.status == "completed":
                 return _msg_to_response(claimed)

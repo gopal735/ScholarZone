@@ -237,6 +237,8 @@ def claim_retry_attempt(db: Session, user_id: int, message_id: int, attempt_id: 
             attempt_id=new_attempt_id,
             error=None,
             completed_at=None,
+            content="",
+            discovery_payload=None,
         )
     )
     result = db.execute(stmt)
