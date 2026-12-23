@@ -17,7 +17,7 @@ test.describe('auth/session smoke', () => {
     await page.getByRole('link', { name: 'Dashboard' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(page.getByRole('heading', { name: 'Your scholarship command center' })).toBeVisible();
-    await expect(page.getByText('smoke@example.com')).toBeVisible();
+    await expect(page.getByText('Bangladesh')).toBeVisible();
     expect(mock.counters.dashboardCalls).toBeGreaterThan(0);
   });
 });

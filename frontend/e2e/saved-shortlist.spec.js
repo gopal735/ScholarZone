@@ -21,7 +21,9 @@ test.describe('saved shortlist smoke', () => {
     await expect(saveToggle).toHaveAttribute('aria-pressed', 'true');
     await saveToggle.click();
 
-    await expect(page.getByRole('button', { name: 'Save' }).first()).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('heading', { name: 'Build a shortlist you can return to.' })).toBeVisible();
+    await expect(page.getByText('0 saved')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Mocked Save Scholarship' })).toHaveCount(0);
     expect(mock.getSavedIds()).toEqual([]);
   });
 });
