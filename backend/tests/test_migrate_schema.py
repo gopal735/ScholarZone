@@ -830,6 +830,69 @@ class TestPostgreSQLIntegration:
         result2 = apply_migration(pg_engine, report2)
         assert len(result2["applied"]["tables_created"]) == 0
 
+    def test_postgresql_nullable_relaxation_idempotent(self, pg_engine):
+        """Allowlisted scholarship_id NOT NULL columns are relaxed on PG and stay idempotent."""
+        from migrate_schema import (
+            dry_run,
+            apply_migration,
+            check_nullable_relaxation_mismatches,
+        )
+
+        with pg_engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE application_records (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    scholarship_id INTEGER NOT NULL
+                )
+            """))
+            conn.execute(text("""
+                CREATE TABLE professor_outreach_records (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    scholarship_id INTEGER NOT NULL,
+                    professor_id INTEGER NOT NULL
+                )
+            """))
+            conn.execute(text("""
+                CREATE TABLE saved_scholarships (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    scholarship_id INTEGER NOT NULL
+                )
+            """))
+
+        report = dry_run(pg_engine)
+        mismatch_pairs = {
+            (m["table"], m["column"]) for m in report["nullable_relaxation_mismatches"]
+        }
+        assert mismatch_pairs == {
+            ("application_records", "scholarship_id"),
+            ("professor_outreach_records", "scholarship_id"),
+            ("saved_scholarships", "scholarship_id"),
+        }
+        assert len(report["nullable_relaxation_statements"]) == 3
+        assert all("DROP NOT NULL" in stmt for stmt in report["nullable_relaxation_statements"])
+
+        result = apply_migration(pg_engine, report)
+        assert result["applied"]["errors"] == []
+        assert len(result["applied"]["nullable_relaxed"]) == 3
+
+        inspector = inspect(pg_engine)
+        for table_name in ("application_records", "professor_outreach_records", "saved_scholarships"):
+            columns = {col["name"]: col for col in inspector.get_columns(table_name)}
+            assert columns["scholarship_id"]["nullable"] is True
+
+        assert check_nullable_relaxation_mismatches(pg_engine) == []
+
+        report2 = dry_run(pg_engine)
+        assert report2["nullable_relaxation_mismatches"] == []
+        assert report2["nullable_relaxation_statements"] == []
+
+        result2 = apply_migration(pg_engine, report2)
+        assert result2["applied"]["nullable_relaxed"] == []
+        assert result2["applied"]["errors"] == []
+
 
 # ============================================================
 # Full Migration Script Tests
