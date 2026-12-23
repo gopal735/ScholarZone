@@ -851,7 +851,9 @@ class TestPostgreSQLIntegration:
                     id SERIAL PRIMARY KEY,
                     user_id INTEGER NOT NULL,
                     scholarship_id INTEGER NOT NULL,
-                    professor_id INTEGER NOT NULL
+                    professor_id INTEGER NOT NULL,
+                    status VARCHAR(24) NOT NULL DEFAULT 'not_contacted',
+                    follow_up_due_at TIMESTAMPTZ
                 )
             """))
             conn.execute(text("""
