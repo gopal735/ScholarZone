@@ -140,6 +140,24 @@ def _run_init() -> None:
                     raise RuntimeError("study planner schema not ready: missing study_plans columns")
                 if not required_task_cols.issubset(task_cols):
                     raise RuntimeError("study planner schema not ready: missing study_plan_tasks columns")
+                mentor_message_cols = {c["name"] for c in inspector.get_columns("mentor_messages")}
+                required_mentor_message_cols = {"source_user_message_id", "attempt_id", "discovery_payload"}
+                if not required_mentor_message_cols.issubset(mentor_message_cols):
+                    missing_mentor_cols = sorted(required_mentor_message_cols - mentor_message_cols)
+                    raise RuntimeError(
+                        "mentor schema not ready: missing mentor_messages columns "
+                        + ", ".join(missing_mentor_cols)
+                    )
+                from app.supervisor_ddl import REQUIRED_NEW_TABLES
+
+                missing_supervisor_tables = sorted(
+                    _table for _table in REQUIRED_NEW_TABLES if _table not in tables
+                )
+                if missing_supervisor_tables:
+                    raise RuntimeError(
+                        "supervisor schema not ready: missing tables "
+                        + ", ".join(missing_supervisor_tables)
+                    )
             _db_ready = True
             logger.info("Production: database reachable")
             return

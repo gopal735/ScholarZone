@@ -757,6 +757,14 @@ def _validate_postgresql_schema(engine: Engine) -> None:
     # Dream AI Mentor 2.0 conversation persistence tables.
     mentor_conversations_ok = inspector.has_table("mentor_conversations")
     mentor_messages_ok = inspector.has_table("mentor_messages")
+    missing_mentor_message_columns: list[str] = []
+    if mentor_messages_ok:
+        mentor_message_cols = {column["name"] for column in inspector.get_columns("mentor_messages")}
+        required_mentor_message_cols = {"source_user_message_id", "attempt_id", "discovery_payload"}
+        missing_mentor_message_columns = [
+            f"mentor_messages.{column_name}"
+            for column_name in sorted(required_mentor_message_cols - mentor_message_cols)
+        ]
 
     logger.info("[SCHEMA VALIDATION] image_kind: %s", "OK" if image_kind_ok else "MISSING")
     logger.info("[SCHEMA VALIDATION] image_reviews: %s", "OK" if image_reviews_ok else "MISSING")
@@ -779,7 +787,17 @@ def _validate_postgresql_schema(engine: Engine) -> None:
             image_audit_ok, trigger_ok,
         )
 
-    if not (image_kind_ok and image_reviews_ok and indexes_ok and supervisor_tables_ok and study_plans_ok and study_plan_tasks_ok and mentor_conversations_ok and mentor_messages_ok):
+    if not (
+        image_kind_ok
+        and image_reviews_ok
+        and indexes_ok
+        and supervisor_tables_ok
+        and study_plans_ok
+        and study_plan_tasks_ok
+        and mentor_conversations_ok
+        and mentor_messages_ok
+        and not missing_mentor_message_columns
+    ):
         missing = []
         if not image_kind_ok:
             missing.append("scholarships.image_kind")
@@ -798,6 +816,7 @@ def _validate_postgresql_schema(engine: Engine) -> None:
             missing.append("mentor_conversations")
         if not mentor_messages_ok:
             missing.append("mentor_messages")
+        missing.extend(missing_mentor_message_columns)
         raise RuntimeError(
             "[SCHEMA VALIDATION] STATUS: INVALID - Missing: " + ", ".join(missing)
         )

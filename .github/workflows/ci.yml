@@ -179,7 +179,7 @@ jobs:
         restore-keys: |
           Linux-npm-v2-
     - name: Install dependencies
-      run: cd frontend && npm install
+      run: cd frontend && npm ci
     - name: Run frontend lint
       run: cd frontend && npm run lint 2>&1 | tee eslint.log
     - name: Upload lint results
@@ -217,6 +217,35 @@ jobs:
       with:
         name: frontend-test-logs
         path: frontend/vitest.log
+
+  frontend-e2e-smoke:
+    name: Frontend E2E Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+    - name: Install dependencies
+      run: cd frontend && npm ci
+    - name: Install Playwright Chromium
+      run: cd frontend && npx playwright install --with-deps chromium
+    - name: Run frontend E2E smoke tests
+      run: cd frontend && npm run test:e2e
+    - name: Upload Playwright report
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: frontend-e2e-playwright-report
+        path: |
+          frontend/playwright-report/
+          frontend/test-results/
+        retention-days: 7
 
   import-smoke:
     runs-on: ubuntu-latest
