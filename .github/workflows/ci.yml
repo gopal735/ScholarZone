@@ -1126,3 +1126,249 @@ jobs:
           backend/closed_deletion_direct_evidence_pg.xml
           backend/study_planner_pg.log
           backend/study_planner_pg.xml
+
+  mentor-roundtrip-postgresql:
+    name: Mentor Round-trip PostgreSQL (PostgreSQL ${{ matrix.pg-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pg-version: ['16', '18']
+      fail-fast: false
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg-version }}
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: scholarzone_test
+        ports:
+          - 5441:5432
+        options: >-
+          --health-cmd="pg_isready -U test -d scholarzone_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      SCHOLARZONE_ENVIRONMENT: test
+      TEST_POSTGRESQL_URL: postgresql://test:test@localhost:5441/scholarzone_test?sslmode=disable
+      SCHOLARZONE_ALLOW_DESTRUCTIVE_TEST_DB: "1"
+      TEST_POSTGRESQL_EXPECTED_PORT: "5441"
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install system dependencies
+      run: sudo apt-get update && sudo apt-get install -y postgresql-client
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Cache pip dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('backend/requirements.txt') }}
+        restore-keys: |
+          Linux-pip-
+    - name: Install dependencies
+      run: cd backend && pip install -r requirements.txt
+    - name: Wait for PostgreSQL to be ready
+      run: |
+        for i in {1..30}; do
+          if pg_isready -h localhost -p 5441 -U test -d scholarzone_test; then
+            echo "PostgreSQL ${{ matrix.pg-version }} is ready"
+            break
+          fi
+          echo "Waiting for PostgreSQL... ($i/30)"
+          sleep 2
+        done
+    - name: Run mentor discovery_payload round-trip integration test
+      run: |
+        cd backend
+        set -o pipefail
+        python -m pytest tests/test_mentor_restoration.py::test_disposable_postgres_mentor_discovery_payload_round_trip -v --tb=long 2>&1 | tee mentor_roundtrip_pg${{ matrix.pg-version }}.log
+    - name: Upload mentor round-trip evidence
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: mentor-roundtrip-logs-pg${{ matrix.pg-version }}
+        path: backend/mentor_roundtrip_pg${{ matrix.pg-version }}.log
+
+  backup-restore-drill-postgresql:
+    name: Backup/Restore Drill PostgreSQL (PostgreSQL ${{ matrix.pg-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pg-version: ['16', '18']
+      fail-fast: false
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg-version }}
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: scholarzone_test
+        ports:
+          - 5442:5432
+        options: >-
+          --health-cmd="pg_isready -U test -d scholarzone_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      SCHOLARZONE_ENVIRONMENT: test
+      TEST_POSTGRESQL_URL: postgresql://test:test@localhost:5442/scholarzone_test?sslmode=disable
+      SCHOLARZONE_ALLOW_DESTRUCTIVE_TEST_DB: "1"
+      TEST_POSTGRESQL_EXPECTED_PORT: "5442"
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install system dependencies
+      run: sudo apt-get update && sudo apt-get install -y postgresql-client
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Cache pip dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('backend/requirements.txt') }}
+        restore-keys: |
+          Linux-pip-
+    - name: Install dependencies
+      run: cd backend && pip install -r requirements.txt
+    - name: Wait for PostgreSQL to be ready
+      run: |
+        for i in {1..30}; do
+          if pg_isready -h localhost -p 5442 -U test -d scholarzone_test; then
+            echo "PostgreSQL ${{ matrix.pg-version }} is ready"
+            break
+          fi
+          echo "Waiting for PostgreSQL... ($i/30)"
+          sleep 2
+        done
+    - name: Run encrypted backup/restore drill integration test
+      run: |
+        cd backend
+        set -o pipefail
+        python -m pytest tests/test_pg_restore_drill_integration.py::test_disposable_pg_restore_drill_backup_restore_round_trip -v --tb=long 2>&1 | tee backup_restore_drill_pg${{ matrix.pg-version }}.log
+    - name: Upload backup/restore drill evidence
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: backup-restore-drill-logs-pg${{ matrix.pg-version }}
+        path: backend/backup_restore_drill_pg${{ matrix.pg-version }}.log
+
+  outreach-detached-history-postgresql:
+    name: Outreach Detached-History PostgreSQL (PostgreSQL ${{ matrix.pg-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pg-version: ['16', '18']
+      fail-fast: false
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg-version }}
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: scholarzone_test
+        ports:
+          - 5443:5432
+        options: >-
+          --health-cmd="pg_isready -U test -d scholarzone_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      SCHOLARZONE_ENVIRONMENT: test
+      TEST_POSTGRESQL_URL: postgresql://test:test@localhost:5443/scholarzone_test?sslmode=disable
+      SCHOLARZONE_ALLOW_DESTRUCTIVE_TEST_DB: "1"
+      TEST_POSTGRESQL_EXPECTED_PORT: "5443"
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Install system dependencies
+      run: sudo apt-get update && sudo apt-get install -y postgresql-client
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Cache pip dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('backend/requirements.txt') }}
+        restore-keys: |
+          Linux-pip-
+    - name: Install dependencies
+      run: cd backend && pip install -r requirements.txt
+    - name: Wait for PostgreSQL to be ready
+      run: |
+        for i in {1..30}; do
+          if pg_isready -h localhost -p 5443 -U test -d scholarzone_test; then
+            echo "PostgreSQL ${{ matrix.pg-version }} is ready"
+            break
+          fi
+          echo "Waiting for PostgreSQL... ($i/30)"
+          sleep 2
+        done
+    - name: Run outreach detached-history PostgreSQL regression test
+      run: |
+        cd backend
+        set -o pipefail
+        python -m pytest tests/test_outreach_detached_history.py::test_outreach_detached_history_multiple_nulls_allowed_postgres -v --tb=long 2>&1 | tee outreach_detached_history_pg${{ matrix.pg-version }}.log
+    - name: Upload outreach detached-history evidence
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: outreach-detached-history-logs-pg${{ matrix.pg-version }}
+        path: backend/outreach_detached_history_pg${{ matrix.pg-version }}.log
+
+  final-gate:
+    name: All Checks Passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - backend-tests
+      - gate1-integration
+      - frontend-lint
+      - frontend-tests
+      - frontend-e2e-smoke
+      - import-smoke
+      - git-integrity
+      - env-config
+      - schema-compat
+      - build-and-smoke
+      - preflight
+      - snapshot-id-validation
+      - postgresql-migration-test
+      - gate2-integration-pg16
+      - gate2-integration-pg18
+      - windows-e2e
+      - postgresql-deadline-integration
+      - actionlint
+      - closed-deletion-postgresql
+      - mentor-roundtrip-postgresql
+      - backup-restore-drill-postgresql
+      - outreach-detached-history-postgresql
+    if: always()
+    steps:
+      - name: Check all required jobs succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          failed=$(echo "$NEEDS_JSON" | jq -r 'to_entries[] | select(.value.result != "success") | "\(.key)=\(.value.result)"')
+          if [ -n "$failed" ]; then
+            echo "FAIL: required jobs did not succeed:"
+            echo "$failed"
+            exit 1
+          fi
+          echo "All required jobs passed!"
+
