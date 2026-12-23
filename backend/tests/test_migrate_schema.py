@@ -832,6 +832,7 @@ class TestPostgreSQLIntegration:
 
     def test_postgresql_nullable_relaxation_idempotent(self, pg_engine):
         """Allowlisted scholarship_id NOT NULL columns are relaxed on PG and stay idempotent."""
+        from app.supervisor_ddl import NEW_TABLE_DDL
         from migrate_schema import (
             dry_run,
             apply_migration,
@@ -846,16 +847,25 @@ class TestPostgreSQLIntegration:
                     scholarship_id INTEGER NOT NULL
                 )
             """))
-            conn.execute(text("""
-                CREATE TABLE professor_outreach_records (
-                    id SERIAL PRIMARY KEY,
-                    user_id INTEGER NOT NULL,
-                    scholarship_id INTEGER NOT NULL,
-                    professor_id INTEGER NOT NULL,
-                    status VARCHAR(24) NOT NULL DEFAULT 'not_contacted',
-                    follow_up_due_at TIMESTAMPTZ
+            # professor_outreach_records is a supervisor-required table, so create
+            # its FK dependencies and the table itself in canonical PG shape, then
+            # reintroduce the legacy NOT NULL drift on scholarship_id under test.
+            for dep in ("contact_templates", "professor_profiles"):
+                conn.execute(
+                    text(f"CREATE TABLE {dep} ({NEW_TABLE_DDL[dep]['postgresql']})")
                 )
-            """))
+            conn.execute(
+                text(
+                    "CREATE TABLE professor_outreach_records ("
+                    f"{NEW_TABLE_DDL['professor_outreach_records']['postgresql']})"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE professor_outreach_records "
+                    "ALTER COLUMN scholarship_id SET NOT NULL"
+                )
+            )
             conn.execute(text("""
                 CREATE TABLE saved_scholarships (
                     id SERIAL PRIMARY KEY,
