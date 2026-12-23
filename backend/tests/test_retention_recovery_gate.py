@@ -555,15 +555,21 @@ class TestManifestSemantics:
     def test_every_preserve_table_is_named_in_the_manifest(self):
         report = reference_integrity_report()
         assert report["integrity_uncertain"] is False
-        assert report["relationship_count"] == 17
+        assert report["relationship_count"] == 18
         assert set(PRESERVE_MODELS) == {
             "ScholarshipReview", "ScholarshipVerificationHistory", "ScholarshipSnapshot",
             "ScholarshipRestoreRecord", "ImageReview",
             "SavedScholarship", "ApplicationRecord",
             "ScholarshipSupervisorCoverage", "ScholarshipProfessorLink",
-            "SupervisorSourceEvidence", "ProfessorOutreachRecord",
-            "OfficialContact", "ScholarshipEvidence", "StudyPlan", "StudyPlanTask",
+            "SupervisorSourceEvidence", "ScholarshipEvidence",
         }
+        # Reclassified (not PRESERVE) but still explicitly accounted for in the report.
+        dispositions = {r["model"]: r["disposition"] for r in report["relationships"]}
+        assert dispositions["ProfessorOutreachRecord"] == "PRESERVE_AND_DETACH"
+        assert dispositions["OfficialContact"] == "SAFE_CHILD_CLEANUP"
+        assert dispositions["StudyPlan"] == "PRESERVE_AND_DETACH"
+        assert dispositions["StudyPlanTask"] == "PRESERVE_AND_DETACH"
+        assert dispositions["ScholarshipSupervisorApplicability"] == "DIRECT_PERMANENT_DELETE_WITH_PARENT"
 
 
 #: The shape the closed-record collector actually writes. Reproduced because the
