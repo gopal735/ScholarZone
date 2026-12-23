@@ -1,9 +1,9 @@
 # D-001–D-016 Traceability Matrix (V17 Release Closure)
 
 **Canonical scope:** PR `#133` (`release/v17-final-production-readiness` -> `master`) in `C:\Users\GopaL\Desktop\Projects folder\ScholarZone-v17-final-release`  
-**Latest validated PR #133 head (this refresh):** `4c52b0c2fd37802634bba29da048825fdd4ac472` (local = origin = PR #133 head, verified)  
-**Prior matrix-update head (preserved):** `a4159311927fcaf0fcc58f3172aaa73500a82617` (local = origin = PR #133 head at 2026-12-22 verification)  
-**Date:** 2026-12-23 (Asia/Dhaka; prior matrix update 2026-12-22 preserved)  
+**Latest validated PR #133 head (this refresh):** `ba82e839dbab6d288dde032b1f1df784b419c845` (local = origin = PR #133 head, verified, ScholarZone CI green including Frontend E2E Smoke).  
+**Prior validated heads preserved:** `4c52b0c2fd37802634bba29da048825fdd4ac472` (green), `a4159311927fcaf0fcc58f3172aaa73500a82617` (prior matrix-update head, preserved).  
+**Date:** 2026-12-23 (Asia/Dhaka)  
 **Purpose:** Reconcile V16 D-001–D-016 evidence references against the V17 code/test/CI state and close namespace collisions before release closure.
 
 ## 1. Namespace reconciliation (V16 collision)
