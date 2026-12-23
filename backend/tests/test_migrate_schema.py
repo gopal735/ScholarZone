@@ -29,7 +29,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 # Add backend to path
