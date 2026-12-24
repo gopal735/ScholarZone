@@ -2,12 +2,6 @@
    ScholarZone — Editorial UI/UX Stylesheet
    ═══════════════════════════════════════════════════════════════════ */
 
-@property --a {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
 /* Sections & Wrappers */
 .sz-home-editorial {
   position: relative;
@@ -41,8 +35,8 @@ h1 {
 
 h1 .w {
   display: inline-block;
-  animation: wr 1s var(--ease-enter) both;
-  animation-delay: calc(var(--i) * 70ms + 200ms);
+  animation: wr 0.52s var(--ease-enter) both;
+  animation-delay: calc(var(--i) * 28ms + 80ms);
   letter-spacing: var(--track-display);
 }
 
@@ -63,7 +57,7 @@ h1 .it::after {
   -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 12' preserveAspectRatio='none'><path d='M2 8 C 22 2, 42 11, 62 6 S 98 3, 118 7' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/></svg>") center/100% 100% no-repeat;
   mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 12' preserveAspectRatio='none'><path d='M2 8 C 22 2, 42 11, 62 6 S 98 3, 118 7' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/></svg>") center/100% 100% no-repeat;
   clip-path: inset(0 100% 0 0);
-  animation: ul 1.1s 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: ul 0.48s 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes ul {
@@ -71,8 +65,8 @@ h1 .it::after {
 }
 
 @keyframes wr {
-  from { opacity: 0; filter: blur(6px); transform: translateY(16px); }
-  to { opacity: 1; filter: none; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 h2 {
@@ -232,33 +226,13 @@ h2 {
 /* Goal Panel */
 .panel {
   position: relative;
+  border: 1px solid var(--line);
   box-shadow: var(--drop), inset 0 1px 0 var(--edge1), inset 0 -1px 0 var(--edge3);
   border-radius: 18px;
   padding: clamp(18px, 3vw, 28px);
   background: var(--cardbg) padding-box,
               linear-gradient(color-mix(in srgb, var(--bg) 78%, transparent), color-mix(in srgb, var(--bg) 78%, transparent)) padding-box;
-  animation: wr 1.1s 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-
-.panel::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: 19px;
-  padding: 1px;
-  background: conic-gradient(from var(--a), transparent 0 55%, var(--acc) 78%, var(--acc2) 90%, transparent);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: spin 5s linear infinite;
-  pointer-events: none;
-  opacity: 0.7;
-}
-
-@keyframes spin {
-  to {
-    --a: 360deg;
-  }
+  animation: wr 0.48s 0.12s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 .panel label {
@@ -385,7 +359,7 @@ kbd {
   display: grid;
   place-items: center;
   margin-right: 0;
-  animation: wr 1.4s 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: wr 0.48s 0.1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 .stack {
@@ -1654,23 +1628,23 @@ button.pill:active {
 }
 
 .mb span {
-  width: 120px;
-  flex: none;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mb em {
   font-style: normal;
   color: var(--acc);
-  width: 40px;
+  flex: none;
+  font-size: 0.72rem;
   text-align: right;
 }
 
 .mb i {
-  flex: 1;
-  height: 8px;
-  border-radius: 9px;
-  background: var(--line);
-  overflow: hidden;
+  display: none;
 }
 
 .mb s {
@@ -1692,6 +1666,21 @@ button.pill:active {
   border-radius: 6px 6px 0 0;
   background: linear-gradient(var(--acc2), var(--acc));
   box-shadow: 0 16px 20px -10px color-mix(in srgb, var(--acc) 55%, transparent);
+}
+
+.compare-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 20px 0 4px;
+}
+
+.compare-categories span {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--mute);
+  font-size: 0.76rem;
 }
 
 .sk {
@@ -2603,7 +2592,7 @@ button.pill:active {
   .bento {
     grid-template-columns: 1fr;
   }
-  .t1, .t2, .t3, .t4 {
+  .t1, .t2, .t3, .t4, .t5, .t6 {
     grid-column: span 1;
   }
   .sheet {
@@ -2641,14 +2630,6 @@ button.pill:active {
   height: 8px;
   border-radius: 50%;
   background: #16a34a;
-  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.25);
-  animation: szPulse 2s infinite;
-}
-
-@keyframes szPulse {
-  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.5); }
-  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(22, 163, 74, 0); }
-  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
 }
 
 .sz-hero-match-link {
@@ -2673,10 +2654,6 @@ button.pill:active {
   box-shadow: 0 4px 12px rgba(27, 42, 74, 0.1);
 }
 
-.sz-hero-match-sparkle {
-  color: var(--acc, #947628);
-}
-
 .ex-link {
   font-size: 0.82rem;
   font-weight: 600;
@@ -2699,15 +2676,20 @@ button.pill:active {
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
-              border-color 0.25s,
-              box-shadow 0.25s;
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+              border-color 0.18s,
+              box-shadow 0.18s;
 }
 
 .tl--interactive:hover {
-  transform: translateY(-3px);
+  transform: translateY(-2px);
   border-color: color-mix(in srgb, var(--acc, #c4a44a) 60%, transparent);
   box-shadow: 0 16px 32px -8px rgba(27, 42, 74, 0.12);
+}
+
+.tl--interactive:focus-visible {
+  outline: 2px solid var(--acc, #c4a44a);
+  outline-offset: 3px;
 }
 
 .tl__header {
@@ -2788,9 +2770,50 @@ button.pill:active {
   grid-column: span 2;
 }
 
+.feature-count {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 18px 0;
+  color: var(--mute);
+  font-size: 0.86rem;
+}
+
+.feature-count strong {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  line-height: 1;
+}
+
+.hero-learning__empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  color: var(--mute);
+  font-size: 0.86rem;
+}
+
+.hero-learning__empty button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--cardbg);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hero-learning__empty button:focus-visible {
+  outline: 3px solid var(--acc);
+  outline-offset: 2px;
+}
+
 @media (max-width: 900px) {
   .t5 {
-    grid-column: span 4;
+    grid-column: span 2;
   }
 }
 

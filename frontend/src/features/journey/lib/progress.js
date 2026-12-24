@@ -325,6 +325,9 @@ export function candidateActions(doc, referenceIso = todayIso()) {
   }
 
   for (const entry of doc.timeline) {
+    // A completed or already-submitted milestone can remain in the past as part
+    // of the student's history. It should not continue to surface as an overdue
+    // action.
     if (entry.progress === 'submitted' || entry.progress === 'done') continue
     const status = personalDateStatus(entry.personalTarget, referenceIso)
     if (status.state === 'overdue') {

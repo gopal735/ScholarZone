@@ -1,12 +1,9 @@
 import { Suspense, useLayoutEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
-import { usePremiumPointer } from '../hooks/usePremiumPointer'
 import Navigation from './Navigation'
 
 export default function Layout() {
   const location = useLocation()
-
-  usePremiumPointer()
 
   useLayoutEffect(() => {
     if (!location.hash) window.scrollTo(0, 0)
@@ -14,8 +11,6 @@ export default function Layout() {
 
   return (
     <div className="app-shell">
-      <div className="p-glow" aria-hidden="true" />
-
       {/* Academic Sketches SVG Symbol Library */}
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
         <defs>

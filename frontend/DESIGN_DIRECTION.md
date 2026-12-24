@@ -2,6 +2,15 @@
 
 ## 1. Research Synthesis
 
+### Student-portal and accessibility evidence (reviewed 2026-12-24)
+
+- **Organize around the next student action.** Stanford's AXESS redesign made tasks, holds and important dates easier to find, and grouped pages around the work students came to do. The homepage toolkit therefore links directly to shortlist, application tracking, planning and comparison instead of hiding them in a generic features list. Source: [Base22, Stanford AXESS case study](https://base22.com/case-studies/student-and-faculty-portal).
+- **Make status and next steps legible.** Research for the UTS student-portal concept found that students struggled to understand application status and identify their next action. Its dashboard concept put application progress, correspondence and relevant services up front. ScholarZone should show real catalogue status, deadlines and progress where the API provides them, and a clear unavailable state when it does not. Source: [Che Simpson, UTS portal concept](https://chesimpson.design/portfolio/uts-portal/).
+- **Keep controls usable across input methods.** WCAG 2.2 requires visible keyboard focus and defines a 24 by 24 CSS pixel minimum target size at AA, subject to listed exceptions. Interactive cards must have a visible focus ring and a full-card link; inline recovery controls need a clear focus state. Source: [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/).
+- **Respect reduced motion.** W3C documents `prefers-reduced-motion` as a way to prevent interaction animation that can distract or cause nausea. Public page movement should signal state and stop when users request reduced motion. Source: [W3C Technique SCR40](https://www.w3.org/WAI/WCAG22/Techniques/client-side-script/SCR40).
+- **Treat trust, support and clarity as core student experience.** The 2026 EDUCAUSE report covers student perspectives on AI, workforce preparation, course experiences and student support, amid changing technology needs and increased privacy and security threats. ScholarZone should explain where scholarship facts come from, keep account and application actions understandable, and use the assistant as an optional aid rather than making it the interface's center. Source: [EDUCAUSE 2026 Students and Technology Report](https://library.educause.edu/resources/2026/3/2026-educause-students-and-technology-report-steady-through-change).
+- **Do not invent evidence.** Counts, scholarship names, countries, dates and funding statements shown as catalogue facts must come from the live API. If the API fails, show a retry or unavailable state rather than a sample record or fabricated metric. Educational explainers may remain editorial and must be labelled as general guidance.
+
 ### Current 2026 SaaS Patterns Observed
 - **Product-first heroes**: Real UI screenshots above the fold, not illustrations or abstract artwork
 - **Typography-led design**: Single display family, tight scale, weight as hierarchy, negative letter-spacing on headlines
@@ -11,8 +20,7 @@
 - **Interaction completeness**: Every element has default, hover, focus, active, disabled, loading, empty, error states
 - **Engineer-voice copy**: Short, direct, outcome-oriented. Sentence-case headings. No hedge words.
 - **Motion as feedback**: 120–180ms micro-transitions, 250ms smooth reveals. Motion signals state, never decorates.
-- **Command palette**: Cmd/Ctrl+K is table stakes for power users in 2026 (Linear, Notion, Stripe docs)
-- **Sidebar navigation**: Default for products with 6+ sections. Top bar reserved for 3–6 primary areas or content-first products
+- **Navigation follows the student journey**: Keep high-frequency destinations visible, give the rest a clear home, and avoid adding command palettes or sidebars just because other products use them
 - **Strategic minimalism**: Every element must earn its place. Remove before decorating.
 
 ### Reference Brands Studied

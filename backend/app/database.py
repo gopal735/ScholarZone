@@ -62,6 +62,9 @@ def engine_for(database_url: str) -> Engine:
     if database_url.startswith("postgresql"):
         connect_args["connect_timeout"] = 10
         database_url = _enforce_ssl_policy(database_url, get_settings().environment)
+        root_cert = _system_root_cert(database_url, get_settings().environment)
+        if root_cert:
+            connect_args["sslrootcert"] = root_cert
     engine_kwargs: dict = {"connect_args": connect_args, "pool_pre_ping": True}
     if database_url.startswith("postgresql"):
         engine_kwargs["pool_timeout"] = 10
@@ -82,17 +85,51 @@ def _enforce_ssl_policy(database_url, environment):
     lower = database_url.lower()
     if lower.count("sslmode=") > 1:
         raise RuntimeError("SAFETY VIOLATION: multiple sslmode parameters in database URL.")
-    if "sslmode=" not in lower:
-        default_mode = "require" if is_test else "verify-full"
-        database_url += ("&" if "?" in database_url else "?") + "sslmode=" + default_mode
+    if is_test:
+        if "sslmode=" not in lower:
+            database_url += ("&" if "?" in database_url else "?") + "sslmode=require"
         return database_url
-    if not is_test:
-        import re as _re
+
+    import re as _re
+    if "sslmode=" not in lower:
+        database_url += ("&" if "?" in database_url else "?") + "sslmode=verify-full"
+        lower = database_url.lower()
+    else:
         m = _re.search(r"sslmode=([^&]+)", lower)
         mode = (m.group(1) if m else "").strip()
         if mode in ("require", "disable", "prefer", "allow"):
-            raise RuntimeError("SAFETY VIOLATION: production database sslmode must be verify-full or verify-ca, got: " + mode)
+            # Provider URLs often request encryption without verifying the
+            # server identity. Upgrade them to strict hostname verification.
+            database_url = _re.sub(
+                r"(?i)([?&]sslmode=)[^&]*",
+                r"\1verify-full",
+                database_url,
+                count=1,
+            )
+        elif mode not in ("verify-full", "verify-ca"):
+            raise RuntimeError("SAFETY VIOLATION: unsupported production database sslmode: " + mode)
+
     return database_url
+
+
+def _system_root_cert(database_url, environment):
+    """Use a maintained CA bundle when production URLs omit sslrootcert.
+
+    Serverless runtimes can lack libpq's default ~/.postgresql/root.crt and
+    may not ship a complete OpenSSL system store. certifi provides a maintained
+    public CA bundle. Explicit URL settings remain authoritative.
+    """
+    if not database_url.startswith("postgresql"):
+        return None
+    if (environment or "").strip().lower() == "test":
+        return None
+    lower = database_url.lower()
+    if lower.count("sslrootcert=") > 1:
+        raise RuntimeError("SAFETY VIOLATION: multiple sslrootcert parameters in database URL.")
+    if "sslrootcert=" in lower:
+        return None
+    import certifi
+    return certifi.where()
 
 
 def _create_migration_engine(database_url: str) -> Engine:
@@ -115,6 +152,9 @@ def _create_migration_engine(database_url: str) -> Engine:
         # For PostgreSQL, use the standard engine configuration
         connect_args = {"connect_timeout": 10}
         database_url = _enforce_ssl_policy(database_url, get_settings().environment)
+        root_cert = _system_root_cert(database_url, get_settings().environment)
+        if root_cert:
+            connect_args["sslrootcert"] = root_cert
         engine_kwargs: dict = {"connect_args": connect_args, "pool_pre_ping": True, "pool_timeout": 10}
         return create_engine(database_url, **engine_kwargs)
     

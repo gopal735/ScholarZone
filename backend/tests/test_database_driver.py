@@ -7,6 +7,7 @@ and that SQLite behavior is preserved.
 import os
 from unittest.mock import MagicMock, patch
 
+import certifi
 import pytest
 
 from app.core.config import get_settings
@@ -33,8 +34,12 @@ def test_postgresql_url_rewritten_to_psycopg():
             get_engine()
             # Verify create_engine was called with rewritten URL
             args, kwargs = mock_create.call_args
-            assert args[0] == "postgresql+psycopg://user:pass@localhost:5432/testdb?sslmode=verify-full", \
+            assert args[0] == (
+                "postgresql+psycopg://user:pass@localhost:5432/testdb?"
+                "sslmode=verify-full"
+            ), \
                 f"Expected postgresql+psycopg:// but got {args[0]}"
+            assert kwargs["connect_args"]["sslrootcert"] == certifi.where()
 
     _reset_engine_cache()
 
@@ -56,6 +61,7 @@ def test_postgresql_already_has_psycopg_driver():
             assert args[0] == original + "?sslmode=verify-full", (
         f"Driver must not be rewritten, but sslmode should be added: {args[0]}"
     )
+            assert kwargs["connect_args"]["sslrootcert"] == certifi.where()
 
     _reset_engine_cache()
 
@@ -94,11 +100,60 @@ def test_postgresql_sslmode_preserved():
         with patch("app.database.create_engine", return_value=mock_engine) as mock_create:
             get_engine()
             args, kwargs = mock_create.call_args
-            expected = "postgresql+psycopg://user:pass@host.neon.tech/dbname?sslmode=verify-full"
+            expected = (
+                "postgresql+psycopg://user:pass@host.neon.tech/dbname?"
+                "sslmode=verify-full"
+            )
             assert args[0] == expected, (
                 f"Explicit sslmode must be preserved exactly once: {args[0]}"
             )
             assert args[0].count("sslmode=") == 1, args[0]
+            assert kwargs["connect_args"]["sslrootcert"] == certifi.where()
+
+    _reset_engine_cache()
+
+
+def test_production_require_sslmode_is_upgraded_to_verify_full():
+    """Common provider URLs keep certificate verification in production."""
+    _reset_engine_cache()
+    original = "postgresql://user:pass@host.neon.tech/dbname?sslmode=require&connect_timeout=10"
+    mock_engine = MagicMock()
+
+    with patch.dict(os.environ, {
+        "SCHOLARZONE_ENVIRONMENT": "production",
+        "SCHOLARZONE_DATABASE_URL": original,
+    }):
+        from app.database import get_engine
+        with patch("app.database.create_engine", return_value=mock_engine) as mock_create:
+            get_engine()
+            args, _kwargs = mock_create.call_args
+            assert args[0] == (
+                "postgresql+psycopg://user:pass@host.neon.tech/dbname?"
+                "sslmode=verify-full&connect_timeout=10"
+            )
+            assert _kwargs["connect_args"]["sslrootcert"] == certifi.where()
+
+    _reset_engine_cache()
+
+
+def test_production_explicit_root_certificate_is_preserved():
+    _reset_engine_cache()
+    original = "postgresql://user:pass@host.neon.tech/dbname?sslmode=verify-full&sslrootcert=/tmp/ca.pem"
+    mock_engine = MagicMock()
+
+    with patch.dict(os.environ, {
+        "SCHOLARZONE_ENVIRONMENT": "production",
+        "SCHOLARZONE_DATABASE_URL": original,
+    }):
+        from app.database import get_engine
+        with patch("app.database.create_engine", return_value=mock_engine) as mock_create:
+            get_engine()
+            args, _kwargs = mock_create.call_args
+            assert args[0] == (
+                "postgresql+psycopg://user:pass@host.neon.tech/dbname?"
+                "sslmode=verify-full&sslrootcert=/tmp/ca.pem"
+            )
+            assert "sslrootcert" not in _kwargs["connect_args"]
 
     _reset_engine_cache()
 
