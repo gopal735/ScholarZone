@@ -1,4 +1,4 @@
-"""Private outreach and drafting on current master.
+﻿"""Private outreach and drafting on current master.
 
 Identity is entirely master's. These tests register real accounts through
 ``/auth/register`` and rely on ``app.dependencies.require_user`` to resolve them,
@@ -126,6 +126,8 @@ def client(db):
         official_email_verified=True,
         research_areas=["Machine Learning"],
         last_verified_at=datetime.now(timezone.utc),
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     db.add(professor)
     db.commit()
@@ -799,6 +801,8 @@ def _seed_hidden_scholarship(
         official_email_verified=True,
         research_areas=["Machine Learning"],
         last_verified_at=datetime.now(timezone.utc),
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     db.add(professor)
     db.commit()
@@ -1056,6 +1060,8 @@ def test_sqlite_foreign_key_enforcement_accepts_a_resolved_built_in_template():
         department_name="CS", official_profile_url="https://fk.edu/people/fk",
         official_email="fk@fk.edu", official_email_verified=True,
         research_areas=["ML"], last_verified_at=datetime.now(timezone.utc),
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     session.add(professor)
     session.commit()
@@ -1140,6 +1146,8 @@ def test_concurrent_conditional_update_allows_exactly_one_writer():
         department_name="CS", official_profile_url="https://conc.edu/people/conc",
         official_email="conc@conc.edu", official_email_verified=True,
         research_areas=["ML"], last_verified_at=datetime.now(timezone.utc),
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     session.add(professor)
     session.commit()
@@ -1236,6 +1244,8 @@ def test_selecting_built_ins_by_negative_id_stores_the_matching_template_key(cli
         official_email_verified=True,
         research_areas=["ML"],
         last_verified_at=datetime.now(timezone.utc),
+
+        entity_type="REAL_PERSON_FACULTY",
     )
     db.add(professor2)
     db.commit()
@@ -1411,6 +1421,8 @@ def test_draft_without_research_areas_omits_the_clause():
         institution_name="Test University",
         official_profile_url="https://uni1.edu/people/no-areas",
         research_areas=[],
+
+        entity_type="REAL_PERSON_FACULTY",
     )
 
     result = build_draft(
@@ -1438,6 +1450,8 @@ def test_draft_is_bounded_in_length():
         institution_name="Test University",
         official_profile_url="https://uni1.edu/people/long",
         research_areas=["Area " + str(index) for index in range(50)],
+
+        entity_type="REAL_PERSON_FACULTY",
     )
 
     result = build_draft(
@@ -1647,3 +1661,4 @@ def test_draft_is_rate_limited(client):
     ]
 
     assert 429 in statuses
+
