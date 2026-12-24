@@ -52,6 +52,9 @@ def get_engine() -> Engine:
     if database_url.startswith("postgresql"):
         connect_args["connect_timeout"] = 10
         database_url = _enforce_ssl_policy(database_url, get_settings().environment)
+        root_cert = _system_root_cert(database_url, get_settings().environment)
+        if root_cert:
+            connect_args["sslrootcert"] = root_cert
     engine_kwargs: dict = {"connect_args": connect_args, "pool_pre_ping": True}
     if database_url.startswith("postgresql"):
         engine_kwargs["pool_timeout"] = 10
@@ -89,15 +92,27 @@ def _enforce_ssl_policy(database_url, environment):
         elif mode not in ("verify-full", "verify-ca"):
             raise RuntimeError("SAFETY VIOLATION: unsupported production database sslmode: " + mode)
 
-    # Serverless runtimes do not always have libpq's default ~/.postgresql/
-    # root.crt. Use OpenSSL's trusted system CA bundle while keeping
-    # verify-full hostname validation. Preserve an explicitly supplied CA.
+    return database_url
+
+
+def _system_root_cert(database_url, environment):
+    """Use a maintained CA bundle when production URLs omit sslrootcert.
+
+    Serverless runtimes can lack libpq's default ~/.postgresql/root.crt and
+    may not ship a complete OpenSSL system store. certifi provides a maintained
+    public CA bundle. Explicit URL settings remain authoritative.
+    """
+    if not database_url.startswith("postgresql"):
+        return None
+    if (environment or "").strip().lower() == "test":
+        return None
     lower = database_url.lower()
     if lower.count("sslrootcert=") > 1:
         raise RuntimeError("SAFETY VIOLATION: multiple sslrootcert parameters in database URL.")
-    if "sslrootcert=" not in lower:
-        database_url += ("&" if "?" in database_url else "?") + "sslrootcert=system"
-    return database_url
+    if "sslrootcert=" in lower:
+        return None
+    import certifi
+    return certifi.where()
 
 
 def _create_migration_engine(database_url: str) -> Engine:
@@ -120,6 +135,9 @@ def _create_migration_engine(database_url: str) -> Engine:
         # For PostgreSQL, use the standard engine configuration
         connect_args = {"connect_timeout": 10}
         database_url = _enforce_ssl_policy(database_url, get_settings().environment)
+        root_cert = _system_root_cert(database_url, get_settings().environment)
+        if root_cert:
+            connect_args["sslrootcert"] = root_cert
         engine_kwargs: dict = {"connect_args": connect_args, "pool_pre_ping": True, "pool_timeout": 10}
         return create_engine(database_url, **engine_kwargs)
     
