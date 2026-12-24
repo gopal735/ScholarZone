@@ -448,6 +448,15 @@
   line-height: 1.5;
 }
 
+.desktop-nav a:focus-visible,
+.nav-controls button:focus-visible,
+.nav-controls a:focus-visible,
+.sz-mobile-drawer a:focus-visible,
+.sz-mobile-drawer button:focus-visible {
+  outline: 2px solid var(--acc, #c4a44a);
+  outline-offset: 3px;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1040px) {
   .desktop-nav a {

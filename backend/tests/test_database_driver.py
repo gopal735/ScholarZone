@@ -103,6 +103,28 @@ def test_postgresql_sslmode_preserved():
     _reset_engine_cache()
 
 
+def test_production_require_sslmode_is_upgraded_to_verify_full():
+    """Common provider URLs keep certificate verification in production."""
+    _reset_engine_cache()
+    original = "postgresql://user:pass@host.neon.tech/dbname?sslmode=require&connect_timeout=10"
+    mock_engine = MagicMock()
+
+    with patch.dict(os.environ, {
+        "SCHOLARZONE_ENVIRONMENT": "production",
+        "SCHOLARZONE_DATABASE_URL": original,
+    }):
+        from app.database import get_engine
+        with patch("app.database.create_engine", return_value=mock_engine) as mock_create:
+            get_engine()
+            args, _kwargs = mock_create.call_args
+            assert args[0] == (
+                "postgresql+psycopg://user:pass@host.neon.tech/dbname?"
+                "sslmode=verify-full&connect_timeout=10"
+            )
+
+    _reset_engine_cache()
+
+
 def test_production_sqlite_rejected():
     """Production with SQLite URL should still raise RuntimeError."""
     _reset_engine_cache()

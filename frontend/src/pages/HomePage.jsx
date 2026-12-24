@@ -600,7 +600,7 @@ export default function HomePage() {
 
 
 
-  // Combine flagship scholarships with directory for maximum data richness
+  // Keep homepage scholarship records grounded in the live directory response.
 
   const allScholarships = useMemo(() => {
 
@@ -616,19 +616,19 @@ export default function HomePage() {
 
         country: s.country,
 
-        degree: s.degree || "Master's, PhD",
+        degree: s.degree || null,
 
-        funding: s.funding || (s.fully_funded ? 'Fully Funded' : 'Partial'),
+        funding: s.funding || (s.fully_funded ? 'Fully Funded' : 'Funding not specified'),
 
-        levels: s.degree ? [s.degree] : ["Master's"],
+        levels: s.degree ? [s.degree] : [],
 
         isFull: s.funding === 'Fully Funded' || !!s.fully_funded,
 
-        coverage: s.description || s.benefits || `Study opportunity in ${s.country}. Check official website for detailed eligibility.`,
+        coverage: s.description || s.benefits || '',
 
         officialUrl: s.official_source_url || s.application_link,
 
-        provider: s.provider || `${s.country} Education Board`,
+        provider: s.provider || 'Provider not listed',
 
         verified: s.verification_status === 'active',
 
@@ -960,7 +960,7 @@ export default function HomePage() {
 
               <p className="eb">
 
-                <b>01</b>Scholarship finder for Bangladesh
+                <b>01</b>Global scholarship directory
 
               </p>
 
@@ -983,7 +983,7 @@ export default function HomePage() {
 
               <p className="lead">
 
-                Write your goal in one sentence. ScholarZone checks it against the catalogue and shows what fits.
+                Find verified funding, understand the requirements, and move from shortlist to application with one clear plan.
 
               </p>
 
@@ -1011,9 +1011,7 @@ export default function HomePage() {
 
                 <Link to="/match" className="sz-hero-match-link">
 
-                  <span>Match with GPA & IELTS</span>
-
-                  <span className="sz-hero-match-sparkle">✨ Try Smart Match</span>
+                  <span>Check your eligibility with GPA and IELTS</span>
 
                 </Link>
 
@@ -1799,7 +1797,7 @@ export default function HomePage() {
 
 
 
-                              <p className="cv">{s.coverage}</p>
+                              {s.coverage && <p className="cv">{s.coverage}</p>}
 
 
 
@@ -2095,7 +2093,7 @@ export default function HomePage() {
 
 
 
-                            <p className="cv">{s.coverage}</p>
+                            {s.coverage && <p className="cv">{s.coverage}</p>}
 
 
 
@@ -2236,7 +2234,7 @@ export default function HomePage() {
 
           <p className="hint" style={{ maxWidth: '75ch', marginTop: '24px' }}>
 
-            Showing a curated selection of international programmes. Verified records are marked; editorial examples are noted. Always confirm specific degree prerequisites, deadlines and attested documents on each official page.
+            These listings come from the live scholarship catalogue. Confirm degree prerequisites, deadlines and document requirements on each awarding body’s official page.
 
           </p>
 
@@ -2272,51 +2270,33 @@ export default function HomePage() {
 
                 <h3>Smart Eligibility Matcher</h3>
 
-                <span className="tl__tag">Live 2.0</span>
+                <span className="tl__tag">Profile based</span>
 
               </div>
 
-              <p>Programmes ranked by your GPA, IELTS score, citizenship and target degree.</p>
+              <p>Use your GPA, English score, citizenship and target degree to check programmes from the live directory.</p>
 
-              <div className="mb">
-
-                <span>Chevening</span>
-
-                <i><s style={{ width: '100%' }} /></i>
-
-                <em>3/3</em>
-
-              </div>
-
-              <div className="mb">
-
-                <span>Erasmus Mundus</span>
-
-                <i><s style={{ width: '100%' }} /></i>
-
-                <em>3/3</em>
-
-              </div>
-
-              <div className="mb">
-
-                <span>DAAD Germany</span>
-
-                <i><s style={{ width: '85%' }} /></i>
-
-                <em>Fit</em>
-
-              </div>
-
-              <div className="mb">
-
-                <span>MEXT Japan</span>
-
-                <i><s style={{ width: '75%' }} /></i>
-
-                <em>Fit</em>
-
-              </div>
+              {directoryScholarships.slice(0, 4).map((scholarship) => {
+                const lifecycle = classifyLifecycle(scholarship)
+                return (
+                  <div className="mb" key={scholarship.id}>
+                    <span title={scholarship.title}>{scholarship.title}</span>
+                    <em>{lifecycle.label}</em>
+                  </div>
+                )
+              })}
+              {isDirectoryLoading && directoryScholarships.length === 0 && (
+                <p className="hero-learning__empty" role="status">Loading live catalogue…</p>
+              )}
+              {directoryError && directoryScholarships.length === 0 && (
+                <div className="hero-learning__empty" role="status">
+                  <span>Live catalogue unavailable.</span>
+                  <button type="button" onClick={retryDirectory}>Try again</button>
+                </div>
+              )}
+              {!isDirectoryLoading && !directoryError && directoryScholarships.length === 0 && (
+                <p className="hero-learning__empty">No current records are available.</p>
+              )}
 
               <span className="tl__action-btn">Calculate My Eligibility &rarr;</span>
 
@@ -2336,14 +2316,8 @@ export default function HomePage() {
 
               <p>Compare tuition coverage, living stipends, airfare and deadlines side by side.</p>
 
-              <div className="cols">
-
-                <s style={{ height: '100%' }} />
-
-                <s style={{ height: '75%' }} />
-
-                <s style={{ height: '48%' }} />
-
+              <div className="compare-categories" aria-label="Comparison criteria">
+                <span>Funding</span><span>Living costs</span><span>Eligibility</span><span>Deadline</span>
               </div>
 
               <span className="tl__action-btn">Open Compare Table &rarr;</span>
@@ -2392,11 +2366,11 @@ export default function HomePage() {
 
               <div className="kb">
 
-                <span>Saved &middot; {savedCount}</span>
+                <span>Shortlisted &middot; {savedCount}</span>
 
-                <span>Writing &middot; 2</span>
+                <span>Documents</span>
 
-                <span className="g">Submitted &middot; 1</span>
+                <span className="g">Deadlines</span>
 
               </div>
 
@@ -2416,24 +2390,43 @@ export default function HomePage() {
 
               </div>
 
-              <p>Compare average monthly living costs, tuition rules, and post-study work visas across 20+ countries.</p>
+              <p>Explore destinations represented in the scholarship catalogue, then review local study guidance.</p>
 
               <div className="tl__dest-chips">
 
-                <span>🇯🇵 Japan &middot; &yen;144k/mo</span>
-
-                <span>🇩🇪 Germany &middot; &euro;934/mo</span>
-
-                <span>🇬🇧 UK &middot; 2yr Visa</span>
-
-                <span>🇺🇸 USA &middot; OPT</span>
-
-                <span>🇦🇺 Australia &middot; CLE</span>
+                {[...new Set(allScholarships.map((scholarship) => scholarship.country).filter(Boolean))].slice(0, 5).map((country) => (
+                  <span key={country}>{country}</span>
+                ))}
 
               </div>
 
               <span className="tl__action-btn">Explore Destinations &rarr;</span>
 
+            </Link>
+
+            <Link to="/saved" className="tl t6 tl--interactive">
+              <div className="tl__header"><h3>Your shortlist</h3><span className="tl__tag">Saved opportunities</span></div>
+              <p>Keep the awards you are considering together and return to their official requirements.</p>
+              <div className="feature-count"><strong>{savedCount}</strong><span>saved in your plan</span></div>
+              <span className="tl__action-btn">Review shortlist &rarr;</span>
+            </Link>
+
+            <Link to="/study-planner" className="tl t6 tl--interactive">
+              <div className="tl__header"><h3>Study planner</h3><span className="tl__tag">Keep momentum</span></div>
+              <p>Turn your application into manageable steps, from preparing documents to the final submission.</p>
+              <span className="tl__action-btn">Open study planner &rarr;</span>
+            </Link>
+
+            <Link to="/dashboard" className="tl t6 tl--interactive">
+              <div className="tl__header"><h3>Student dashboard</h3><span className="tl__tag">Your progress</span></div>
+              <p>Return to your personal workspace for tracked applications, saved awards and next steps.</p>
+              <span className="tl__action-btn">Go to dashboard &rarr;</span>
+            </Link>
+
+            <Link to="/scholarships/italy-dsu" className="tl t6 tl--interactive">
+              <div className="tl__header"><h3>Italy DSU guide</h3><span className="tl__tag">Country specific</span></div>
+              <p>Learn how regional DSU support works and what to prepare before applying in Italy.</p>
+              <span className="tl__action-btn">Read the Italy guide &rarr;</span>
             </Link>
 
           </div>
@@ -3160,7 +3153,7 @@ export default function HomePage() {
 
               <Link className="btn" to="/match">
 
-                Find My Matches ✨
+                Find my matches
 
               </Link>
 
@@ -3300,7 +3293,7 @@ export default function HomePage() {
 
 
 
-          <p className="sm">{selectedSheetItem.coverage}</p>
+          {selectedSheetItem.coverage && <p className="sm">{selectedSheetItem.coverage}</p>}
 
 
 
