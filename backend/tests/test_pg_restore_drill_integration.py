@@ -59,7 +59,14 @@ def _run_script(args: list[str], env: dict[str, str]) -> subprocess.CompletedPro
 
 
 def _seed_source(url: str) -> None:
-    _psql(url, "CREATE TABLE scholarships (id serial PRIMARY KEY, title text NOT NULL, country text NOT NULL)")
+    _psql(
+        url,
+        "CREATE TABLE scholarships ("
+        "id serial PRIMARY KEY, title text NOT NULL, country text NOT NULL, "
+        "status text NOT NULL DEFAULT 'open', "
+        "is_archived boolean NOT NULL DEFAULT false, "
+        "verification_status text NOT NULL DEFAULT 'verified')",
+    )
     _psql(url, "CREATE TABLE scholarship_verification_history (id serial PRIMARY KEY, scholarship_id integer NOT NULL, note text NOT NULL)")
     _psql(url, "CREATE TABLE scholarship_reviews (id serial PRIMARY KEY, scholarship_id integer NOT NULL, rating integer NOT NULL)")
     _psql(url, "INSERT INTO scholarships (title,country) VALUES ('A','X'),('B','Y'),('C','Z')")
