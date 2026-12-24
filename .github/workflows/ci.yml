@@ -12,6 +12,8 @@ name: ScholarZone CI
     - master
     - fix/deep-scholarship-data-and-card-restoration
     - fix/production-expired-cycle-purge
+    - release/v17-final-production-readiness
+  workflow_dispatch:
 defaults:
   run:
     shell: bash
