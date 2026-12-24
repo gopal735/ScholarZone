@@ -162,7 +162,10 @@ class TestInsertItalyStrict:
         _init_db()
         _seed_master_baseline()
 
-        exit_code = main(dry_run=True)
+        # The checked-in research sample had active deadlines in December 2026.
+        # Freeze the lifecycle clock so this dry-run safety test stays stable
+        # after those real deadlines pass.
+        exit_code = main(dry_run=True, now=datetime(2026, 11, 1, tzinfo=timezone.utc))
         assert exit_code == 0
 
         from app.database import get_session_factory

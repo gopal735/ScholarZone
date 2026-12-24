@@ -74,7 +74,18 @@ def _enforce_ssl_policy(database_url, environment):
         m = _re.search(r"sslmode=([^&]+)", lower)
         mode = (m.group(1) if m else "").strip()
         if mode in ("require", "disable", "prefer", "allow"):
-            raise RuntimeError("SAFETY VIOLATION: production database sslmode must be verify-full or verify-ca, got: " + mode)
+            # Connection strings from managed Postgres providers commonly use
+            # sslmode=require. Keep production certificate verification strict
+            # by upgrading that setting to verify-full instead of allowing the
+            # weak mode or failing every API request during startup.
+            database_url = _re.sub(
+                r"(?i)([?&]sslmode=)[^&]*",
+                r"\1verify-full",
+                database_url,
+                count=1,
+            )
+        elif mode not in ("verify-full", "verify-ca"):
+            raise RuntimeError("SAFETY VIOLATION: unsupported production database sslmode: " + mode)
     return database_url
 
 
