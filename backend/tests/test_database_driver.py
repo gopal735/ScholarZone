@@ -33,7 +33,10 @@ def test_postgresql_url_rewritten_to_psycopg():
             get_engine()
             # Verify create_engine was called with rewritten URL
             args, kwargs = mock_create.call_args
-            assert args[0] == "postgresql+psycopg://user:pass@localhost:5432/testdb?sslmode=verify-full", \
+            assert args[0] == (
+                "postgresql+psycopg://user:pass@localhost:5432/testdb?"
+                "sslmode=verify-full&sslrootcert=system"
+            ), \
                 f"Expected postgresql+psycopg:// but got {args[0]}"
 
     _reset_engine_cache()
@@ -53,7 +56,7 @@ def test_postgresql_already_has_psycopg_driver():
         with patch("app.database.create_engine", return_value=mock_engine) as mock_create:
             get_engine()
             args, kwargs = mock_create.call_args
-            assert args[0] == original + "?sslmode=verify-full", (
+            assert args[0] == original + "?sslmode=verify-full&sslrootcert=system", (
         f"Driver must not be rewritten, but sslmode should be added: {args[0]}"
     )
 
@@ -94,7 +97,10 @@ def test_postgresql_sslmode_preserved():
         with patch("app.database.create_engine", return_value=mock_engine) as mock_create:
             get_engine()
             args, kwargs = mock_create.call_args
-            expected = "postgresql+psycopg://user:pass@host.neon.tech/dbname?sslmode=verify-full"
+            expected = (
+                "postgresql+psycopg://user:pass@host.neon.tech/dbname?"
+                "sslmode=verify-full&sslrootcert=system"
+            )
             assert args[0] == expected, (
                 f"Explicit sslmode must be preserved exactly once: {args[0]}"
             )
@@ -119,7 +125,28 @@ def test_production_require_sslmode_is_upgraded_to_verify_full():
             args, _kwargs = mock_create.call_args
             assert args[0] == (
                 "postgresql+psycopg://user:pass@host.neon.tech/dbname?"
-                "sslmode=verify-full&connect_timeout=10"
+                "sslmode=verify-full&connect_timeout=10&sslrootcert=system"
+            )
+
+    _reset_engine_cache()
+
+
+def test_production_explicit_root_certificate_is_preserved():
+    _reset_engine_cache()
+    original = "postgresql://user:pass@host.neon.tech/dbname?sslmode=verify-full&sslrootcert=/tmp/ca.pem"
+    mock_engine = MagicMock()
+
+    with patch.dict(os.environ, {
+        "SCHOLARZONE_ENVIRONMENT": "production",
+        "SCHOLARZONE_DATABASE_URL": original,
+    }):
+        from app.database import get_engine
+        with patch("app.database.create_engine", return_value=mock_engine) as mock_create:
+            get_engine()
+            args, _kwargs = mock_create.call_args
+            assert args[0] == (
+                "postgresql+psycopg://user:pass@host.neon.tech/dbname?"
+                "sslmode=verify-full&sslrootcert=/tmp/ca.pem"
             )
 
     _reset_engine_cache()

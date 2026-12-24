@@ -65,19 +65,21 @@ def _enforce_ssl_policy(database_url, environment):
     lower = database_url.lower()
     if lower.count("sslmode=") > 1:
         raise RuntimeError("SAFETY VIOLATION: multiple sslmode parameters in database URL.")
-    if "sslmode=" not in lower:
-        default_mode = "require" if is_test else "verify-full"
-        database_url += ("&" if "?" in database_url else "?") + "sslmode=" + default_mode
+    if is_test:
+        if "sslmode=" not in lower:
+            database_url += ("&" if "?" in database_url else "?") + "sslmode=require"
         return database_url
-    if not is_test:
-        import re as _re
+
+    import re as _re
+    if "sslmode=" not in lower:
+        database_url += ("&" if "?" in database_url else "?") + "sslmode=verify-full"
+        lower = database_url.lower()
+    else:
         m = _re.search(r"sslmode=([^&]+)", lower)
         mode = (m.group(1) if m else "").strip()
         if mode in ("require", "disable", "prefer", "allow"):
-            # Connection strings from managed Postgres providers commonly use
-            # sslmode=require. Keep production certificate verification strict
-            # by upgrading that setting to verify-full instead of allowing the
-            # weak mode or failing every API request during startup.
+            # Provider URLs often request encryption without verifying the
+            # server identity. Upgrade them to strict hostname verification.
             database_url = _re.sub(
                 r"(?i)([?&]sslmode=)[^&]*",
                 r"\1verify-full",
@@ -86,6 +88,15 @@ def _enforce_ssl_policy(database_url, environment):
             )
         elif mode not in ("verify-full", "verify-ca"):
             raise RuntimeError("SAFETY VIOLATION: unsupported production database sslmode: " + mode)
+
+    # Serverless runtimes do not always have libpq's default ~/.postgresql/
+    # root.crt. Use OpenSSL's trusted system CA bundle while keeping
+    # verify-full hostname validation. Preserve an explicitly supplied CA.
+    lower = database_url.lower()
+    if lower.count("sslrootcert=") > 1:
+        raise RuntimeError("SAFETY VIOLATION: multiple sslrootcert parameters in database URL.")
+    if "sslrootcert=" not in lower:
+        database_url += ("&" if "?" in database_url else "?") + "sslrootcert=system"
     return database_url
 
 
