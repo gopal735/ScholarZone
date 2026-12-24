@@ -61,8 +61,10 @@ def _run_script(args: list[str], env: dict[str, str]) -> subprocess.CompletedPro
 def _seed_source(url: str) -> None:
     _psql(url, "CREATE TABLE scholarships (id serial PRIMARY KEY, title text NOT NULL, country text NOT NULL)")
     _psql(url, "CREATE TABLE scholarship_verification_history (id serial PRIMARY KEY, scholarship_id integer NOT NULL, note text NOT NULL)")
+    _psql(url, "CREATE TABLE scholarship_reviews (id serial PRIMARY KEY, scholarship_id integer NOT NULL, rating integer NOT NULL)")
     _psql(url, "INSERT INTO scholarships (title,country) VALUES ('A','X'),('B','Y'),('C','Z')")
     _psql(url, "INSERT INTO scholarship_verification_history (scholarship_id,note) VALUES (1,'created'),(2,'created'),(3,'created')")
+    _psql(url, "INSERT INTO scholarship_reviews (scholarship_id,rating) VALUES (1,5),(2,4)")
 
 
 @pytest.mark.integration
@@ -146,7 +148,9 @@ def test_disposable_pg_restore_drill_backup_restore_round_trip(tmp_path):
         result = json.loads(restore.stdout)
         assert result["row_counts"]["scholarships"] == 3
         assert result["row_counts"]["scholarship_verification_history"] == 3
+        assert result["row_counts"]["scholarship_reviews"] == 2
         assert _psql(restore_url, "SELECT COUNT(*) FROM scholarships").stdout.strip() == "3"
+        assert _psql(restore_url, "SELECT COUNT(*) FROM scholarship_reviews").stdout.strip() == "2"
 
         # negative: wrong passphrase
         wrong = dict(env)
