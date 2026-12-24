@@ -75,10 +75,6 @@ export function JourneyProvider({ children }) {
   /** Always holds the latest state reference to prevent persisting stale closures. */
   const latestStateRef = useRef(state)
 
-  useLayoutEffect(() => {
-    latestStateRef.current = state
-  }, [state])
-
   /** Tracks unpersisted edits that must be flushed on unmount/pagehide. */
   const isDirtyRef = useRef(false)
 
@@ -100,6 +96,22 @@ export function JourneyProvider({ children }) {
    * Cleared when a user edit occurs.
    */
   const resetOccurredRef = useRef(false)
+
+  useLayoutEffect(() => {
+    latestStateRef.current = state
+    // Mark a user edit dirty during the commit, before passive effects run.
+    // If the student leaves the route in that window, the unmount cleanup can
+    // still synchronously save the newly committed state.
+    const origin = pendingOriginRef.current
+    if (
+      state !== bootstrap.state &&
+      origin !== StateOrigin.HYDRATE &&
+      origin !== StateOrigin.RESET
+    ) {
+      isDirtyRef.current = true
+      resetOccurredRef.current = false
+    }
+  }, [state, bootstrap.state])
 
   /**
    * Synchronously persists a document to storage and updates state/ref metadata.
