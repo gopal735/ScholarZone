@@ -184,9 +184,24 @@ def test_outreach_detached_history_multiple_nulls_allowed_sqlite(tmp_path):
 
         # But a non-NULL duplicate should fail
         from sqlalchemy.exc import IntegrityError
+        from app.models import Scholarship
 
         # First, create an active record with a scholarship
         active_scholarship_id = 99999
+        session.add(
+            Scholarship(
+                id=active_scholarship_id,
+                title="Active scholarship",
+                country="Testland",
+                degree="PhD",
+                funding="Full",
+                deadline_precision="month",
+                status="open",
+                verification_status="active",
+                is_verified=True,
+            )
+        )
+        session.commit()
         rec_active = ProfessorOutreachRecord(
             user_id=user.id,
             scholarship_id=active_scholarship_id,
@@ -320,8 +335,23 @@ def test_outreach_detached_history_multiple_nulls_allowed_postgres(tmp_path):
 
             # Verify non-NULL duplicate is rejected
             from sqlalchemy.exc import IntegrityError
+            from app.models import Scholarship
 
             active_scholarship_id = 88888
+            session.add(
+                Scholarship(
+                    id=active_scholarship_id,
+                    title="Active scholarship",
+                    country="Testland",
+                    degree="PhD",
+                    funding="Full",
+                    deadline_precision="month",
+                    status="open",
+                    verification_status="active",
+                    is_verified=True,
+                )
+            )
+            session.commit()
             rec_active = ProfessorOutreachRecord(
                 user_id=user.id,
                 scholarship_id=active_scholarship_id,

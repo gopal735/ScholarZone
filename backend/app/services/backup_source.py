@@ -32,6 +32,7 @@ Design consequences, each of them deliberate:
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -231,8 +232,13 @@ def _read_allow_list(raw: str | None) -> frozenset[str]:
 
 def _is_bare_hostname(entry: str) -> bool:
     """True when the entry could be nothing but a hostname."""
-    if "://" in entry or "/" in entry or "@" in entry or ":" in entry:
+    if "://" in entry or "/" in entry or "@" in entry:
         return False
+    if ":" in entry:
+        try:
+            ipaddress.ip_address(entry)
+        except ValueError:
+            return False
     if entry.startswith(".") or entry.endswith("."):
         return False
     return bool(entry)
