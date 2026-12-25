@@ -193,10 +193,7 @@ ScholarZone is a global scholarship discovery platform that helps students find 
 
 ### Internal Endpoints (Cron/Workers)
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/internal/verify/trigger` | POST | Trigger verification worker |
-| `/internal/purge/trigger` | POST | Trigger expired cycle purge |
+No public/internal HTTP maintenance-dispatch endpoint is exposed. The former `/internal/maintenance/dispatch` Vercel cron target was removed (returns 404 by design). Maintenance runs via the direct worker (`python -m app.jobs.scholarzone_maintenance ...`) in controlled GitHub Actions/operator contexts; do not add an unauthenticated HTTP trigger.
 
 ---
 
@@ -266,7 +263,6 @@ SECRET_KEY=...
 | `ci.yml` | Push/PR | Lint, test, build (frontend + backend) |
 | `catalogue-snapshot.yml` | Push to master (backend/) | Regenerate & validate snapshot artifact + sitemap |
 | `zero-paid-guard.yml` | Push/PR | Scan frontend for paid-dep/secret patterns; validate snapshot artifact |
-| `verification-cron.yml` | Schedule (daily) | Run verification worker |
 | `production-purge-preflight.yml` | Manual dispatch | Safe expired-cycle purge (7 gates; preflight, production validation pending) |
 | `frontend.yml` | Push/PR (frontend/) | Frontend-specific checks |
 | `deploy.yml` | Push to master | Deployment workflow (confirm targets/health via owner-side verification) |

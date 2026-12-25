@@ -112,8 +112,9 @@ def _run_init() -> None:
             # "Database not ready" indefinitely, with no exception anywhere,
             # because the thread was blocked rather than failing.
             #
-            # The schema is owned by the GitHub Actions maintenance pipeline,
-            # which runs the same migration deliberately and can afford to wait.
+            # The schema is owned by explicit migration/maintenance operations
+            # (e.g. migrate_schema.py / controlled worker runs), which can be run
+            # deliberately and can afford to wait.
             # A read path re-running it on every cold start is both wrong and
             # the reason the API could not start.
             logger.info("Production: verifying database connectivity, not migrating schema")
