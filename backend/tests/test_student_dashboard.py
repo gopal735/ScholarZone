@@ -61,6 +61,7 @@ def db(tmp_path):
         yield session
     finally:
         session.close()
+        engine.dispose()
 
 
 @pytest.fixture()
@@ -83,8 +84,15 @@ def make_user(db, email: str) -> User:
 
 
 def login(client, email: str) -> None:
-    response = client.post("/auth/login", json={"email": email, "password": PASSWORD})
+    response = client.post(
+        "/auth/login",
+        json={"email": email, "password": PASSWORD},
+        headers={"Origin": "http://localhost:5173"},
+    )
     assert response.status_code == 200, response.text
+    # Default to a trusted browser origin for subsequent state-changing requests.
+    # Specific CSRF/origin tests override this header explicitly.
+    client.headers.update({"Origin": "http://localhost:5173"})
 
 
 #: ``official_source_url`` carries a unique constraint on the real schema, so
@@ -143,7 +151,9 @@ class TestAuthentication:
 
     def test_register_creates_account_and_signs_in(self, client, db):
         response = client.post(
-            "/auth/register", json={"email": "New.Student@Example.com", "password": PASSWORD}
+            "/auth/register",
+            json={"email": "New.Student@Example.com", "password": PASSWORD},
+            headers={"Origin": "http://localhost:5173"},
         )
         assert response.status_code == 200, response.text
         assert response.json()["user"]["email"] == "new.student@example.com"
@@ -153,15 +163,27 @@ class TestAuthentication:
         assert client.get("/dashboard").status_code == 200
 
     def test_password_is_never_stored_in_the_clear(self, client, db):
-        client.post("/auth/register", json={"email": "a@example.com", "password": PASSWORD})
+        client.post(
+            "/auth/register",
+            json={"email": "a@example.com", "password": PASSWORD},
+            headers={"Origin": "http://localhost:5173"},
+        )
         stored = db.execute(select(User)).scalar_one()
         assert PASSWORD not in stored.password_hash
         assert stored.password_hash.startswith("pbkdf2_sha256$")
 
     def test_wrong_password_is_rejected_without_revealing_the_account_exists(self, client, db):
         make_user(db, "known@example.com")
-        wrong = client.post("/auth/login", json={"email": "known@example.com", "password": "nope-nope-9"})
-        missing = client.post("/auth/login", json={"email": "nobody@example.com", "password": "nope-nope-9"})
+        wrong = client.post(
+            "/auth/login",
+            json={"email": "known@example.com", "password": "nope-nope-9"},
+            headers={"Origin": "http://localhost:5173"},
+        )
+        missing = client.post(
+            "/auth/login",
+            json={"email": "nobody@example.com", "password": "nope-nope-9"},
+            headers={"Origin": "http://localhost:5173"},
+        )
 
         assert wrong.status_code == 401
         assert missing.status_code == 401
@@ -185,7 +207,9 @@ class TestAuthentication:
         catches this shape of bug.
         """
         response = client.post(
-            "/auth/register", json={"email": "body@example.com", "password": PASSWORD}
+            "/auth/register",
+            json={"email": "body@example.com", "password": PASSWORD},
+            headers={"Origin": "http://localhost:5173"},
         )
 
         assert response.status_code == 200
@@ -197,7 +221,9 @@ class TestAuthentication:
     def test_login_returns_a_body_matching_its_own_content_length(self, client, db):
         make_user(db, "loginbody@example.com")
         response = client.post(
-            "/auth/login", json={"email": "loginbody@example.com", "password": PASSWORD}
+            "/auth/login",
+            json={"email": "loginbody@example.com", "password": PASSWORD},
+            headers={"Origin": "http://localhost:5173"},
         )
 
         assert response.status_code == 200
@@ -212,7 +238,9 @@ class TestAuthentication:
         """
         make_user(db, "dupe@example.com")
         response = client.post(
-            "/auth/register", json={"email": "dupe@example.com", "password": PASSWORD}
+            "/auth/register",
+            json={"email": "dupe@example.com", "password": PASSWORD},
+            headers={"Origin": "http://localhost:5173"},
         )
 
         assert response.status_code == 409
@@ -223,7 +251,7 @@ class TestAuthentication:
         login(client, "leaver@example.com")
         assert client.get("/dashboard").status_code == 200
 
-        assert client.post("/auth/logout").status_code == 204
+        assert client.post("/auth/logout", headers={"Origin": "http://localhost:5173"}).status_code == 204
 
         # Revoked, not merely forgotten: the row survives and is marked.
         record = db.execute(select(UserSession)).scalar_one()
@@ -232,6 +260,7 @@ class TestAuthentication:
 
         # Clearing the cookie in the test client means the browser no longer
         # offers it; the point of the revoke is that restoring it would not help.
+        client.cookies.clear()
         assert client.get("/dashboard").status_code == 401
 
     def test_forged_session_cookie_is_refused(self, client, db):

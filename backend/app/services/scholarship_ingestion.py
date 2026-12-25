@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import hashlib
 import logging
 
 from typing import Iterable
@@ -909,8 +910,6 @@ def _is_tombstoned(session: Session, record: ScholarshipIngestionRecord) -> bool
     candidate_fps = set()
     for t in candidate_titles:
         fp_src = "|".join(str(x or "") for x in (t, record_country, record_degree))
-        import hashlib
-
         candidate_fps.add(hashlib.sha256(fp_src.encode("utf-8")).hexdigest())
 
     matched_tombstones = set()

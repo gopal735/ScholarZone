@@ -398,7 +398,7 @@ def run_gate3(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate3Result:
                 ("public", "image_reviews"),
                 ("public", "scholarship_restore_records"),
                 ("public", "scholarship_evidence"),
-                ("public", "scholarship_evidence_archive"),
+                ("public", "scholarship_supervisor_applicability"),
                 ("public", "study_plans"),
                 ("public", "study_plan_tasks"),
             }
@@ -418,8 +418,11 @@ def run_gate3(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate3Result:
                 ("public", "scholarship_reviews"): "SAFE_CHILD_CLEANUP",
                 ("public", "image_reviews"): "SAFE_CHILD_CLEANUP",
                 ("public", "scholarship_restore_records"): "SAFE_CHILD_CLEANUP",
-                ("public", "scholarship_evidence"): "PRESERVE_TO_AUDIT_ARCHIVE_ON_DELETE",
-                ("public", "scholarship_evidence_archive"): "IMMUTABLE_AUDIT_ARCHIVE",
+                ("public", "scholarship_evidence"): "DIRECT_PERMANENT_DELETE_WITH_PARENT",
+                # Supervisor applicability is a child row with NOT NULL FK to scholarships
+                # (PR #126). It cannot be detached to NULL; closed deletion removes it
+                # with the parent scholarship when present.
+                ("public", "scholarship_supervisor_applicability"): "DIRECT_PERMANENT_DELETE_WITH_PARENT",
                 ("public", "study_plans"): "DETACH",
                 ("public", "study_plan_tasks"): "DETACH",
             }

@@ -29,6 +29,7 @@ from .routers.mentor import router as mentor_router
 from .routers.mentor_conversations import router as mentor_conversations_router
 from .routers.study_planner import router as study_planner_router
 from .routers.supervisors import router as supervisors_router
+from .routers.supervisors_global import router as supervisors_global_router
 from .routers.outreach import router as outreach_router
 from .routers.supervisor_email import router as supervisor_email_router
 from .routers.countries import router as countries_router
@@ -111,8 +112,9 @@ def _run_init() -> None:
             # "Database not ready" indefinitely, with no exception anywhere,
             # because the thread was blocked rather than failing.
             #
-            # The schema is owned by the GitHub Actions maintenance pipeline,
-            # which runs the same migration deliberately and can afford to wait.
+            # The schema is owned by explicit migration/maintenance operations
+            # (e.g. migrate_schema.py / controlled worker runs), which can be run
+            # deliberately and can afford to wait.
             # A read path re-running it on every cold start is both wrong and
             # the reason the API could not start.
             logger.info("Production: verifying database connectivity, not migrating schema")
@@ -139,6 +141,24 @@ def _run_init() -> None:
                     raise RuntimeError("study planner schema not ready: missing study_plans columns")
                 if not required_task_cols.issubset(task_cols):
                     raise RuntimeError("study planner schema not ready: missing study_plan_tasks columns")
+                mentor_message_cols = {c["name"] for c in inspector.get_columns("mentor_messages")}
+                required_mentor_message_cols = {"source_user_message_id", "attempt_id", "discovery_payload"}
+                if not required_mentor_message_cols.issubset(mentor_message_cols):
+                    missing_mentor_cols = sorted(required_mentor_message_cols - mentor_message_cols)
+                    raise RuntimeError(
+                        "mentor schema not ready: missing mentor_messages columns "
+                        + ", ".join(missing_mentor_cols)
+                    )
+                from app.supervisor_ddl import REQUIRED_NEW_TABLES
+
+                missing_supervisor_tables = sorted(
+                    _table for _table in REQUIRED_NEW_TABLES if _table not in tables
+                )
+                if missing_supervisor_tables:
+                    raise RuntimeError(
+                        "supervisor schema not ready: missing tables "
+                        + ", ".join(missing_supervisor_tables)
+                    )
             _db_ready = True
             logger.info("Production: database reachable")
             return
@@ -388,6 +408,7 @@ app.include_router(counts_router)
 # registering it first makes that independence structural rather than dependent on
 # scan order.
 app.include_router(supervisors_router)
+app.include_router(supervisors_global_router)
 app.include_router(scholarships_router)
 app.include_router(admin_dashboard_router)
 # Public AI Assistant endpoints. No external provider is required; when

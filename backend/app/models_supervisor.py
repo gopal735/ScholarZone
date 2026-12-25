@@ -392,6 +392,38 @@ class OfficialContact(Base):
     )
 
 
+class ScholarshipSupervisorApplicability(Base):
+    """Supervisor-applicability classification for one scholarship.
+
+    This is a child row of the scholarship (NOT NULL FK, unique per scholarship).
+    It has no detached-history field, so permanent deletion of the parent
+    scholarship removes this row in the same transaction.
+    """
+
+    __tablename__ = "scholarship_supervisor_applicability"
+    __table_args__ = (
+        UniqueConstraint("scholarship_id", name="uq_supervisor_applicability_scholarship"),
+        Index("ix_supervisor_applicability_status", "applicability_status"),
+        Index("ix_supervisor_applicability_scholarship_id", "scholarship_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scholarship_id: Mapped[int] = mapped_column(Integer, ForeignKey("scholarships.id"), nullable=False)
+    applicability_status: Mapped[str] = mapped_column(String(32), nullable=False, default="APPLICABILITY_UNKNOWN")
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    policy_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retrieval_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    classification_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewer_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unreviewed")
+    confidence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
 __all__ = [
     "ContactTemplate",
     "OfficialContact",
@@ -400,5 +432,6 @@ __all__ = [
     "ProfessorProfile",
     "ScholarshipProfessorLink",
     "ScholarshipSupervisorCoverage",
+    "ScholarshipSupervisorApplicability",
     "SupervisorSourceEvidence",
 ]

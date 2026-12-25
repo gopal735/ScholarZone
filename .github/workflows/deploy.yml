@@ -39,7 +39,9 @@ jobs:
         env:
           # The commit this workflow is verifying. A deployment that is healthy
           # but serving an older build is a failed deployment, not a success.
-          EXPECTED_REVISION: ${{ github.sha }}
+          # For workflow_run events github.sha is the workflow file's default-branch
+          # ref; the actual built/tested commit is the upstream run's head_sha.
+          EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
 
@@ -107,28 +109,187 @@ jobs:
             sleep "$DELAY"
           done
 
-      - name: Validate public endpoints
+      - name: Validate public endpoints (read-only smoke)
         run: |
           set -euo pipefail
 
-          # These are unauthenticated by design, so they prove availability and
-          # nothing about credentials. They are kept as liveness checks and are
-          # deliberately NOT used as evidence that any secret works.
-          HTTP_CODE=$(curl -s -o /tmp/public_check.json -w "%{http_code}" \
-            --connect-timeout 10 \
-            --max-time 20 \
-            -H "Cache-Control: no-cache" \
-            -H "X-Cache-Bypass: 1" \
-            "$SCHOLARZONE_API_URL/scholarships/stats" || true)
-          echo "Public endpoint /scholarships/stats HTTP response code: $HTTP_CODE"
+          # Read-only, unauthenticated public smoke checks. These prove availability
+          # and basic response shape; they are NOT evidence that any secret works.
+          # No POST/PUT/PATCH/DELETE/admin/seed/debug calls are made here.
 
+          curl_get() {
+            local url="$1"
+            local out="$2"
+            curl -s -o "$out" -w "%{http_code}" \
+              --connect-timeout 10 \
+              --max-time 20 \
+              -H "Cache-Control: no-cache" \
+              -H "X-Cache-Bypass: 1" \
+              "$url" || true
+          }
+
+          echo "==> GET /scholarships/stats"
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships/stats" /tmp/public_check.json)
+          echo "Public endpoint /scholarships/stats HTTP response code: $HTTP_CODE"
           if [ "$HTTP_CODE" != "200" ]; then
             echo "::error::Public endpoint /scholarships/stats returned HTTP $HTTP_CODE."
             cat /tmp/public_check.json 2>/dev/null || echo "  (no response body)"
             exit 1
           fi
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/public_check.json'))
+          keys = ['total', 'countries', 'open', 'closing_soon', 'upcoming',
+                  'verified_active', 'fully_funded', 'with_image', 'with_official_source']
+          missing = [k for k in keys if k not in d]
+          if missing:
+              raise SystemExit(f'stats missing keys: {missing}')
+          bad = [k for k in keys if not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 0]
+          if bad:
+              raise SystemExit(f'stats non-integer-or-negative values: { {k: d[k] for k in bad} }')
+          print('stats shape OK')
+          PY
 
-          echo "Public endpoints are healthy."
+          echo "==> GET /scholarships?limit=1&page=1&sort=recently-updated"
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships?limit=1&page=1&sort=recently-updated" /tmp/scholarships_list.json)
+          echo "Public endpoint /scholarships?limit=1&page=1&sort=recently-updated HTTP response code: $HTTP_CODE"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /scholarships list returned HTTP $HTTP_CODE."
+            cat /tmp/scholarships_list.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          FIRST_ID=$(python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/scholarships_list.json'))
+          for k in ('items', 'pagination', 'lifecycle_counts'):
+              if k not in d:
+                  raise SystemExit(f'list missing key: {k}')
+          if not isinstance(d['items'], list):
+              raise SystemExit('list items is not an array')
+          p = d['pagination']
+          if not isinstance(p, dict):
+              raise SystemExit('list pagination is not an object')
+          if not isinstance(d['lifecycle_counts'], dict):
+              raise SystemExit('list lifecycle_counts is not an object')
+          if p.get('page') != 1:
+              raise SystemExit(f'pagination.page expected 1 got {p.get("page")!r}')
+          if p.get('limit') != 1:
+              raise SystemExit(f'pagination.limit expected 1 got {p.get("limit")!r}')
+          if len(d['items']) < 1:
+              raise SystemExit('public scholarship list is empty; unexpected production catalogue / cannot smoke detail')
+          first = d['items'][0]
+          fid = first.get('id')
+          if not isinstance(fid, str) or not fid:
+              raise SystemExit(f'invalid first item id: {fid!r}')
+          print(fid)
+          PY
+          )
+          echo "Selected FIRST_ID=$FIRST_ID"
+
+          echo "==> GET /scholarships/$FIRST_ID"
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships/$FIRST_ID" /tmp/scholarship_detail.json)
+          echo "Public endpoint /scholarships/$FIRST_ID HTTP response code: $HTTP_CODE"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /scholarships/$FIRST_ID returned HTTP $HTTP_CODE."
+            cat /tmp/scholarship_detail.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          python3 - "$FIRST_ID" <<'PY'
+          import json, sys
+          expected = sys.argv[1]
+          d = json.load(open('/tmp/scholarship_detail.json'))
+          if d.get('id') != expected:
+              raise SystemExit(f'detail id mismatch: {d.get("id")!r} != {expected!r}')
+          if not d.get('title'):
+              raise SystemExit('detail missing/empty title')
+          if not d.get('country'):
+              raise SystemExit('detail missing/empty country')
+          print('detail OK')
+          PY
+
+          echo "==> GET /v2/countries"
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/v2/countries" /tmp/countries.json)
+          echo "Public endpoint /v2/countries HTTP response code: $HTTP_CODE"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /v2/countries returned HTTP $HTTP_CODE."
+            cat /tmp/countries.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/countries.json'))
+          if 'countries' not in d or not isinstance(d['countries'], list):
+              raise SystemExit('countries missing/invalid countries array')
+          if 'count' not in d or not isinstance(d['count'], int) or isinstance(d['count'], bool):
+              raise SystemExit('countries missing/invalid count')
+          # Do NOT assert equality with /scholarships/stats.countries (different semantics).
+          if d['count'] != len(d['countries']):
+              raise SystemExit(f'countries count {d["count"]} != len(countries) {len(d["countries"])}')
+          if d['count'] < 1:
+              raise SystemExit('countries count < 1')
+          for i, c in enumerate(d['countries']):
+              if not isinstance(c, dict):
+                  raise SystemExit(f'countries[{i}] not object')
+              iso2 = c.get('iso2')
+              name = c.get('name')
+              if not isinstance(iso2, str) or not iso2.strip():
+                  raise SystemExit(f'countries[{i}] missing/empty iso2')
+              if not isinstance(name, str) or not name.strip():
+                  raise SystemExit(f'countries[{i}] missing/empty name')
+          print('countries OK')
+          PY
+
+          echo "==> GET /scholarships/$FIRST_ID/supervisor-summary (read-only schema readiness)"
+          # Read-only: do NOT call POST /supervisors/search or the heavy global coverage-report.
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships/$FIRST_ID/supervisor-summary" /tmp/supervisor_summary.json)
+          echo "Public endpoint /scholarships/$FIRST_ID/supervisor-summary HTTP response code: $HTTP_CODE"
+          python3 - "$HTTP_CODE" "$FIRST_ID" <<'PY'
+          import json, sys
+          code = sys.argv[1]
+          expected = sys.argv[2]
+          try:
+              d = json.load(open('/tmp/supervisor_summary.json'))
+          except Exception as e:
+              raise SystemExit(f'supervisor-summary response not JSON (HTTP {code}): {e}')
+          if code == '200':
+              if d.get('scholarship_id') != expected:
+                  raise SystemExit(f'supervisor scholarship_id mismatch: {d.get("scholarship_id")!r} != {expected!r}')
+              if 'coverage_status' not in d:
+                  raise SystemExit('supervisor summary missing coverage_status')
+              if 'verified_supervisor_count' not in d:
+                  raise SystemExit('supervisor summary missing verified_supervisor_count')
+              print('supervisor summary OK')
+          elif code == '503' and d.get('error_code') == 'schema_not_ready':
+              raise SystemExit('supervisor schema_not_ready (503): scholarship supervisors schema is not deployed/ready')
+          elif code == '503':
+              raise SystemExit(f'supervisor summary returned unexpected 503: error_code={d.get("error_code")!r}')
+          else:
+              raise SystemExit(f'supervisor summary unexpected HTTP {code} for FIRST_ID={expected}')
+          PY
+
+          echo "==> GET /auth/session (unauthenticated auth-router liveness probe)"
+          # Limitation: this is NOT an authenticated dashboard/applications/mentor smoke.
+          # Authenticated smoke is blocked by missing smoke credentials/secrets in the
+          # workflow and CSRF/origin guards on cookie-authenticated mutating flows.
+          # This probe only verifies the auth router is mounted and responds safely.
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/auth/session" /tmp/auth_session.json)
+          echo "Public endpoint /auth/session HTTP response code: $HTTP_CODE"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::/auth/session returned HTTP $HTTP_CODE (expected 200)."
+            cat /tmp/auth_session.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/auth_session.json'))
+          if 'user' not in d:
+              raise SystemExit('auth session response missing user key')
+          if d['user'] is not None:
+              raise SystemExit(f'expected unauthenticated user null, got {d["user"]!r}')
+          print('auth session probe OK (unauthenticated; not a dashboard/apps/mentor smoke)')
+          PY
+
+          echo "Read-only public smoke checks passed."
 
       - name: Upload health check artifacts
         uses: actions/upload-artifact@v4
@@ -138,3 +299,8 @@ jobs:
           path: |
             /tmp/health.json
             /tmp/public_check.json
+            /tmp/scholarships_list.json
+            /tmp/scholarship_detail.json
+            /tmp/countries.json
+            /tmp/supervisor_summary.json
+            /tmp/auth_session.json

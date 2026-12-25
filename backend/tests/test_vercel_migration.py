@@ -186,7 +186,10 @@ class TestRevisionIsARealBuildIdentity:
     def test_deploy_verification_fails_a_stale_build(self):
         """The freshness gate must reject a wrong revision, not merely report it."""
         workflow = (REPO / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
-        assert 'EXPECTED_REVISION: ${{ github.sha }}' in workflow
+        # workflow_run: verify the commit CI actually built/tested (head_sha),
+        # not the workflow file's default-branch ref. workflow_dispatch falls back
+        # to github.sha.
+        assert 'EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}' in workflow
         # A revision that is not a full SHA fails immediately rather than being
         # retried or accepted, so neither "unknown" nor a twelve-character prefix
         # can pass as current. Only a complete commit identifies a build.

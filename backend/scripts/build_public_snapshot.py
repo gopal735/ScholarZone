@@ -20,13 +20,17 @@ The rules this script follows
   this snapshot and the live directory can never disagree about who is
   visible.
 
-* Closed, archived and quarantined records are excluded. Records whose
-  deadline has passed are NOT excluded — they remain visible with their
-  expired deadlines displayed honestly, per the public visibility contract.
+* Closed, archived, quarantined, and country-excluded records are excluded.
+  Records whose deadline has passed are NOT excluded — they remain visible with
+  their expired deadlines displayed honestly, per the public visibility contract.
 
 * Internal review fields are never written. ``verification_notes``,
   ``reviewed_by``, quarantine reasons and supervisor review state stay in the
   database. What is written is the public contract only.
+
+* Country exclusion policy: see country_policy.py for the canonical list of
+  excluded countries (Kazakhstan, Romania, Greece, Saudi Arabia, United Arab
+  Emirates, Israel). Russia is explicitly preserved.
 
 * Research enrichment (professor and email data) is **not** copied. That data
   is out of scope for this snapshot, so an unverified professor cannot be

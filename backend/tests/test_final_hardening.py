@@ -595,6 +595,9 @@ class TestBuildRevision:
             Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml"
         ).read_text(encoding="utf-8")
         assert "EXPECTED_REVISION" in text
+        # workflow_run must verify the upstream CI run's head commit, not the
+        # workflow file's default-branch ref.
+        assert "github.event.workflow_run.head_sha" in text
         assert "revision" in text
         # A mismatch must fail the workflow, not warn.
         assert "::error::" in text

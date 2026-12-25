@@ -1,38 +1,86 @@
-## Summary
+﻿## Summary (V17 production-readiness consolidation; factual status)
 
-This PR implements the Italy Scholarship Expansion with three coordinated deliverables:
+- PR: #133 (`release/v17-final-production-readiness` -> `master`) — **draft / OPEN / not merged**.
+- Latest pushed code head: `52d8d1271fb3ca4bff05676072f760fda563160c` ("fix: remove stale maintenance dispatch cron configuration", local = `origin/release/v17-final-production-readiness` = PR `headRefOid`, verified 2026-12-25). This docs-refresh edit is local/uncommitted.
+- Merge reconciliation: `19539b8d7050c20605c4a82b445fa1c80112f3b9` merged `origin/master` `1217adfd66cf57b74a94edee8990cf155cf526b1` (includes #134 #135 #136) into this release branch (parent2 = 1217adfd). Master reconciliation is in-branch/pushed.
+- PR mergeability (GitHub, verified): `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED`, `reviewDecision=` (empty), draft=true. Not merged. Blocked state/review/merge remain owner actions.
+- No production DB/secret/config/deploy/purge/restore/migration performed. No force-push/amend/rebase/reset.
 
-### 1. Italy Scholarship Research & Data (Strict Inclusion Rules)
-- **Only 2 records added** after verifying 30+ CLOSED 2026/27 calls against official sources
-- **Valle d'Aosta Regional DSU (VDA1 & VDA2)** — OPEN (deadline: 4 Dec 2026, 12:00 CET)
-  - Official source: https://www.regione.vda.it/istruzione/dirittostudio/borse_universita_valdostane/default_i.aspx
-  - Verified via Playwright browser automation
-- **PoliTo PhD 42nd Cycle, 3rd Session** — UPCOMING (opens 14 Jan 2027, closes 15 Feb 2027, 14:00 CET)
-  - Official source: https://www.polito.it/en/education/phd-programmes/admissions-to-phd-programmes/admissions/call-for-applications
-  - Verified via Playwright browser automation
-- All other Italian scholarships (MAECI, Invest Your Talent, regional DSU calls, university merit) classified CLOSED or applicant-restricted/unannounced — excluded from public catalogue. Record 135 (Politecnico di Milano merit) was corrected to CLOSED effective status because its 15 Dec 2025 deadline had passed; the historical record is preserved.
+### 1. Scope delivered on this PR line (in-repo)
+- V17 closure chain preserved (D-001–D-016 hardening, frontend freshness, supervisor/mentor/backup-restore guard work, CI/traceability updates) as recorded in `docs/D001_D016_TRACEABILITY_MATRIX_V17.md`.
+- Italy strict-inclusion data + DSU guide + typography token remediation (see "Implementation details" below) remain in this PR line.
+- Prior CI-fix chain for added PG evidence jobs (reviewed, published to PR #133): `b8a4ca58`, `e33795f1`, `18003a2b`, `14c894f2`, `b4d26bc3` (see historical evidence section).
+- Reconciliation/hardening commits on current line:
+  - `19539b8d` — merged `origin/master` (includes #134 Refresh ScholarZone student discovery UI and repair DB SSL compatibility, #135 use system CA roots for production postgres, #136 use maintained CA bundle for production postgres) into release branch.
+  - `3300197e` — hardened production deploy smoke (`.github/workflows/deploy.yml`): read-only smoke checks for `/scholarships?limit=1...`, `/scholarships/{id}`, `/v2/countries` consistency, `/scholarships/{id}/supervisor-summary` (detects `schema_not_ready` without failing smoke), and `/auth/session` unauthenticated liveness probe (not authenticated dashboard/apps/mentor smoke); artifacts uploaded.
+  - `0978f7d7` — aligned restore-drill fixture with scholarship visibility columns required by `pg_restore` `PUBLIC_VISIBILITY` verification (`backend/tests/test_pg_restore_drill_integration.py` includes `status/is_archived/verification_status`).
+  - `41003ad0` — added v17 production migration/deploy runbook (`docs/V17_PRODUCTION_MIGRATION_DEPLOY_RUNBOOK.md`).
+  - `52d8d127` — removed stale maintenance dispatch cron configuration (`vercel.json` cron to removed `/api/internal/maintenance/dispatch` removed); updated isolation test and stale README/DEPLOYMENT_GUIDE/ZERO_PAID_ARCHITECTURE_REPORT/main.py comment. No public HTTP maintenance endpoint added.
 
-### 2. Complete DSU Knowledge System (`/scholarships/italy-dsu`)
-- 13-section guide covering all 20 Italian regions
-- Regional agency directory with 2026/27 status, ISEE limits, universities
-- ISEE / ISEE Parificato / ISPE calculation for international students
-- In sede / Pendolare / Fuori sede classification
-- Benefits breakdown (cash, accommodation, meals, tuition, tax, mobility)
-- Application process, ranking, payments, renewal, revocation
-- DSU vs MAECI vs University Merit comparison
-- Admission → DSU → Visa timeline
-- International applicant checklist
-- Critical warnings (regional differences, Trentino exclusion, eligible≠winner)
-- 20 official agency URLs + national portals
-- Navigation link from all Italy scholarship detail pages
+### 2. Exact-SHA CI evidence (factual)
 
-### 3. Global Scholarship Card Typography Remediation
-- 38 new typography tokens in `tokens.css` for consistent card rendering
-- Complete migration of `ScholarshipCard.css` to token system
-- Consistent Newsreader (display) / Inter (body) font families
-- Consistent weights, line heights, tracking, colors across all variants:
-  - Directory, search, filtered, featured, related, saved, compare, mobile
-- No page-specific overrides; all through shared tokens
+| SHA | Workflow / run | Result | Notes |
+|---|---|---|---|
+| `0978f7d7565d5ccbcbfd3bdcee470fb340b38783` (prior pushed code head) | ScholarZone CI PR [51646009120](https://github.com/gopal735/ScholarZone/actions/runs/51646009120) | **success** | All jobs success, including Backup/Restore Drill PostgreSQL 16/18. |
+| `0978f7d7` | ScholarZone CI push [51646001981](https://github.com/gopal735/ScholarZone/actions/runs/51646001981) / Zero-Paid PR [51646009131](https://github.com/gopal735/ScholarZone/actions/runs/51646009131) / Zero-Paid push [51646001967](https://github.com/gopal735/ScholarZone/actions/runs/51646001967) / Test Workflow PR [51646009187](https://github.com/gopal735/ScholarZone/actions/runs/51646009187) / Test Workflow push [51646001943](https://github.com/gopal735/ScholarZone/actions/runs/51646001943) / Minimal CI PR [51646009069](https://github.com/gopal735/ScholarZone/actions/runs/51646009069) / Minimal CI push [51646001964](https://github.com/gopal735/ScholarZone/actions/runs/51646001964) / Catalogue Snapshot PR [51646009041](https://github.com/gopal735/ScholarZone/actions/runs/51646009041) / Catalogue Snapshot push [51646001975](https://github.com/gopal735/ScholarZone/actions/runs/51646001975) | **success** | Exact-SHA green evidence for 0978f7d7. |
+| `52d8d1271fb3ca4bff05676072f760fda563160c` (latest pushed code head) | ScholarZone CI push [51735254633](https://github.com/gopal735/ScholarZone/actions/runs/51735254633) | **in_progress (do not claim green)** | At verification time: workflow in_progress; Backup/Restore Drill PostgreSQL 16 and 18 jobs completed success; other jobs not all confirmed complete. |
+| `52d8d127` | ScholarZone CI PR [51735257971](https://github.com/gopal735/ScholarZone/actions/runs/51735257971) | **in_progress (do not claim green)** | At verification time: workflow in_progress; Backup/Restore Drill PostgreSQL 16/18 jobs in_progress. |
+| `52d8d127` | Minimal CI PR [51735257929](https://github.com/gopal735/ScholarZone/actions/runs/51735257929) / Minimal CI push [51735254603](https://github.com/gopal735/ScholarZone/actions/runs/51735254603) / Test Workflow PR [51735257933](https://github.com/gopal735/ScholarZone/actions/runs/51735257933) / Test Workflow push [51735254598](https://github.com/gopal735/ScholarZone/actions/runs/51735254598) / Zero-Paid PR [51735257880](https://github.com/gopal735/ScholarZone/actions/runs/51735257880) / Zero-Paid push [51735254596](https://github.com/gopal735/ScholarZone/actions/runs/51735254596) / Catalogue Snapshot PR [51735257849](https://github.com/gopal735/ScholarZone/actions/runs/51735257849) / Catalogue Snapshot push [51735254553](https://github.com/gopal735/ScholarZone/actions/runs/51735254553) | **success** | Sibling workflows green for 52d8d127 at verification time. |
+
+**Historical CI-fix chain (preserved, not current head):**
+
+| SHA | Workflow / run | Result | Notes |
+|---|---|---|---|
+| `18003a2b8d8f6bef92772d00cbc87008d67dc741` | ScholarZone CI [51524425951](https://github.com/gopal735/ScholarZone/actions/runs/51524425951) | failure | Only `backup-restore-drill-postgresql` PG16/PG18 failed (PG16 client/server `transaction_timeout` GUC mismatch; PG18 restore refused missing `scholarship_reviews`). 28 other jobs passed. |
+| `18003a2b` | Zero-Paid [51524425900](https://github.com/gopal735/ScholarZone/actions/runs/51524425900) / Test Workflow [51524425884](https://github.com/gopal735/ScholarZone/actions/runs/51524425884) / Minimal CI [51524425912](https://github.com/gopal735/ScholarZone/actions/runs/51524425912) / Catalogue Snapshot [51524425866](https://github.com/gopal735/ScholarZone/actions/runs/51524425866) | success |  |
+| `14c894f2e6fe0425838a97a8edeed08a77a07101` | ScholarZone CI [51537473844](https://github.com/gopal735/ScholarZone/actions/runs/51537473844) | failure | Only `backup-restore-drill-postgresql` PG16/PG18 failed at `Install PostgreSQL <ver> client` (`gpg: cannot open '/dev/tty'`, exit 2). 29 other jobs passed; `All Checks Passed` failed downstream. |
+| `14c894f2` | Zero-Paid [51537473719](https://github.com/gopal735/ScholarZone/actions/runs/51537473719) / Test Workflow [51537473752](https://github.com/gopal735/ScholarZone/actions/runs/51537473752) / Minimal CI [51537473781](https://github.com/gopal735/ScholarZone/actions/runs/51537473781) / Catalogue Snapshot [51537474148](https://github.com/gopal735/ScholarZone/actions/runs/51537474148) | success |  |
+| `b4d26bc34d82a57b1ea9d8be9200e882ed1d98be` | GitHub Actions (`/actions/runs?head_sha=b4d26bc3...`) | **no runs found** (`total_count=0`) at prior verification | Trigger/dispatch gap observed (no Actions run recorded for that exact SHA). Subsequent commits have Actions evidence. |
+
+**CI note:** `.github/workflows/ci.yml`, `minimal-test.yml`, and `test-workflow.yml` trigger on `pull_request` to `main/master/fix/deep-scholarship-data-and-card-restoration/fix/production-expired-cycle-purge` and on `push` to those branches (not `release/*` push except PR context). `zero-paid-guard.yml` and `catalogue-snapshot.yml` trigger on `pull_request` to `master` (+ path-filtered push to `master`/selected branches). PR #133 targets master, so PR workflows run for PR heads; push-only runs may be absent for `release/*` branch names depending on workflow trigger. Use PR-run IDs as primary evidence for release-branch heads.
+
+### 3. Master divergence / mergeability (resolved in-branch)
+- Merge-base before reconciliation: `ebe1f548c84d6c2a9b28e86429ba171fb501b0cd`.
+- `origin/master` head reconciled: `1217adfd66cf57b74a94edee8990cf155cf526b1` (master-only commits were `dc7ef63a` #134, `32055da0` #135, `1217adfd` #136).
+- Reconciliation commit: `19539b8d7050c20605c4a82b445fa1c80112f3b9` (parent2 = `1217adfd`), pushed on this PR branch.
+- Current PR mergeability (GitHub): `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED` (draft/review/policy), `reviewDecision=` empty. No conflict markers; no further in-branch conflict-resolution merge performed.
+
+### 4. Owner-blocked / not completed (explicit)
+- **ScholarZone CI for latest pushed code head `52d8d127` is not confirmed green** (push/PR runs were in_progress at verification time). Do not claim green. Sibling workflows were green for 52d8d127.
+- Production DB read-only inventory + migration apply (D-012 + supervisor nullable-relaxation/mentor artifacts) with backup/restore evidence and explicit owner authorization.
+- Production API/deploy remediation (`/api/health` 503 sslmode policy mismatch `require` vs `verify-full`/`verify-ca`; `/api/scholarships/stats` 500; stale deployed revision `f085b718...`) + Vercel env/approval + post-deploy SHA verification.
+- Real disposable PG16/PG18 mentor restoration runtime evidence and real disposable restore-drill runtime evidence remain environment/owner dependent beyond CI job results.
+- Credential rotation verification (old Resend/verification secret) and Supabase project rotation remain owner actions.
+- Purge execution remains blocked pending inventory/backup/restore/fresh-post-migration-deploy verification.
+- PR review/ready-for-review/owner approval/merge.
+
+## Implementation details (preserved)
+
+### V17 Production Readiness — Engineering Closure
+This PR delivers V17 engineering-closure items with the existing CI gates retained.
+
+**CI/CD (additive; existing gates preserved)**:
+- Retained existing ScholarZone CI workflow/gates (backend tests, frontend lint/tests/e2e smoke, schema-compat, PG migration/preflight/integration matrices, Gate 2 PG16/PG18, windows-e2e, deadline/closed-deletion PG integration, actionlint, and existing artifact/log uploads).
+- Added PG16/PG18 matrix evidence jobs: mentor `discovery_payload` round-trip (`tests/test_mentor_restoration.py::test_disposable_postgres_mentor_discovery_payload_round_trip`), encrypted backup/restore drill (`tests/test_pg_restore_drill_integration.py::test_disposable_pg_restore_drill_backup_restore_round_trip`), and outreach detached-history NULL-`scholarship_id` PostgreSQL regression (`backend/tests/test_outreach_detached_history.py`, integration case).
+- Added `final-gate` aggregator requiring all retained + added jobs to succeed (`if: always()`, explicit `needs.<job>.result` checks; no dynamic shell interpolation).
+- Test evidence preserved via CI artifacts (`actions/upload-artifact@v4`, `if: always()`) for the added PG jobs and existing artifact-uploading jobs.
+- Deploy smoke hardening (`3300197e`): `.github/workflows/deploy.yml` adds read-only smoke checks for `/scholarships?limit=1...`, `/scholarships/{id}`, `/v2/countries` consistency, `/scholarships/{id}/supervisor-summary` (`schema_not_ready` detected, not treated as pass), and `/auth/session` unauthenticated liveness probe; artifacts uploaded.
+
+**Mentor Structured Restoration (Evidence)**:
+- `backend/app/database.py` creates `mentor_conversations.discovery_payload` (JSONB on PostgreSQL) on fresh DB and upgrades missing columns on existing DBs.
+- Migration artifacts: `backend/migrations/20261222_mentor_conversations_discovery_payload.sql` (PG) and `_sqlite.sql`.
+- PostgreSQL round-trip test: `tests/test_mentor_restoration.py::test_disposable_postgres_mentor_discovery_payload_round_trip` — stores structured discovery payload as dict, reads back as dict with correct nested structure. Exercised in CI on disposable PostgreSQL 16 and 18.
+
+**Encrypted Backup/Restore Drill (Evidence)**:
+- `tests/test_pg_restore_drill_integration.py` — full encrypted backup/restore round-trip on disposable PostgreSQL. Verifies: application checksum, manifest metadata (`restore_verified=true`), row counts for scholarships/users/applications, FK integrity, migration version, representative query. Negative cases: wrong passphrase rejection, corrupted backup rejection, non-empty target refusal.
+- Restore-drill fixture aligned with real restore contract (`status/is_archived/verification_status` for `PUBLIC_VISIBILITY` verification) in `0978f7d7`.
+- Exercised in CI on disposable PostgreSQL 16 and 18; per-run logs uploaded as CI artifacts.
+
+**Outreach Detached-History Regression (Evidence)**:
+- `backend/tests/test_outreach_detached_history.py` — regression: multiple detached `professor_outreach_records` rows with `scholarship_id IS NULL` are preserved for the same (user_id, professor_id) on SQLite and disposable PostgreSQL (integration). Active non-NULL `(user_id, scholarship_id, professor_id)` duplicates remain rejected. API list returns detached + active history. `POST /outreach` still requires `scholarship_id` (422 when missing), preventing ambiguous new NULL rows.
+- `backend/app/schemas.py` `OutreachResponse.scholarship_id` is nullable so detached-history rows serialize correctly.
+
+**No production database was touched.** No production migration was applied. No secrets were committed.
 
 ### Technical Quality
 - All 27 importer tests pass; 44 scholarship/visibility tests pass
@@ -51,6 +99,18 @@ python -m pytest tests/test_insert_italy_strict.py
 python -m pytest tests/test_scholarships.py tests/test_public_detail_visibility.py
 # 44 passed
 
+python -m pytest tests/test_mentor_restoration.py -v
+# SQLite + PG integration tests pass
+
+python -m pytest tests/test_pg_restore_drill_integration.py -v
+# SQLite + PG integration tests pass
+
+python -m pytest tests/test_outreach_detached_history.py -v
+# SQLite + PG integration tests pass
+
+python -m pytest -m "not integration" -q
+# All unit tests pass
+
 # Frontend (from frontend/)
 npm test
 # 620 passed
@@ -61,6 +121,11 @@ npm run lint
 npm run build
 # success
 ```
+
+## Files Changed (V17 closure batch)
+- `.github/workflows/ci.yml` — retained existing CI gates; added PG16/PG18 mentor round-trip, backup/restore drill, and outreach detached-history regression jobs; added artifact uploads and a correct `final-gate` aggregator
+- `backend/app/schemas.py` — `OutreachResponse.scholarship_id` made nullable for detached-history rows
+- `backend/tests/test_outreach_detached_history.py` — outreach detached-history regression (SQLite + PostgreSQL integration)
 
 ## Files Changed (Italy Implementation)
 - `backend/scripts/insert_italy_strict.py` — Idempotent insertion script
@@ -74,8 +139,19 @@ npm run build
 - `frontend/public/scholarships-snapshot.json` — Regenerated (2 records)
 - `frontend/public/sitemap.xml` — Regenerated (4 URLs)
 
-## Merge Note
-This branch includes a normal merge of `origin/master@6a9f38c0` (PR #101) to stay synchronized with the latest master. The merge brings AuthContext and UnifiedAIPage improvements from PR #101.
+## Files Changed (latest CI-fix / docs-refresh context)
+- `.github/workflows/ci.yml` — retained existing CI gates; added PG16/PG18 mentor round-trip, backup/restore drill, and outreach detached-history regression jobs; fixed disposable ports, version-matched PG client install, and non-interactive PGDG key import.
+- `.github/workflows/deploy.yml` — deploy smoke hardening (read-only endpoint checks, schema_not_ready detection, unauthenticated auth-liveness probe, artifacts).
+- `backend/app/services/backup_source.py` — allow-list accepts IPv6 literal bare hosts (e.g. `::1`) while rejecting host:port/URL/credentials.
+- `backend/tests/test_outreach_detached_history.py` — detached-history regression (SQLite + PostgreSQL integration) with required scholarship row fixture.
+- `backend/tests/test_pg_restore_drill_integration.py` — restore-drill fixture aligned with real restore contract (`scholarship_reviews`, visibility columns).
+- `backend/app/schemas.py` — `OutreachResponse.scholarship_id` made nullable for detached-history rows.
+- `vercel.json` / `README.md` / `DEPLOYMENT_GUIDE.md` / `ZERO_PAID_ARCHITECTURE_REPORT.md` / `backend/app/main.py` / `backend/tests/test_supabase_free_tier_isolation.py` — removed stale maintenance dispatch cron/public-endpoint contradiction (no public HTTP maintenance endpoint added).
+- `docs/D001_D016_TRACEABILITY_MATRIX_V17.md` / `docs/V17_PRODUCTION_MIGRATION_DEPLOY_RUNBOOK.md` / `PR_BODY.md` — factual release/CI/blocker/runbook status refresh.
+
+## Merge / release note
+- This PR branch is **not merged**. Master reconciliation (`19539b8d`, includes #134/#135/#136) is in-branch/pushed. PR is currently `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED` (draft/review/policy), not approved.
+- **Latest pushed code head:** `52d8d1271fb3ca4bff05676072f760fda563160c`. ScholarZone CI for 52d8d127 was in_progress at verification time (do not claim green); 0978f7d7 has exact-SHA green Actions evidence. If this docs refresh is committed/pushed, update this section and CI evidence for the new head SHA.
 
 ## Review Checklist
 - [ ] Only OPEN/UPCOMING records added (strict inclusion rules)
@@ -83,6 +159,10 @@ This branch includes a normal merge of `origin/master@6a9f38c0` (PR #101) to sta
 - [ ] CLOSED records excluded from public APIs, snapshot, sitemap
 - [ ] DSU guide content accurate and region-specific
 - [ ] Typography tokens applied consistently across all card variants
-- [ ] All tests pass
 - [ ] No production database writes
 - [ ] Historical records preserved
+- [x] Master divergence/conflicts resolved safely in-branch (`19539b8d` reconciles #134/#135/#136; no blind merge)
+- [ ] Exact-SHA ScholarZone CI green for latest pushed code head (`52d8d127` in_progress at verification time; `0978f7d7` green)
+- [x] PR description/traceability repo files updated (GitHub PR body edit may still be needed by owner after final push)
+- [ ] Production migration/deploy/health/smoke verification complete (owner-blocked)
+- [ ] PR review/ready-for-review/owner approval/merge

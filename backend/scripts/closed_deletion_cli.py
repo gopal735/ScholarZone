@@ -115,7 +115,7 @@ def main():
         print(f"Deleted professor links: {report.deleted_professor_links}")
         print(f"Deleted coverage rows: {report.deleted_coverage_rows}")
         print(f"Deleted source evidence: {report.deleted_source_evidence}")
-        print(f"Preserved Gate 6 evidence (archived): {report.preserved_gate6_evidence}")
+        print(f"Deleted Gate 6 evidence rows: {report.deleted_gate6_evidence}")
         print(f"Deleted official contacts: {report.deleted_official_contacts}")
         print(f"Tombstones created: {report.tombstones_created}")
         print(f"Preserved application records: {report.preserved_application_records}")

@@ -2,7 +2,8 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from .maintenance_slots import LogicalSource, SlotState
@@ -743,14 +744,25 @@ class StudentProfile(Base):
 class SavedScholarship(Base):
     """A scholarship the student is keeping on a shortlist.
 
-    The unique pair makes saving idempotent, so a double click or a retried
-    request cannot produce two rows that then disagree about how many times the
-    student saved something.
+    The (user_id, scholarship_id) pair is unique for active (non-detached) rows
+    so a double click or a retried request cannot produce duplicates. Detached
+    history rows keep scholarship_id NULL and preserve the student's title
+    snapshot after a scholarship leaves the public catalogue.
     """
 
     __tablename__ = "saved_scholarships"
     __table_args__ = (
         Index("ix_saved_scholarships_user_created", "user_id", "created_at"),
+        # D-012: enforce idempotent saves at DB level for non-detached rows.
+        # Partial unique index allows multiple NULL scholarship_id rows (detached history).
+        Index(
+            "uq_saved_scholarships_user_scholarship_active",
+            "user_id",
+            "scholarship_id",
+            unique=True,
+            sqlite_where=text("scholarship_id IS NOT NULL"),
+            postgresql_where=text("scholarship_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -927,11 +939,13 @@ class PurgeExecutionLedger(Base):
 
 
 class ScholarshipEvidence(Base):
-    """Authoritative application-cycle evidence registry for purge Gate 6.
+    """Authoritative application-cycle evidence registry for closed-scholarship deletion.
 
-    One row per (scholarship_id, application_cycle). Evidence must be exact:
-    scholarship + cycle identity. Duplicate/conflicting rows fail closed in
-    Gate 6.
+    Owner decision (2026-12-19): DIRECT PERMANENT DELETION WITH PARENT.
+    When a CLOSED scholarship is permanently deleted, its ScholarshipEvidence rows
+    are deleted first in the same atomic DB transaction, then the scholarship row.
+    No archive, no SET NULL, no hidden retention, no preservation table writes.
+    FK remains NO ACTION / NOT NULL so the DB fails closed if deletion order is wrong.
     """
 
     __tablename__ = "scholarship_evidence"
@@ -974,55 +988,10 @@ class ScholarshipEvidence(Base):
     )
 
 
-class ScholarshipEvidenceArchive(Base):
-    """Immutable archive of scholarship_evidence rows removed by permanent
-    scholarship deletion (ScholarZone PR #107, P0: Gate 6 evidence retention).
-
-    Each row is a byte-exact copy of a ScholarshipEvidence row that was
-    archived and the live row deleted during the permanent-deletion
-    transaction. The table deliberately has no foreign key to scholarships:
-    the original scholarship identity is stored as data, so retention never
-    blocks and never conflicts with the deletion it preserves.
-
-    original_evidence_id is the primary key of the original evidence row;
-    the unique constraint plus ON CONFLICT DO NOTHING/UPDATE in the deletion
-    flow make retention idempotent across retries.
-    """
-
-    __tablename__ = "scholarship_evidence_archive"
-    __table_args__ = (
-        UniqueConstraint("original_evidence_id", name="uq_scholarship_evidence_archive_original_id"),
-        Index("ix_scholarship_evidence_archive_original_scholarship_id", "original_scholarship_id"),
-        Index("ix_scholarship_evidence_archive_content_hash", "content_hash"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    original_evidence_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    original_scholarship_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    scholarship_legacy_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    application_cycle: Mapped[str] = mapped_column(String(128), nullable=False)
-    official_domain: Mapped[str] = mapped_column(String(255), nullable=False)
-    official_url: Mapped[str] = mapped_column(String(2048), nullable=False)
-    source_title: Mapped[str] = mapped_column(String(512), nullable=False)
-    deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
-    deadline_precision: Mapped[str] = mapped_column(String(32), nullable=False, default="day")
-    supporting_excerpt: Mapped[str] = mapped_column(Text, nullable=False)
-    excerpt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    retrieval_date: Mapped[date] = mapped_column(Date, nullable=False)
-    reviewer: Mapped[str] = mapped_column(String(120), nullable=False)
-    decision: Mapped[str] = mapped_column(String(64), nullable=False)
-    provenance: Mapped[str | None] = mapped_column(Text, nullable=True)
-    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    archive_execution_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    preserved_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
+# NOTE (owner decision 2026-12-19, DIRECT_PERMANENT_DELETE_WITH_PARENT):
+# Historical `scholarship_evidence_archive` table may exist in older DBs from a
+# retired archive-first implementation. It is NOT used by runtime code and must
+# not be silently dropped or have its rows erased by application code/migrations.
 # ---------------------------------------------------------------------------
 # Study planner (Dream AI Mentor 2.0)
 # ---------------------------------------------------------------------------
@@ -1121,6 +1090,9 @@ class MentorMessage(Base):
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Structured discovery result payload (JSON, stored as JSONB on PostgreSQL).
+    # Nullable for legacy/text-only messages.
+    discovery_payload: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), nullable=True)
     # Unique generation-attempt identity for retry isolation. Each reservation
     # or retry claims a new UUID; stale attempts cannot mutate a newer one.
     attempt_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)

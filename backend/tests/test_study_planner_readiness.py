@@ -179,8 +179,9 @@ def test_authenticated_access_preserved(ready_engine):
     _override(db)
     try:
         with TestClient(app) as client:
-            r = client.post("/auth/login", json={"email": u.email, "password": "pw"})
+            r = client.post("/auth/login", json={"email": u.email, "password": "pw"}, headers={"Origin": "http://localhost:5173"})
             assert r.status_code == 200
+            client.headers.update({"Origin": "http://localhost:5173"})
             r2 = client.get("/study-plans")
             assert r2.status_code == 200
             r3 = client.post("/study-plans", json={"title": "Plan"})

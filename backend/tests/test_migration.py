@@ -980,16 +980,27 @@ def test_sqlite_migration_injected_failure_rollback():
             is_ddl = sql_text.startswith(('ALTER TABLE', 'CREATE TABLE', 'CREATE INDEX', 
                                            'DROP TABLE', 'CREATE TRIGGER', 'CREATE VIEW'))
             if is_ddl:
-                # Access the underlying DBAPI connection to check in_transaction
+                # Access the underlying DBAPI connection to check in_transaction.
+                # SQLAlchemy 2.0: driver_connection is the DBAPI connection (pysqlite).
+                # The migration engine uses isolation_level=None + explicit BEGIN IMMEDIATE,
+                # so the DBAPI connection must report an active transaction during DDL.
+                in_tx = None
                 try:
-                    dbapi_conn = conn.connection.connection  # sqlalchemy -> dbapi wrapper -> dbapi connection
-                    if hasattr(dbapi_conn, 'in_transaction'):
-                        dbaapi_in_transaction_before_ddl.append(dbapi_conn.in_transaction)
-                    else:
-                        # Fallback: check if we're in a transaction via connection state
-                        dbaapi_in_transaction_before_ddl.append(conn.in_transaction())
+                    dbapi_conn = getattr(conn, "driver_connection", None)
+                    if dbapi_conn is None:
+                        # SQLAlchemy 1.4/compat fallback
+                        dbapi_conn = conn.connection.driver_connection
+                    in_tx_attr = getattr(dbapi_conn, "in_transaction", None)
+                    in_tx = in_tx_attr() if callable(in_tx_attr) else in_tx_attr
                 except Exception:
-                    dbaapi_in_transaction_before_ddl.append(None)
+                    in_tx = None
+                if in_tx is None:
+                    # Last resort: SQLAlchemy's own transaction tracking.
+                    try:
+                        in_tx = bool(conn.in_transaction())
+                    except Exception:
+                        in_tx = None
+                dbaapi_in_transaction_before_ddl.append(in_tx)
 
         @event.listens_for(engine, "after_cursor_execute")
         def on_after_cursor_execute(conn, cursor, statement, parameters, context, executemany):

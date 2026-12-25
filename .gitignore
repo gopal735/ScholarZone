@@ -66,6 +66,11 @@ migration_validation.sql
 
 # Test artifacts
 .playwright-mcp/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.cache/
+frontend/playwright/.auth/
 
 # Documentation images (keep source docs)
 *.png

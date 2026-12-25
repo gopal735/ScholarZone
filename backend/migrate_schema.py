@@ -808,6 +808,58 @@ def generate_scholarship_column_statements(missing_columns: list[str], dialect: 
     return statements
 
 
+# Existing-table nullable relaxations (data-preserving). Runtime parity:
+# app.database._upgrade_application_outreach_nullable / SQLite table-rebuild path.
+# Allowlisted only; never SET NOT NULL.
+NULLABLE_RELAXATIONS: list[tuple[str, str]] = [
+    ("application_records", "scholarship_id"),
+    ("professor_outreach_records", "scholarship_id"),
+    ("saved_scholarships", "scholarship_id"),
+]
+
+
+def check_nullable_relaxation_mismatches(engine: Engine) -> list[dict[str, Any]]:
+    """Return allowlisted NOT NULL columns that canonical schema expects to be nullable."""
+    inspector = inspect(engine)
+    mismatches: list[dict[str, Any]] = []
+    for table_name, column_name in NULLABLE_RELAXATIONS:
+        if not inspector.has_table(table_name):
+            continue
+        columns = {column["name"]: column for column in inspector.get_columns(table_name)}
+        actual = columns.get(column_name)
+        if actual is None:
+            continue
+        if actual.get("nullable", True) is False:
+            mismatches.append(
+                {
+                    "table": table_name,
+                    "column": column_name,
+                    "actual_nullable": False,
+                    "expected_nullable": True,
+                }
+            )
+    return mismatches
+
+
+def generate_nullable_relaxation_statements(
+    mismatches: list[dict[str, Any]], dialect: str
+) -> list[str]:
+    """Generate safe nullable-relaxation statements.
+
+    PostgreSQL: idempotent ALTER COLUMN DROP NOT NULL (data-preserving).
+    SQLite: no auto-remediation here (table rebuild is handled by database.py startup;
+    migrate_schema apply is PG-gated in production).
+    """
+    if str(dialect).lower() != "postgresql":
+        return []
+    statements: list[str] = []
+    for mismatch in mismatches:
+        statements.append(
+            f"ALTER TABLE {mismatch['table']} ALTER COLUMN {mismatch['column']} DROP NOT NULL"
+        )
+    return statements
+
+
 def detect_duplicate_legacy_ids(target: Any) -> list[dict[str, Any]]:
     """Return non-null legacy_id values that occur more than once.
 
@@ -928,6 +980,11 @@ def dry_run(engine: Engine) -> dict[str, Any]:
         if idx_name not in existing_indexes:
             additional_index_stmts.append(stmt)
 
+    nullable_relaxation_mismatches = check_nullable_relaxation_mismatches(engine)
+    nullable_relaxation_statements = generate_nullable_relaxation_statements(
+        nullable_relaxation_mismatches, dialect
+    )
+
     # Read-only validation result, so operators can review incorrect existing
     # objects before apply.
     validation = validate_schema(engine)
@@ -951,7 +1008,9 @@ def dry_run(engine: Engine) -> dict[str, Any]:
         "image_reviews_create_statements": image_reviews_create_stmts,
         "image_reviews_index_statements": image_reviews_index_stmts,
         "additional_index_statements": additional_index_stmts,
-        "total_statements": len(create_stmts) + len(index_stmts) + len(scholarship_column_stmts) + len(scholarship_unique_index_stmts) + len(image_reviews_create_stmts) + len(image_reviews_index_stmts) + len(additional_index_stmts),
+        "nullable_relaxation_mismatches": nullable_relaxation_mismatches,
+        "nullable_relaxation_statements": nullable_relaxation_statements,
+        "total_statements": len(create_stmts) + len(index_stmts) + len(scholarship_column_stmts) + len(scholarship_unique_index_stmts) + len(image_reviews_create_stmts) + len(image_reviews_index_stmts) + len(additional_index_stmts) + len(nullable_relaxation_statements),
     }
 
 
@@ -984,10 +1043,10 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             raise RuntimeError(f"Backup/PITR gate failed: {error_msg}")
         print(f"[INFO] Backup/PITR verification passed: {backup_status['details'].get('evidence_ref', 'unknown')}")
 
-    applied = {"tables_created": [], "indexes_created": [], "columns_added": [], "errors": []}
+    applied = {"tables_created": [], "indexes_created": [], "columns_added": [], "nullable_relaxed": [], "errors": []}
     validation = None
 
-    def recompute_plan() -> tuple[list[str], list[str], list[str], list[str], list[str], list[str], list[str]]:
+    def recompute_plan() -> tuple[list[str], list[str], list[str], list[str], list[str], list[str], list[str], list[str]]:
         table_info = check_existing_supervisor_tables(engine)
         missing_tables = [t for t, info in table_info["tables"].items() if not info["exists"]]
         create_stmts = generate_create_statements(dialect, missing_tables)
@@ -1020,6 +1079,11 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             if idx_name not in existing_indexes:
                 additional_index_stmts.append(stmt)
 
+        nullable_relaxation_mismatches = check_nullable_relaxation_mismatches(engine)
+        nullable_relaxation_stmts = generate_nullable_relaxation_statements(
+            nullable_relaxation_mismatches, dialect
+        )
+
         return (
             create_stmts,
             index_stmts,
@@ -1028,6 +1092,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             image_reviews_create_stmts,
             image_reviews_index_stmts,
             additional_index_stmts,
+            nullable_relaxation_stmts,
         )
 
     if is_sqlite:
@@ -1043,6 +1108,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                     image_reviews_create_stmts,
                     image_reviews_index_stmts,
                     additional_index_stmts,
+                    nullable_relaxation_stmts,
                 ) = recompute_plan()
 
                 for stmt in create_stmts:
@@ -1087,6 +1153,11 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                 for stmt in additional_index_stmts:
                     conn.execute(text(stmt))
                     applied["indexes_created"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                for stmt in nullable_relaxation_stmts:
+                    conn.execute(text(stmt))
+                    applied["nullable_relaxed"].append(stmt)
                     print(f"[APPLIED] {stmt}")
 
                 validation = validate_schema_with_connection(conn)
@@ -1120,6 +1191,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                     image_reviews_create_stmts,
                     image_reviews_index_stmts,
                     additional_index_stmts,
+                    nullable_relaxation_stmts,
                 ) = recompute_plan()
 
                 for stmt in create_stmts:
@@ -1164,6 +1236,11 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                 for stmt in additional_index_stmts:
                     conn.execute(text(stmt))
                     applied["indexes_created"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                for stmt in nullable_relaxation_stmts:
+                    conn.execute(text(stmt))
+                    applied["nullable_relaxed"].append(stmt)
                     print(f"[APPLIED] {stmt}")
 
                 validation = validate_schema_with_connection(conn)

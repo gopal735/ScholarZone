@@ -248,89 +248,33 @@ curl -X POST https://your-api.onrender.com/internal/verify/trigger
 
 Expected: `401 Unauthorized`
 
-### Test With Wrong Secret
+### Controlled Maintenance Check
+
+Run a bounded, non-destructive stage in a controlled operator shell (with approved DB env configured):
 
 ```bash
-curl -X POST https://your-api.onrender.com/internal/verify/trigger \
-  -H "X-Verification-Secret: wrong-secret"
+cd backend
+python -m app.jobs.scholarzone_maintenance --stage stats --dry-run
 ```
 
-Expected: `401 Unauthorized`
-
-### Test With Correct Secret
-
-```bash
-curl -X POST https://your-api.onrender.com/internal/verify/trigger \
-  -H "X-Verification-Secret: $SCHOLARZONE_VERIFICATION_SECRET"
-```
-
-Expected: `202 Accepted`
-
-### Run Small Batch Test
-
-Modify the verification to process only a few records:
-1. Access Render shell
-2. Run a controlled test with limited records
-3. Check database integrity afterward
+This verifies the worker can start and read the DB without exposing any HTTP maintenance endpoint.
 
 ---
 
-## Phase 9: Enable Scheduled Verification (GitHub Actions)
+## Phase 9: Scheduled Maintenance (GitHub Actions)
 
 **ONLY AFTER ALL PREVIOUS PHASES PASS**
 
-The autonomous verification trigger is provided by a GitHub Actions scheduled
-workflow. It runs every 12 hours and calls the existing
-`POST /internal/verify/trigger` endpoint.
+There is currently **no** scheduled Vercel cron and **no** `verification-cron.yml` workflow in this repository. The former `/internal/verify/trigger` HTTP trigger is removed.
 
-### Required GitHub Repository Settings
+If scheduled maintenance is re-enabled, use a GitHub Actions workflow that runs the direct worker (no public endpoint), with:
+- `permissions: contents: read`
+- `concurrency` (no overlapping runs)
+- `workflow_dispatch` + explicit UTC `schedule`
+- required DB secret (`SCHOLARZONE_DATABASE_URL` / approved secret name) provided only to the job
+- explicit stage selection and owner-approved evidence/gates before any deleting stage
 
-1. Go to your GitHub repository → **Settings** → **Secrets and variables** → **Actions**
-2. Create the following **Repository secret**:
-
-   | Name | Description |
-   |------|-------------|
-   | `SCHOLARZONE_VERIFICATION_SECRET` | Must match the `SCHOLARZONE_VERIFICATION_SECRET` value configured in Render for `scholarzone-api`. Generate a strong random string (e.g., `openssl rand -hex 32`). |
-
-3. Create the following **Repository variable**:
-
-   | Name | Description |
-   |------|-------------|
-   | `SCHOLARZONE_API_URL` | Public HTTPS URL of the deployed Render web service (e.g., `https://scholarzone-api.onrender.com`). |
-
-### Verify the Workflow
-
-The workflow file `.github/workflows/verification-cron.yml` is already present in
-the repository and configured with:
-
-- **Schedule**: `7 */12 * * *` (runs at 00:07 and 12:07 UTC daily)
-- **Manual trigger**: `workflow_dispatch` available in the GitHub Actions UI
-- **Overlap protection**: `concurrency` group `verification-trigger` with `cancel-in-progress: true`
-
-To manually test before relying on the schedule:
-
-```bash
-# In GitHub repository → Actions → ScholarZone Verification Trigger → Run workflow
-```
-
-Or from a local shell (replace with your actual values):
-
-```bash
-curl -sf -X POST "https://your-api.onrender.com/internal/verify/trigger" \
-  -H "X-Verification-Secret: your-secret-here"
-```
-
-Expected response: `202 Accepted`
-
-### Troubleshooting
-
-If the workflow fails:
-
-1. Verify `SCHOLARZONE_VERIFICATION_SECRET` is set in GitHub repository secrets
-2. Verify `SCHOLARZONE_API_URL` is set in GitHub repository variables
-3. Confirm the secret value matches the Render environment variable for `scholarzone-api`
-4. Check the Render web service is running and reachable
-5. Review GitHub Actions run logs for HTTP response codes
+Do not configure Vercel cron to call an internal HTTP maintenance path.
 
 ---
 
@@ -340,9 +284,9 @@ If the workflow fails:
 
 - [ ] Web service is running remotely
 - [ ] PostgreSQL is provisioned and accessible
-- [ ] GitHub Actions workflow is configured with secrets/variables
-- [ ] Verification trigger works remotely
-- [ ] Scheduler execution is visible in GitHub Actions and Render logs
+- [ ] Maintenance workflow (if enabled) uses GitHub Actions direct worker with secrets/concurrency (no HTTP trigger)
+- [ ] Manual maintenance command works in controlled context
+- [ ] Scheduler execution is visible in GitHub Actions logs (if scheduled)
 - [ ] Database changes/history are visible remotely
 
 ### Confirm Independence
@@ -375,13 +319,13 @@ If the workflow fails:
 2. Verify schema is created first
 3. Check for data type mismatches
 
-### Scheduled Verification Fails
+### Scheduled Maintenance Fails
 
-1. Verify `SCHOLARZONE_VERIFICATION_SECRET` is set in GitHub repository secrets
-2. Verify `SCHOLARZONE_API_URL` is set in GitHub repository variables
-3. Confirm the secret matches the Render environment variable for `scholarzone-api`
-4. Review GitHub Actions run logs for HTTP response codes
-5. Check Render logs for endpoint errors
+1. Verify the GitHub Actions workflow (if present) uses the direct worker and has no HTTP maintenance trigger
+2. Verify required DB secret/vars are set in GitHub Actions (names only in docs)
+3. Review GitHub Actions run logs for worker/stage errors
+4. Check database connectivity and schema readiness
+5. Confirm no Vercel cron points to a removed internal maintenance endpoint
 
 ---
 
@@ -389,6 +333,6 @@ If the workflow fails:
 
 1. **Never commit secrets to Git**
 2. **Use Render environment variables for secrets**
-3. **Keep `SCHOLARZONE_VERIFICATION_SECRET` secure**
+3. **Do not expose internal maintenance HTTP triggers; keep secrets in secret stores**
 4. **Restrict `SCHOLARZONE_ALLOWED_ORIGINS` to your domain(s)**
 5. **Monitor Render logs for unauthorized access attempts**

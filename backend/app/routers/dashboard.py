@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -47,8 +47,16 @@ from ..services.dashboard import (
 )
 from ..services.matching.types import MatchProfileRequest
 from ..repositories.scholarships import public_visibility_conditions
+from ..services.request_origin import RequestOriginError, enforce_same_origin
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+
+def _same_origin_guard(request: Request) -> None:
+    try:
+        enforce_same_origin(request)
+    except RequestOriginError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 
 def _require_public_scholarship(db: Session, scholarship_id: int) -> Scholarship:
@@ -106,6 +114,7 @@ def read_profile(
 @router.put("/profile")
 def write_profile(
     payload: ProfileUpdateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
 ) -> dict:
@@ -116,6 +125,7 @@ def write_profile(
     browser happened to send. An unknown key is a 422 rather than a silent drop:
     a field the student typed should never disappear without an error.
     """
+    _same_origin_guard(request)
     try:
         validated = MatchProfileRequest.model_validate(payload.profile)
     except PydanticValidationError as error:
@@ -164,15 +174,16 @@ def list_saved(
         db.execute(
             select(SavedScholarship.scholarship_id)
             .where(SavedScholarship.user_id == user.id)
-            .order_by(SavedScholarship.scholarship_id.asc())
+            .order_by(SavedScholarship.created_at.desc(), SavedScholarship.id.desc())
             .limit(MAX_SAVED_ITEMS)
         ).scalars()
     )
-    return {"scholarship_ids": list(rows), "count": len(rows)}
+    return {"scholarship_ids": list(rows), "count": count_saved(db, user.id)}
 
 
 @router.post("/saved", response_model=SavedMutationResponse)
 def save_scholarship(
+    request: Request,
     scholarship_id: int = Query(..., description="The scholarship to add to the shortlist."),
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
@@ -182,21 +193,43 @@ def save_scholarship(
     Saving the same scholarship twice is a success, not a conflict: the unique
     pair makes it a no-op, which is what a double-clicked button should do.
     """
-    _require_public_scholarship(db, scholarship_id)
+    _same_origin_guard(request)
+    scholarship = _require_public_scholarship(db, scholarship_id)
 
     existing = db.execute(
-        select(SavedScholarship).where(
+        select(SavedScholarship.id).where(
             SavedScholarship.user_id == user.id,
             SavedScholarship.scholarship_id == scholarship_id,
         )
     ).scalar_one_or_none()
 
     if existing is None:
-        db.add(SavedScholarship(user_id=user.id, scholarship_id=scholarship_id))
+        # Enforce cap only when this would create a new row.
+        current_count = count_saved(db, user.id)
+        if current_count >= MAX_SAVED_ITEMS:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"You can save up to {MAX_SAVED_ITEMS} scholarships.",
+            )
+
+        db.add(
+            SavedScholarship(
+                user_id=user.id,
+                scholarship_id=scholarship_id,
+                scholarship_title_snapshot=scholarship.title,
+            )
+        )
         try:
             db.commit()
         except IntegrityError:
+            # Race condition / DB uniqueness guard: treat as idempotent success.
             db.rollback()
+            db.execute(
+                select(SavedScholarship.id).where(
+                    SavedScholarship.user_id == user.id,
+                    SavedScholarship.scholarship_id == scholarship_id,
+                )
+            ).scalar_one_or_none()
 
     return SavedMutationResponse(
         scholarship_id=scholarship_id, saved=True, saved_count=count_saved(db, user.id)
@@ -206,24 +239,29 @@ def save_scholarship(
 @router.delete("/saved/{scholarship_id}", response_model=SavedMutationResponse)
 def remove_saved_scholarship(
     scholarship_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
 ) -> SavedMutationResponse:
     """Remove from the shortlist.
 
-    Scoped to the caller's own row, so this removes nothing when the id belongs
+    Scoped to the caller's own rows, so this removes nothing when the id belongs
     to another student - and does not say so, because that would confirm the
     item exists.
     """
-    record = db.execute(
-        select(SavedScholarship).where(
-            SavedScholarship.user_id == user.id,
-            SavedScholarship.scholarship_id == scholarship_id,
-        )
-    ).scalar_one_or_none()
+    _same_origin_guard(request)
+    rows = list(
+        db.execute(
+            select(SavedScholarship).where(
+                SavedScholarship.user_id == user.id,
+                SavedScholarship.scholarship_id == scholarship_id,
+            )
+        ).scalars()
+    )
 
-    if record is not None:
-        db.delete(record)
+    if rows:
+        for record in rows:
+            db.delete(record)
         db.commit()
 
     return SavedMutationResponse(
@@ -235,6 +273,7 @@ def remove_saved_scholarship(
 def set_application_state(
     scholarship_id: int,
     payload: ApplicationUpsertRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
 ) -> dict:
@@ -246,6 +285,7 @@ def set_application_state(
     driving a workflow, and inventing a legal-move matrix here would be the
     beginning of the Application Workspace rather than the end of it.
     """
+    _same_origin_guard(request)
     _require_public_scholarship(db, scholarship_id)
 
     record = db.execute(
@@ -310,9 +350,11 @@ def list_applications(
 @router.delete("/saved/row/{saved_id}", response_model=SavedMutationResponse)
 def remove_saved_scholarship_by_row(
     saved_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
 ) -> SavedMutationResponse:
+    _same_origin_guard(request)
     record = db.execute(
         select(SavedScholarship).where(
             SavedScholarship.id == saved_id,
@@ -334,9 +376,11 @@ def remove_saved_scholarship_by_row(
 def set_application_state_by_row(
     application_id: int,
     payload: ApplicationUpsertRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
 ) -> dict:
+    _same_origin_guard(request)
     record = db.execute(
         select(ApplicationRecord).where(
             ApplicationRecord.id == application_id,
