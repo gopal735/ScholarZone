@@ -1,7 +1,7 @@
 ﻿## Summary (V17 production-readiness consolidation; factual status)
 
 - PR: #133 (`release/v17-final-production-readiness` -> `master`) — **draft / OPEN / not merged**.
-- Latest pushed code head: `0dfaa64a46cd4cfdef6796565ddbc5c1c8367159` ("docs: publish PR 133 CI-green release evidence", docs-only PR body publication). Local `HEAD` = `origin/release/v17-final-production-readiness` = PR `headRefOid` (verified after push). CI evidence below is for `b4e6e97368d8834c0c6a2e6ef8926dc088b803cb` ("docs: refresh PR 133 release evidence status"), the code/docs-refresh commit being evidenced; CI for this docs-only `0dfaa64a` head must be checked separately after push.
+- Latest pushed code head: `f6eba1cf4edeb99750db96c0f7426a9cd9504536` ("docs: publish PR 133 CI-green release evidence", docs-only PR body publication). Local `HEAD` = `origin/release/v17-final-production-readiness` = PR `headRefOid` (verified after push). CI evidence below is for `b4e6e97368d8834c0c6a2e6ef8926dc088b803cb` ("docs: refresh PR 133 release evidence status"), the code/docs-refresh commit being evidenced; CI for this docs-only `f6eba1cf` head must be checked separately after push.
 - Merge reconciliation: `19539b8d7050c20605c4a82b445fa1c80112f3b9` merged `origin/master` `1217adfd66cf57b74a94edee8990cf155cf526b1` (includes #134 #135 #136) into this release branch (parent2 = 1217adfd). Master reconciliation is in-branch/pushed.
 - PR mergeability (GitHub, verified): `mergeable=MERGEABLE`, `mergeStateStatus=CLEAN`, `reviewDecision=` (empty), draft=true. Not merged. Review/ready-for-review/merge remain owner actions.
 - No production DB/secret/config/deploy/purge/restore/migration performed. No force-push/amend/rebase/reset.
@@ -165,8 +165,8 @@ npm run build
 
 ## Merge / release note
 - This PR branch is **not merged**. Master reconciliation (`19539b8d`, includes #134/#135/#136) is in-branch/pushed. PR is currently `mergeable=MERGEABLE`, `mergeStateStatus=CLEAN` (GitHub, verified 2026-12-29), draft=true, not approved.
-- **Latest pushed code head:** `0dfaa64a46cd4cfdef6796565ddbc5c1c8367159` (docs-only PR body publication). Local `HEAD` = `origin/release/v17-final-production-readiness` = PR `headRefOid` after push.
-- **CI-evidenced code head:** `b4e6e97368d8834c0c6a2e6ef8926dc088b803cb` ("docs: refresh PR 133 release evidence status"). CI for `b4e6e973` is green: all 8 GitHub Actions workflow runs found for this SHA completed with `conclusion=success` (push: ScholarZone CI 51736485302, Test Workflow 51736485475, Minimal CI 51736485373; pull_request: ScholarZone CI 51736492438, Catalogue Snapshot 51736492502, Zero-Paid Dependency Guard 51736492505, Test Workflow 51736492566, Minimal CI 51736492568). CI for docs-only `0dfaa64a` must be checked separately after push.
+- **Latest pushed code head:** `f6eba1cf4edeb99750db96c0f7426a9cd9504536` (docs-only PR body publication). Local `HEAD` = `origin/release/v17-final-production-readiness` = PR `headRefOid` after push.
+- **CI-evidenced code head:** `b4e6e97368d8834c0c6a2e6ef8926dc088b803cb` ("docs: refresh PR 133 release evidence status"). CI for `b4e6e973` is green: all 8 GitHub Actions workflow runs found for this SHA completed with `conclusion=success` (push: ScholarZone CI 51736485302, Test Workflow 51736485475, Minimal CI 51736485373; pull_request: ScholarZone CI 51736492438, Catalogue Snapshot 51736492502, Zero-Paid Dependency Guard 51736492505, Test Workflow 51736492566, Minimal CI 51736492568). CI for docs-only `f6eba1cf` must be checked separately after push.
 - Historical heads `52d8d127` and `0978f7d7` retain green exact-SHA evidence but are superseded by `b4e6e973`.
 
 ## Review Checklist
