@@ -448,6 +448,16 @@ jobs:
     # Always run summary even when jobs fail or are skipped
     needs: [gate1-atomicity, gate2-identity, gate3-dependencies, gate4-backup, gate5-classification, gate6-cycle-validation, gate7-git-safety]
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:

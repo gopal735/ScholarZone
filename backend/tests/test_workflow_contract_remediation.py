@@ -143,3 +143,28 @@ def test_production_gpg_cleanup_always():
     cleanup = [s for s in steps if isinstance(s, dict) and "Clean up ephemeral GPG keyring" in str(s.get("name", ""))]
     assert cleanup
     assert cleanup[0].get("if") == "always()"
+
+
+def test_production_summary_job_checks_out_and_sets_up_python():
+    data = yaml.safe_load(PRODUCTION_WORKFLOW.read_text(encoding="utf-8"))
+    steps = data["jobs"]["summary"].get("steps", [])
+    checkout_index = None
+    setup_python_index = None
+    summary_index = None
+
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            continue
+        uses = str(step.get("uses", ""))
+        if uses.startswith("actions/checkout@"):
+            checkout_index = index
+        if uses.startswith("actions/setup-python@"):
+            setup_python_index = index
+        if "summary.py" in str(step.get("run", "")):
+            summary_index = index
+
+    assert checkout_index is not None, "summary job must check out the repository"
+    assert setup_python_index is not None, "summary job must set up Python"
+    assert summary_index is not None, "summary job must invoke summary.py"
+    assert checkout_index < summary_index, "checkout must precede summary generation"
+    assert setup_python_index < summary_index, "Python setup must precede summary generation"
