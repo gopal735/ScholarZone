@@ -1019,7 +1019,6 @@ class StudyPlan(Base):
 
 class StudyPlanTask(Base):
     __tablename__ = "study_plan_tasks"
-    __table_args__ = (UniqueConstraint("plan_id", "position", name="uq_study_plan_task_plan_position"),)
     __table_args__ = (
         UniqueConstraint("plan_id", "position", name="uq_study_plan_tasks_plan_position"),
         Index("ix_study_plan_tasks_plan_status", "plan_id", "status"),
@@ -1073,6 +1072,8 @@ class MentorMessage(Base):
     __table_args__ = (
         Index("ix_mentor_messages_conversation_seq", "conversation_id", "sequence_number"),
         Index("ix_mentor_messages_user_created", "user_id", "created_at"),
+        Index("ix_mentor_messages_source_user", "source_user_message_id"),
+        Index("ix_mentor_messages_attempt", "attempt_id"),
         UniqueConstraint("conversation_id", "role", "request_id", name="uq_mentor_messages_conv_role_request"),
     )
 
@@ -1084,7 +1085,7 @@ class MentorMessage(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     sequence_number: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    source_user_message_id: Mapped[int | None] = mapped_column(ForeignKey("mentor_messages.id", ondelete="SET NULL"), nullable=True, index=True)
+    source_user_message_id: Mapped[int | None] = mapped_column(ForeignKey("mentor_messages.id", ondelete="SET NULL"), nullable=True)
     provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1095,7 +1096,7 @@ class MentorMessage(Base):
     discovery_payload: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), nullable=True)
     # Unique generation-attempt identity for retry isolation. Each reservation
     # or retry claims a new UUID; stale attempts cannot mutate a newer one.
-    attempt_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    attempt_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

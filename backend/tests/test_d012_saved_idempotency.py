@@ -2,6 +2,10 @@
 
 from datetime import datetime, timezone
 import os
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select, text
@@ -515,3 +519,164 @@ def test_d012_upgrade_fails_closed_when_active_duplicate_rows_exist(tmp_path):
         assert remaining == 2
     finally:
         _restore(client, original)
+
+
+def _require_psql():
+    if not shutil.which("psql"):
+        pytest.skip("psql not on PATH")
+
+
+def _admin_url(test_url: str) -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(test_url)
+    return urlunsplit((parts.scheme, parts.netloc, "/postgres", parts.query, parts.fragment))
+
+
+def _db_url(test_url: str, dbname: str) -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(test_url)
+    return urlunsplit((parts.scheme, parts.netloc, f"/{dbname}", parts.query, parts.fragment))
+
+
+def _psql(url: str, sql: str | None = None, *, script: str | None = None):
+    args = ["psql", url, "-v", "ON_ERROR_STOP=1"]
+    if script is not None:
+        args.extend(["-f", script])
+    else:
+        args.extend(["-At", "-c", sql])
+    return subprocess.run(args, capture_output=True, text=True, check=True)
+
+
+@pytest.mark.integration
+def test_d012_postgres_migration_applies_partial_index_and_preserves_detached_history():
+    _require_psql()
+    test_url = os.environ.get("TEST_POSTGRESQL_URL")
+    if not test_url:
+        pytest.skip("TEST_POSTGRESQL_URL not set")
+
+    from app.test_db_safety import (
+        validate_disposable_postgres_url,
+        verify_disposable_db_identity,
+    )
+    from sqlalchemy import create_engine
+
+    allow_flag = os.environ.get("SCHOLARZONE_ALLOW_DESTRUCTIVE_TEST_DB")
+    expected_port = int(os.environ.get("TEST_POSTGRESQL_EXPECTED_PORT", "5432"))
+    validate_disposable_postgres_url(test_url, allow_flag, expected_port)
+
+    app_url = os.environ.get("SCHOLARZONE_DATABASE_URL")
+    assert not app_url or test_url != app_url
+
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "20261221_saved_shortlist_unique_active_d012.sql"
+    )
+    assert migration_path.is_file()
+
+    admin = _admin_url(test_url)
+    suffix = uuid.uuid4().hex[:10]
+    dbname = f"sz_d012_{suffix}"
+    db_url = _db_url(test_url, dbname)
+    created = False
+    engine = None
+    try:
+        _psql(admin, f'CREATE DATABASE "{dbname}"')
+        created = True
+
+        engine = create_engine(db_url)
+        with engine.connect() as conn:
+            verify_disposable_db_identity(conn, dbname)
+
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE saved_scholarships (
+                        id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+                        user_id INTEGER NOT NULL,
+                        scholarship_id INTEGER,
+                        scholarship_title_snapshot VARCHAR(500),
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
+                )
+            )
+
+        _psql(db_url, script=str(migration_path))
+        # Re-apply is idempotent.
+        _psql(db_url, script=str(migration_path))
+
+        with engine.begin() as conn:
+            indexes = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname = current_schema() "
+                        "AND tablename = 'saved_scholarships'"
+                    )
+                )
+            }
+            assert "uq_saved_scholarships_user_scholarship_active" in indexes
+
+            conn.execute(
+                text(
+                    "INSERT INTO saved_scholarships "
+                    "(user_id, scholarship_id, scholarship_title_snapshot) "
+                    "VALUES (1, NULL, 'detached-a')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO saved_scholarships "
+                    "(user_id, scholarship_id, scholarship_title_snapshot) "
+                    "VALUES (1, NULL, 'detached-b')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO saved_scholarships "
+                    "(user_id, scholarship_id, scholarship_title_snapshot) "
+                    "VALUES (1, 10, 'active')"
+                )
+            )
+
+        # Duplicate active save is rejected by the partial unique index.
+        with engine.connect() as conn:
+            with pytest.raises(IntegrityError):
+                with conn.begin():
+                    conn.execute(
+                        text(
+                            "INSERT INTO saved_scholarships "
+                            "(user_id, scholarship_id, scholarship_title_snapshot) "
+                            "VALUES (1, 10, 'active-duplicate')"
+                        )
+                    )
+
+        with engine.connect() as conn:
+            detached_count = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM saved_scholarships "
+                    "WHERE scholarship_id IS NULL"
+                )
+            ).scalar_one()
+            assert detached_count == 2
+    finally:
+        if engine is not None:
+            engine.dispose()
+        if created:
+            subprocess.run(
+                [
+                    "psql",
+                    admin,
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-c",
+                    f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)',
+                ],
+                capture_output=True,
+                text=True,
+            )

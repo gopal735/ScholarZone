@@ -347,7 +347,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             completed_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            CONSTRAINT uq_study_plan_task_plan_position UNIQUE (plan_id, position)
+            CONSTRAINT uq_study_plan_tasks_plan_position UNIQUE (plan_id, position)
         """,
         "sqlite": """
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -364,7 +364,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             completed_at DATETIME,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            CONSTRAINT uq_study_plan_task_plan_position UNIQUE (plan_id, position)
+            CONSTRAINT uq_study_plan_tasks_plan_position UNIQUE (plan_id, position)
         """,
     },
     "scholarship_supervisor_applicability": {

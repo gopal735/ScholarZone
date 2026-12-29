@@ -860,6 +860,170 @@ def generate_nullable_relaxation_statements(
     return statements
 
 
+# ============================================================
+# D-012 saved shortlist reconciliation
+# ============================================================
+
+SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_COLUMN = "scholarship_title_snapshot"
+SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_TYPE = "VARCHAR(500)"
+D012_ACTIVE_INDEX_NAME = "uq_saved_scholarships_user_scholarship_active"
+D012_OBSOLETE_INDEX_NAME = "uq_saved_scholarships_user_scholarship"
+D012_ACTIVE_INDEX_SQL = (
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_saved_scholarships_user_scholarship_active "
+    "ON saved_scholarships (user_id, scholarship_id) "
+    "WHERE scholarship_id IS NOT NULL"
+)
+D012_NULLABLE_TABLES: tuple[str, ...] = (
+    "saved_scholarships",
+    "application_records",
+    "professor_outreach_records",
+)
+
+
+def _resolve_connection(target: Any) -> tuple[Connection, bool]:
+    """Return (connection, should_close) for an Engine or Connection."""
+    if isinstance(target, Connection):
+        return target, False
+    return target.connect(), True
+
+
+def detect_duplicate_active_saved_scholarships(target: Any) -> list[dict[str, Any]]:
+    """Return non-NULL duplicate active saved_scholarships groups.
+
+    Read-only: never deletes/merges rows. Accepts an Engine or a Connection.
+    """
+    conn, close = _resolve_connection(target)
+    try:
+        inspector = inspect(conn)
+        if not inspector.has_table("saved_scholarships"):
+            return []
+        rows = conn.execute(
+            text(
+                "SELECT user_id, scholarship_id, COUNT(*) AS duplicate_count "
+                "FROM saved_scholarships WHERE scholarship_id IS NOT NULL "
+                "GROUP BY user_id, scholarship_id HAVING COUNT(*) > 1 "
+                "ORDER BY duplicate_count DESC, user_id ASC, scholarship_id ASC"
+            )
+        ).fetchall()
+        return [
+            {
+                "user_id": row[0],
+                "scholarship_id": row[1],
+                "count": int(row[2]),
+            }
+            for row in rows
+        ]
+    finally:
+        if close:
+            conn.close()
+
+
+def check_saved_scholarship_snapshot_column(target: Any) -> bool:
+    """Return True when saved_scholarships.scholarship_title_snapshot exists."""
+    conn, close = _resolve_connection(target)
+    try:
+        inspector = inspect(conn)
+        if not inspector.has_table("saved_scholarships"):
+            return False
+        return any(
+            column["name"] == SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_COLUMN
+            for column in inspector.get_columns("saved_scholarships")
+        )
+    finally:
+        if close:
+            conn.close()
+
+
+def check_d012_obsolete_uniqueness(target: Any) -> bool:
+    """Return True when the obsolete full (user_id, scholarship_id) index/constraint exists."""
+    conn, close = _resolve_connection(target)
+    try:
+        inspector = inspect(conn)
+        if not inspector.has_table("saved_scholarships"):
+            return False
+        index_names = {
+            index.get("name") for index in inspector.get_indexes("saved_scholarships")
+        }
+        if D012_OBSOLETE_INDEX_NAME in index_names:
+            return True
+        try:
+            constraint_names = {
+                constraint.get("name")
+                for constraint in inspector.get_unique_constraints("saved_scholarships")
+            }
+        except Exception:
+            constraint_names = set()
+        return D012_OBSOLETE_INDEX_NAME in constraint_names
+    finally:
+        if close:
+            conn.close()
+
+
+def get_d012_active_index(target: Any) -> dict[str, Any] | None:
+    """Return the active D-012 partial index metadata when present."""
+    conn, close = _resolve_connection(target)
+    try:
+        inspector = inspect(conn)
+        if not inspector.has_table("saved_scholarships"):
+            return None
+        for index in get_all_indexes_with_pragma(conn, "saved_scholarships"):
+            if index.get("name") == D012_ACTIVE_INDEX_NAME:
+                return index
+        return None
+    finally:
+        if close:
+            conn.close()
+
+
+def d012_active_index_is_expected(index: dict[str, Any] | None) -> bool:
+    """Validate the D-012 active index shape: unique, exact columns, partial."""
+    if not index:
+        return False
+    if not bool(index.get("unique")):
+        return False
+    if list(index.get("column_names") or []) != ["user_id", "scholarship_id"]:
+        return False
+    predicate = _normalize_index_predicate(index.get("predicate"))
+    predicate_known = bool(index.get("predicate_known", True))
+    return predicate_known and predicate == "scholarship_id IS NOT NULL"
+
+
+def generate_d012_pre_statements(
+    dialect: str,
+    snapshot_present: bool,
+    obsolete_present: bool,
+) -> list[str]:
+    """Generate additive snapshot-column and obsolete-index cleanup statements."""
+    statements: list[str] = []
+    is_sqlite = str(dialect).lower() == "sqlite"
+    if not snapshot_present:
+        if is_sqlite:
+            statements.append(
+                "ALTER TABLE saved_scholarships ADD COLUMN "
+                f"{SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_COLUMN} {SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_TYPE}"
+            )
+        else:
+            statements.append(
+                "ALTER TABLE saved_scholarships ADD COLUMN IF NOT EXISTS "
+                f"{SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_COLUMN} {SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_TYPE}"
+            )
+    if obsolete_present:
+        if is_sqlite:
+            statements.append("DROP INDEX IF EXISTS uq_saved_scholarships_user_scholarship")
+        else:
+            # Constraint form first (drops its backing index), then standalone index.
+            statements.append(
+                "ALTER TABLE saved_scholarships "
+                "DROP CONSTRAINT IF EXISTS uq_saved_scholarships_user_scholarship"
+            )
+            statements.append("DROP INDEX IF EXISTS uq_saved_scholarships_user_scholarship")
+    return statements
+
+
+def generate_d012_index_statements(active_index_present: bool) -> list[str]:
+    return [] if active_index_present else [D012_ACTIVE_INDEX_SQL]
+
+
 def detect_duplicate_legacy_ids(target: Any) -> list[dict[str, Any]]:
     """Return non-null legacy_id values that occur more than once.
 
@@ -985,6 +1149,39 @@ def dry_run(engine: Engine) -> dict[str, Any]:
         nullable_relaxation_mismatches, dialect
     )
 
+    # D-012 saved shortlist reconciliation (snapshot column, obsolete cleanup,
+    # partial unique index). Only planned when the table exists.
+    inspector = inspect(engine)
+    has_saved_scholarships = inspector.has_table("saved_scholarships")
+    d012_snapshot_present = (
+        check_saved_scholarship_snapshot_column(engine) if has_saved_scholarships else False
+    )
+    d012_obsolete_present = (
+        check_d012_obsolete_uniqueness(engine) if has_saved_scholarships else False
+    )
+    d012_active_index = (
+        get_d012_active_index(engine) if has_saved_scholarships else None
+    )
+    d012_active_index_present = d012_active_index is not None
+    d012_active_index_ok = d012_active_index_is_expected(d012_active_index)
+    d012_pre_statements = (
+        generate_d012_pre_statements(
+            dialect, d012_snapshot_present, d012_obsolete_present
+        )
+        if has_saved_scholarships
+        else []
+    )
+    d012_index_statements = (
+        generate_d012_index_statements(d012_active_index_present)
+        if has_saved_scholarships
+        else []
+    )
+    d012_duplicate_active_rows = (
+        detect_duplicate_active_saved_scholarships(engine)
+        if has_saved_scholarships
+        else []
+    )
+
     # Read-only validation result, so operators can review incorrect existing
     # objects before apply.
     validation = validate_schema(engine)
@@ -1010,7 +1207,17 @@ def dry_run(engine: Engine) -> dict[str, Any]:
         "additional_index_statements": additional_index_stmts,
         "nullable_relaxation_mismatches": nullable_relaxation_mismatches,
         "nullable_relaxation_statements": nullable_relaxation_statements,
-        "total_statements": len(create_stmts) + len(index_stmts) + len(scholarship_column_stmts) + len(scholarship_unique_index_stmts) + len(image_reviews_create_stmts) + len(image_reviews_index_stmts) + len(additional_index_stmts) + len(nullable_relaxation_statements),
+        "d012_saved_scholarships": {
+            "table_exists": has_saved_scholarships,
+            "scholarship_title_snapshot_present": d012_snapshot_present,
+            "obsolete_unique_present": d012_obsolete_present,
+            "active_index_present": d012_active_index_present,
+            "active_index_valid": d012_active_index_ok,
+            "duplicate_active_rows": d012_duplicate_active_rows,
+        },
+        "d012_statement_count": len(d012_pre_statements) + len(d012_index_statements),
+        "d012_statements": d012_pre_statements + d012_index_statements,
+        "total_statements": len(create_stmts) + len(index_stmts) + len(scholarship_column_stmts) + len(scholarship_unique_index_stmts) + len(image_reviews_create_stmts) + len(image_reviews_index_stmts) + len(additional_index_stmts) + len(nullable_relaxation_statements) + len(d012_pre_statements) + len(d012_index_statements),
     }
 
 
@@ -1043,10 +1250,20 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             raise RuntimeError(f"Backup/PITR gate failed: {error_msg}")
         print(f"[INFO] Backup/PITR verification passed: {backup_status['details'].get('evidence_ref', 'unknown')}")
 
-    applied = {"tables_created": [], "indexes_created": [], "columns_added": [], "nullable_relaxed": [], "errors": []}
+    applied = {
+        "tables_created": [],
+        "indexes_created": [],
+        "columns_added": [],
+        "nullable_relaxed": [],
+        "d012_statements": [],
+        "errors": [],
+    }
     validation = None
 
-    def recompute_plan() -> tuple[list[str], list[str], list[str], list[str], list[str], list[str], list[str], list[str]]:
+    def recompute_plan() -> tuple[
+        list[str], list[str], list[str], list[str], list[str],
+        list[str], list[str], list[str], list[str], list[str],
+    ]:
         table_info = check_existing_supervisor_tables(engine)
         missing_tables = [t for t, info in table_info["tables"].items() if not info["exists"]]
         create_stmts = generate_create_statements(dialect, missing_tables)
@@ -1084,6 +1301,20 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             nullable_relaxation_mismatches, dialect
         )
 
+        inspector = inspect(engine)
+        if inspector.has_table("saved_scholarships"):
+            d012_pre_stmts = generate_d012_pre_statements(
+                dialect,
+                check_saved_scholarship_snapshot_column(engine),
+                check_d012_obsolete_uniqueness(engine),
+            )
+            d012_index_stmts = generate_d012_index_statements(
+                get_d012_active_index(engine) is not None
+            )
+        else:
+            d012_pre_stmts = []
+            d012_index_stmts = []
+
         return (
             create_stmts,
             index_stmts,
@@ -1093,6 +1324,8 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             image_reviews_index_stmts,
             additional_index_stmts,
             nullable_relaxation_stmts,
+            d012_pre_stmts,
+            d012_index_stmts,
         )
 
     if is_sqlite:
@@ -1109,6 +1342,8 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                     image_reviews_index_stmts,
                     additional_index_stmts,
                     nullable_relaxation_stmts,
+                    d012_pre_stmts,
+                    d012_index_stmts,
                 ) = recompute_plan()
 
                 for stmt in create_stmts:
@@ -1139,6 +1374,28 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                 for stmt in scholarship_unique_index_stmts:
                     conn.execute(text(stmt))
                     applied["indexes_created"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                for stmt in d012_pre_stmts:
+                    conn.execute(text(stmt))
+                    applied["d012_statements"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                d012_duplicates = detect_duplicate_active_saved_scholarships(conn)
+                if d012_duplicates:
+                    detail = "; ".join(
+                        f"user_id={row['user_id']}, scholarship_id={row['scholarship_id']} ({row['count']} rows)"
+                        for row in d012_duplicates[:5]
+                    )
+                    raise RuntimeError(
+                        "D-012 migration blocked: duplicate active saved_scholarships rows exist; "
+                        "No rows were deleted. Resolve duplicates manually before creating "
+                        f"uq_saved_scholarships_user_scholarship_active. Sample duplicates: {detail}"
+                    )
+
+                for stmt in d012_index_stmts:
+                    conn.execute(text(stmt))
+                    applied["d012_statements"].append(stmt)
                     print(f"[APPLIED] {stmt}")
 
                 for stmt in image_reviews_create_stmts:
@@ -1192,6 +1449,8 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                     image_reviews_index_stmts,
                     additional_index_stmts,
                     nullable_relaxation_stmts,
+                    d012_pre_stmts,
+                    d012_index_stmts,
                 ) = recompute_plan()
 
                 for stmt in create_stmts:
@@ -1222,6 +1481,28 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                 for stmt in scholarship_unique_index_stmts:
                     conn.execute(text(stmt))
                     applied["indexes_created"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                for stmt in d012_pre_stmts:
+                    conn.execute(text(stmt))
+                    applied["d012_statements"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                d012_duplicates = detect_duplicate_active_saved_scholarships(conn)
+                if d012_duplicates:
+                    detail = "; ".join(
+                        f"user_id={row['user_id']}, scholarship_id={row['scholarship_id']} ({row['count']} rows)"
+                        for row in d012_duplicates[:5]
+                    )
+                    raise RuntimeError(
+                        "D-012 migration blocked: duplicate active saved_scholarships rows exist; "
+                        "No rows were deleted. Resolve duplicates manually before creating "
+                        f"uq_saved_scholarships_user_scholarship_active. Sample duplicates: {detail}"
+                    )
+
+                for stmt in d012_index_stmts:
+                    conn.execute(text(stmt))
+                    applied["d012_statements"].append(stmt)
                     print(f"[APPLIED] {stmt}")
 
                 for stmt in image_reviews_create_stmts:
@@ -2201,6 +2482,60 @@ def validate_schema_with_connection(conn: Connection) -> dict[str, Any]:
     }
     if not image_reviews_ok:
         validation["valid"] = False
+
+    # D-012 saved shortlist reconciliation validation. When the table is not
+    # present in this database (for example a minimal migration test fixture),
+    # the check is reported as not applicable rather than failing validation.
+    d012_validation: dict[str, Any] = {"applicable": False, "all_ok": True}
+    if inspector.has_table("saved_scholarships"):
+        d012_validation["applicable"] = True
+        d012_columns = {c["name"]: c for c in inspector.get_columns("saved_scholarships")}
+        snapshot_column = d012_columns.get(SAVED_SCHOLARSHIP_TITLE_SNAPSHOT_COLUMN)
+        snapshot_ok = bool(snapshot_column) and snapshot_column.get("nullable", True) is True
+
+        active_index = get_d012_active_index(conn)
+        active_index_ok = d012_active_index_is_expected(active_index)
+        obsolete_present = check_d012_obsolete_uniqueness(conn)
+        duplicate_rows = detect_duplicate_active_saved_scholarships(conn)
+
+        nullable_checks: dict[str, Any] = {}
+        nullable_ok = True
+        for table_name in D012_NULLABLE_TABLES:
+            if not inspector.has_table(table_name):
+                nullable_checks[table_name] = {"status": "TABLE_MISSING"}
+                continue
+            table_columns = {c["name"]: c for c in inspector.get_columns(table_name)}
+            column = table_columns.get("scholarship_id")
+            if column is None:
+                nullable_checks[table_name] = {"status": "COLUMN_MISSING"}
+                nullable_ok = False
+            elif column.get("nullable", True) is False:
+                nullable_checks[table_name] = {"status": "NOT_NULL"}
+                nullable_ok = False
+            else:
+                nullable_checks[table_name] = {"status": "OK"}
+
+        d012_ok = (
+            snapshot_ok
+            and active_index_ok
+            and not obsolete_present
+            and nullable_ok
+            and not duplicate_rows
+        )
+        d012_validation = {
+            "applicable": True,
+            "scholarship_title_snapshot_present": snapshot_ok,
+            "active_index_present": bool(active_index),
+            "active_index_valid": active_index_ok,
+            "obsolete_unique_present": obsolete_present,
+            "nullable_scholarship_id": nullable_checks,
+            "nullable_ok": nullable_ok,
+            "duplicate_active_rows": duplicate_rows,
+            "all_ok": d012_ok,
+        }
+        if not d012_ok:
+            validation["valid"] = False
+    validation["d012_validation"] = d012_validation
 
     return validation
 

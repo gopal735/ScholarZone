@@ -5,6 +5,8 @@
 **Runbook path:** `C:\Users\GopaL\Desktop\Projects folder\ScholarZone-v17-final-release\docs\V17_PRODUCTION_MIGRATION_AND_DEPLOY_RUNBOOK.md`  
 **Status:** documentation only. No code changes. No production mutation performed by this runbook author.
 
+> **Update 2026-12-29:** read-only production verification (Vercel + prior approved DB inventory) is recorded in `docs/operations/production/PRODUCTION_READONLY_VERIFICATION_2026-12-29.md`, and the local reconciliation migration `backend/migrations/20261229_schema_reconciliation_production.sql` (+ `_sqlite.sql`) with expanded/validated `backend/schema_manifest.json` is referenced in section 7. No production migration, backup/restore, role change, deploy, or purge was performed.
+
 ## 0. Hard constraints (must hold)
 
 - **Owner-only / production-gated:** any command that connects to production, applies schema, deploys, or changes config/secrets is owner-only. Do not run against production without explicit owner authorization.
@@ -77,8 +79,9 @@ python backend/scripts/env_config_check.py > .\evidence\env_config_check.txt
 
 Notes:
 - `migrate_schema.py --validate-only` validates manifest-covered schema (supervisor/new tables from `backend/app/supervisor_ddl.py` + manifest contract, scholarship additional columns/indexes including `scholarships.legacy_id` and `uq_scholarships_legacy_id`, `image_reviews`, additional indexes, and allowlisted nullable relaxations for `application_records.scholarship_id`, `professor_outreach_records.scholarship_id`, `saved_scholarships.scholarship_id`). It reports `OK/MISSING/MISMATCH/UNEXPECTED/TABLE_MISSING`.
-- `migrate_schema.py` does **not** apply D-012 SQL and does **not** create/validate mentor/study-planner tables. Use D-012 preflight + SQL checks below.
+- `migrate_schema.py` does **not** apply D-012 SQL and does **not** create/validate mentor/study-planner tables. Use D-012 preflight + SQL checks below (or the reviewed reconciliation migration in section 7).
 - `db_state.py` is useful for public-universe/list-shape integrity but is not a schema migration inventory.
+- **Dry-run safety guard:** in production mode, `migrate_schema.py --dry-run` requires `SCHOLARZONE_EXPECTED_DB_IDENTIFIER` and `SCHOLARZONE_EXPECTED_DB_HOST` to be set; `--apply` additionally requires backup/PITR attestation (`SCHOLARZONE_BACKUP_VERIFIED`, `SCHOLARZONE_RESTORE_TEST_DATE`, `SCHOLARZONE_BACKUP_EVIDENCE_REF`). Missing/mismatched identity or attestation fails closed. Schema manifest (`backend/schema_manifest.json`) has been expanded and validated locally; production validation still requires the owner gates above.
 
 ### 5.3 Read-only SQL checks (owner DBA / psql)
 
@@ -257,6 +260,7 @@ Store a redacted package containing:
 | Item | Current code/CI state | Production action | Method / artifact |
 |---|---|---|---|
 | `scholarships.legacy_id` column + `uq_scholarships_legacy_id` unique index | In `migrate_schema.py` / schema expectations; duplicate guard exists. | Apply if missing/mismatched; block if duplicate legacy IDs exist. | `python backend/migrate_schema.py --dry-run/--apply/--validate-only` (owner-gated). |
+| Schema reconciliation migration (6 missing `scholarships` columns: `legacy_id`, `departments`, `eligible_fields`, `eligible_programmes`, `academic_provenance`, `funding_details`; canonical unique index; 6 feature tables `study_plans`, `study_plan_tasks`, `mentor_conversations`, `mentor_messages`, `official_contacts`, `scholarship_supervisor_applicability`; D-012 snapshot/nullable/obsolete-index/partial-index repair with duplicate-active preflight) | `backend/migrations/20261229_schema_reconciliation_production.sql` (+ `_sqlite.sql`) added locally (uncommitted); idempotent, fail-closed; **no row deletion/merge**. | Review, then apply only after backup/restore evidence + explicit owner approval. | `psql ... -v ON_ERROR_STOP=1 -f backend/migrations/20261229_schema_reconciliation_production.sql` (owner-gated; transactional/guarded). |
 | D-012 saved-shortlist active unique index (`uq_saved_scholarships_user_scholarship_active`, partial WHERE scholarship_id IS NOT NULL) | Migration SQL + preflight script + model/startup guard exist; local/PG16/PG18 disposable evidence previously recorded in traceability matrix. | Preflight required; apply reviewed SQL only when no non-NULL duplicates. No auto-delete/merge. | `backend/scripts/d012_saved_shortlist_preflight.py`; `backend/migrations/20261221_saved_shortlist_unique_active_d012.sql` (Postgres). |
 | Supervisor nullable relaxations (`application_records.scholarship_id`, `professor_outreach_records.scholarship_id`, `saved_scholarships.scholarship_id` nullable) | In `migrate_schema.py` allowlisted `NULLABLE_RELAXATIONS` (Postgres DROP NOT NULL). | Apply if columns are NOT NULL. | `migrate_schema.py` dry-run/apply. |
 | Supervisor/mentor/study planner schema objects | Supervisor tables/indexes covered by migrate_schema/DDL manifest path. Mentor tables/`discovery_payload` have SQL migration artifacts (`20261222_mentor_conversations_discovery_payload*.sql`) and startup DDL path; study planner tables exist in models/startup DDL. | Verify presence; if missing, apply reviewed migration/startup-compatible path per owner-approved deployment plan. Do not improvise manual DDL. | SQL artifacts + validated app migration path; confirm with read-only SQL inventory. |
@@ -289,6 +293,11 @@ python backend/migrate_schema.py --apply --report > .\evidence\migrate_apply.jso
 # 3) D-012 only if preflight CLEAR (exit 0) and owner approved
 # Run reviewed SQL artifact against verified production PostgreSQL target (transactional; script blocks on duplicates).
 # psql $SCHOLARZONE_DATABASE_URL -v ON_ERROR_STOP=1 -f backend/migrations/20261221_saved_shortlist_unique_active_d012.sql
+
+# 3b) Or apply the reviewed reconciliation migration (idempotent, fail-closed; covers the 6 scholarship columns/index,
+# 6 feature tables, and D-012 snapshot/nullable/obsolete-index/partial-index repair; no row deletion/merge) ONLY after
+# backup/restore evidence and explicit owner approval:
+# psql $SCHOLARZONE_DATABASE_URL -v ON_ERROR_STOP=1 -f backend/migrations/20261229_schema_reconciliation_production.sql
 
 # 4) Mentor structured payload migration only if inventory shows missing objects/columns and owner approved
 # psql $SCHOLARZONE_DATABASE_URL -v ON_ERROR_STOP=1 -f backend/migrations/20261222_mentor_conversations_discovery_payload.sql

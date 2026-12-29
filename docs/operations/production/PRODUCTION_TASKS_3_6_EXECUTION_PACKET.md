@@ -52,6 +52,14 @@ PR checks (verified 2026-12-29, `gh pr checks 133 --repo gopal735/ScholarZone`):
 
 Interpretation (factual): API is reachable and reports revision `1217adfd66cf57b74a94edee8990cf155cf526b1`; stats aggregate works but list/detail return 500. Root cause not diagnosed here (no logs/DB/deploy access).
 
+## Current status (2026-12-29, later session)
+
+- **Production read-only verification:** documented in `docs/operations/production/PRODUCTION_READONLY_VERIFICATION_2026-12-29.md` and `docs/PRODUCTION_REMAINING_TASKS_EVIDENCE_2026-12-29.md`. Vercel production logs confirm `UndefinedColumn: column scholarships.legacy_id does not exist` for list/detail 500s. Deployed commit remains old `1217adfd` (`gitDirty=1`), not PR #133 head `143745fc...`.
+- **Prior owner-approved read-only DB inventory:** records schema drift (6 missing `scholarships` columns, 6 missing tables, D-012 partial index missing, NOT NULL columns, non-least-privilege `scholarzone_readonly`, no automatic snapshot schedule, Gate 4/Gate 6 blocked).
+- **Local reconciliation artifacts (not applied):** `backend/migrations/20261229_schema_reconciliation_production.sql` (+ `_sqlite.sql`), updated `backend/migrate_schema.py` / `backend/app/database.py` / `models.py` / `supervisor_ddl.py` / `schema_manifest.json`.
+- **Role remediation artifact (owner-run, not applied):** `backend/scripts/remediate_readonly_role.sql` + `docs/operations/production/LEAST_PRIVILEGE_DB_ROLE_REMEDIATION.md`.
+- **Still blocked:** Tasks 3 (apply/re-verify), 4, 5, 6 remain owner-gated; no production DB access, migration apply, deploy, role change, backup/restore, or purge was performed.
+
 ## Task 3 — Production DB Read-Only Inventory (OWNER-ONLY, BLOCKED)
 
 **Goal:** collect read-only evidence for legacy_id, D-012/index/duplicates, and Mentor / Study Planner / Supervisor schema/FK readiness.
@@ -67,8 +75,9 @@ Interpretation (factual): API is reachable and reports revision `1217adfd66cf57b
 1. Env/config presence only (no values): `python backend/scripts/env_config_check.py`
 2. Read-only DB state (rolls back): `python backend/scripts/db_state.py`
 3. D-012 preflight (read-only; exit 0 clear / 1 blocking duplicates / 2 error): `python backend/scripts/d012_saved_shortlist_preflight.py --json`
-4. Migration validation (no apply): `python backend/migrate_schema.py --validate-only --report` and `python backend/migrate_schema.py --dry-run --report` (NO `--apply`; production mode enforces expected DB identity/host; duplicate legacy_id blocks).
-5. Limited workflow option (db_state/d012/env_config_check only): `.github/workflows/db-state-check.yml`.
+4. Migration validation (no apply): `python backend/migrate_schema.py --validate-only --report` and `python backend/migrate_schema.py --dry-run --report` (NO `--apply`; production dry-run requires `SCHOLARZONE_EXPECTED_DB_IDENTIFIER` and `SCHOLARZONE_EXPECTED_DB_HOST`; duplicate legacy_id blocks).
+5. Reconciliation migration review (not applied): `backend/migrations/20261229_schema_reconciliation_production.sql` — idempotent, fail-closed reconciliation for 6 scholarship columns + canonical unique index, 6 feature tables, D-012 snapshot/nullable/obsolete-index/partial-index repair with duplicate-active preflight; **no row deletion/merge**. Apply only after backup/restore evidence + explicit owner approval per runbook section 7.
+6. Limited workflow option (db_state/d012/env_config_check only): `.github/workflows/db-state-check.yml`.
 
 ### SQL/read checks (redacted evidence)
 - `scholarships.legacy_id` column exists; `uq_scholarships_legacy_id` index exists; duplicate non-null legacy_id groups = 0.
@@ -112,7 +121,7 @@ Interpretation (factual): API is reachable and reports revision `1217adfd66cf57b
 2. Inspect Vercel function logs for list/detail 500 stack traces (redact secrets).
 3. Confirm DB env/SSL policy (`sslmode` verify-full/verify-ca as expected by code) and DB connectivity from deployed runtime.
 4. Run Task 3 read-only inventory for schema drift. Focus: `legacy_id` column/index and migration-added columns; missing columns can cause full-row ORM selects (list/detail) to fail while aggregate stats query still succeeds.
-5. If schema drift confirmed: follow `docs/V17_PRODUCTION_MIGRATION_DEPLOY_RUNBOOK.md` / migration runbook with backup/restore evidence and explicit owner approval. Do not use forbidden migration.
+5. If schema drift confirmed: follow `docs/V17_PRODUCTION_MIGRATION_AND_DEPLOY_RUNBOOK.md` / migration runbook with backup/restore evidence and explicit owner approval. Use the reviewed reconciliation migration `backend/migrations/20261229_schema_reconciliation_production.sql` (idempotent, fail-closed; no row deletion/merge) per runbook section 7. Do not use forbidden migration.
 6. Verify with `.github/workflows/deploy.yml` smoke checks / read-only probes after approved fix.
 
 ### Acceptance criteria
@@ -132,7 +141,7 @@ Interpretation (factual): API is reachable and reports revision `1217adfd66cf57b
 
 ### Scope confirmation (must be explicit)
 - Fixed 34-ID manifest: `backend/app/services/purge_preflight/manifest.py` (`CANONICAL_TARGET_IDS`, 34 IDs). Treat as reference/contract only; Gate 5 must compare actual live data.
-- PR107 dynamic closed-deletion manifest/workflow: `.github/workflows/closed-scholarship-purge-preflight.yml` / `.github/workflows/closed-scholarship-purge-execute.yml` and `docs/operations/closed-scholarship-purge/`.
+- PR107 dynamic closed-deletion manifest/workflow: `.github/workflows/closed-scholarship-purge-preflight.yml` / `.github/workflows/closed-scholarship-purge-execute.yml` and `docs/operations/purge/`.
 - Do not assume scope. Owner must state which scope applies (if any).
 
 ### Allowed / not allowed

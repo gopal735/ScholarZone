@@ -315,8 +315,11 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
 
         columns = {column["name"] for column in inspect(connection).get_columns("scholarships")}
         additions = {
-            # Backward-compatible URL slugs for legacy links.
-            "legacy_id": "INTEGER UNIQUE",
+            # Backward-compatible URL slugs for legacy links. Added as a plain
+            # nullable INTEGER; the canonical unique index is created below so
+            # the object name matches migrate_schema.py / validation
+            # (uq_scholarships_legacy_id) instead of an auto-named constraint.
+            "legacy_id": "INTEGER",
             "image_url": "VARCHAR(2048)",
             "image_source_url": "VARCHAR(2048)",
             "image_source_type": "VARCHAR(32)",
@@ -366,6 +369,35 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
         for name, definition in additions.items():
             if name not in columns:
                 connection.execute(text(f"ALTER TABLE scholarships ADD COLUMN IF NOT EXISTS {name} {definition}"))
+
+        # Canonical unique index for legacy_id. A previous inline UNIQUE
+        # constraint was auto-named by PostgreSQL and left the validated
+        # uq_scholarships_legacy_id object missing; create the canonical name
+        # and then drop any redundant non-canonical unique constraint.
+        connection.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_scholarships_legacy_id "
+            "ON scholarships (legacy_id)"
+        ))
+        legacy_unique_constraints = connection.execute(text("""
+            SELECT c.conname
+            FROM pg_constraint c
+            JOIN pg_class t ON t.oid = c.conrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE t.relname = 'scholarships'
+              AND n.nspname = current_schema()
+              AND c.contype = 'u'
+              AND c.conname <> 'uq_scholarships_legacy_id'
+              AND (
+                    SELECT COALESCE(array_agg(a.attname ORDER BY k.ord)::text[], ARRAY[]::text[])
+                    FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+              ) = ARRAY['legacy_id']::text[]
+        """)).scalars().all()
+        for _constraint_name in legacy_unique_constraints:
+            _safe_name = _constraint_name.replace('"', '""')
+            connection.execute(text(
+                f'ALTER TABLE scholarships DROP CONSTRAINT IF EXISTS "{_safe_name}"'
+            ))
 
         # Migration: fully_funded column constraint change (NOT NULL DEFAULT FALSE -> nullable)
         # Only run if column exists with old constraint
@@ -488,6 +520,32 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
         """))
         connection.execute(text("ALTER TABLE study_plan_tasks ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_study_plan_tasks_plan_status ON study_plan_tasks (plan_id, status)"))
+        # Normalize the legacy singular constraint name to the canonical
+        # plural name used by models.py / supervisor_ddl.py.
+        connection.execute(text("""
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_constraint c
+                    JOIN pg_class t ON t.oid = c.conrelid
+                    JOIN pg_namespace n ON n.oid = t.relnamespace
+                    WHERE t.relname = 'study_plan_tasks'
+                      AND n.nspname = current_schema()
+                      AND c.conname = 'uq_study_plan_task_plan_position'
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM pg_constraint c
+                    JOIN pg_class t ON t.oid = c.conrelid
+                    JOIN pg_namespace n ON n.oid = t.relnamespace
+                    WHERE t.relname = 'study_plan_tasks'
+                      AND n.nspname = current_schema()
+                      AND c.conname = 'uq_study_plan_tasks_plan_position'
+                ) THEN
+                    ALTER TABLE study_plan_tasks
+                        RENAME CONSTRAINT uq_study_plan_task_plan_position
+                        TO uq_study_plan_tasks_plan_position;
+                END IF;
+            END $$;
+        """))
 
         # Dream AI Mentor 2.0 conversation persistence tables.
         connection.execute(text("""
@@ -1373,11 +1431,14 @@ def _upgrade_sqlite_schema(engine: Engine) -> None:
                 "ON scholarships (status, is_archived, deletion_protected)"
             )
         )
-        # Unique index for legacy_id (added as non-unique column first, then unique index)
+        # Canonical unique index for legacy_id (added as a non-unique column
+        # first, then unique index). Name matches migrate_schema.py validation.
         connection.execute(text(
-            "CREATE UNIQUE INDEX IF NOT EXISTS ux_scholarships_legacy_id "
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_scholarships_legacy_id "
             "ON scholarships (legacy_id)"
         ))
+        # Remove the obsolete pre-canonical SQLite index name if present.
+        connection.execute(text("DROP INDEX IF EXISTS ux_scholarships_legacy_id"))
 
         _create_content_fingerprints_table(connection)
         _upgrade_discovery_candidates_table(connection)

@@ -251,6 +251,46 @@ def test_discovery_endpoint_enforces_message_ownership(tmp_path):
         _teardown(engine, session, prev, client)
 
 
+def test_conversation_listing_and_message_access_enforce_ownership(tmp_path):
+    engine, session, prev, client = _api_client(tmp_path, name="restore-list-owner.db")
+    owner = _make_user(session, prefix="owner")
+    intruder = _make_user(session, prefix="intruder")
+    try:
+        client.headers.update({"Origin": "http://localhost:5173"})
+        assert client.post("/auth/login", json={"email": owner.email, "password": PASSWORD}).status_code == 200
+        owner_cid = client.post("/mentor/conversations", json={"title": "owner"}).json()["id"]
+        owner_msg = _seed_discovery_message(
+            session, user_id=owner.id, conversation_id=owner_cid, payload=_snapshot_payload(2)
+        )
+        owner_messages = client.get(f"/mentor/conversations/{owner_cid}/messages")
+        assert owner_messages.status_code == 200
+        assert [row["id"] for row in owner_messages.json()] == [owner_msg.id]
+
+        client.post("/auth/logout")
+        client.cookies.clear()
+        client.headers.update({"Origin": "http://localhost:5173"})
+        assert client.post("/auth/login", json={"email": intruder.email, "password": PASSWORD}).status_code == 200
+        intruder_cid = client.post("/mentor/conversations", json={"title": "intruder"}).json()["id"]
+
+        listing = client.get("/mentor/conversations")
+        assert listing.status_code == 200, listing.text
+        assert [row["id"] for row in listing.json()] == [intruder_cid]
+
+        get_conv = client.get(f"/mentor/conversations/{owner_cid}")
+        assert get_conv.status_code == 404
+        assert get_conv.json()["detail"] == "conversation_not_found"
+
+        get_messages = client.get(f"/mentor/conversations/{owner_cid}/messages")
+        assert get_messages.status_code == 404
+        assert get_messages.json()["detail"] == "conversation_not_found"
+
+        own_messages = client.get(f"/mentor/conversations/{intruder_cid}/messages")
+        assert own_messages.status_code == 200
+        assert own_messages.json() == []
+    finally:
+        _teardown(engine, session, prev, client)
+
+
 def _require_psql():
     if not shutil.which("psql"):
         pytest.skip("psql not on PATH")
