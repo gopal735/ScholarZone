@@ -168,3 +168,16 @@ def test_production_summary_job_checks_out_and_sets_up_python():
     assert summary_index is not None, "summary job must invoke summary.py"
     assert checkout_index < summary_index, "checkout must precede summary generation"
     assert setup_python_index < summary_index, "Python setup must precede summary generation"
+
+
+def test_production_summary_downloads_flat_gate_result_artifacts():
+    data = yaml.safe_load(PRODUCTION_WORKFLOW.read_text(encoding="utf-8"))
+    steps = data["jobs"]["summary"].get("steps", [])
+    downloads = [
+        s for s in steps
+        if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    assert downloads, "summary job must download gate artifacts"
+    assert downloads[0].get("with", {}).get("merge-multiple") is True, (
+        "gate artifacts must be merged flat so summary.py can find gateN_result.json"
+    )
