@@ -1,9 +1,9 @@
 ﻿## Summary (V17 production-readiness consolidation; factual status)
 
 - PR: #133 (`release/v17-final-production-readiness` -> `master`) — **draft / OPEN / not merged**.
-- Latest pushed code head: `52d8d1271fb3ca4bff05676072f760fda563160c` ("fix: remove stale maintenance dispatch cron configuration", local = `origin/release/v17-final-production-readiness` = PR `headRefOid`, verified 2026-12-25). This docs-refresh edit is local/uncommitted.
+- Latest pushed code head: `b4e6e97368d8834c0c6a2e6ef8926dc088b803cb` ("docs: refresh PR 133 release evidence status", verified 2026-12-29). Local `HEAD` = `origin/release/v17-final-production-readiness` = PR `headRefOid` (same SHA).
 - Merge reconciliation: `19539b8d7050c20605c4a82b445fa1c80112f3b9` merged `origin/master` `1217adfd66cf57b74a94edee8990cf155cf526b1` (includes #134 #135 #136) into this release branch (parent2 = 1217adfd). Master reconciliation is in-branch/pushed.
-- PR mergeability (GitHub, verified): `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED`, `reviewDecision=` (empty), draft=true. Not merged. Blocked state/review/merge remain owner actions.
+- PR mergeability (GitHub, verified): `mergeable=MERGEABLE`, `mergeStateStatus=CLEAN`, `reviewDecision=` (empty), draft=true. Not merged. Review/ready-for-review/merge remain owner actions.
 - No production DB/secret/config/deploy/purge/restore/migration performed. No force-push/amend/rebase/reset.
 
 ### 1. Scope delivered on this PR line (in-repo)
@@ -16,16 +16,31 @@
   - `0978f7d7` — aligned restore-drill fixture with scholarship visibility columns required by `pg_restore` `PUBLIC_VISIBILITY` verification (`backend/tests/test_pg_restore_drill_integration.py` includes `status/is_archived/verification_status`).
   - `41003ad0` — added v17 production migration/deploy runbook (`docs/V17_PRODUCTION_MIGRATION_DEPLOY_RUNBOOK.md`).
   - `52d8d127` — removed stale maintenance dispatch cron configuration (`vercel.json` cron to removed `/api/internal/maintenance/dispatch` removed); updated isolation test and stale README/DEPLOYMENT_GUIDE/ZERO_PAID_ARCHITECTURE_REPORT/main.py comment. No public HTTP maintenance endpoint added.
+  - `b4e6e973` — docs refresh for PR 133 release evidence status (this PR body/status publication context).
 
-### 2. Exact-SHA CI evidence (factual)
+### 2. Exact-SHA CI evidence (factual, latest head `b4e6e973`)
+
+**Scope:** GitHub Actions runs for `headSha=b4e6e97368d8834c0c6a2e6ef8926dc088b803cb` on branch `release/v17-final-production-readiness` (queried via `gh run list --repo gopal735/ScholarZone --branch release/v17-final-production-readiness --limit 20 --json ...` and `gh api repos/gopal735/ScholarZone/commits/b4e6e973.../status`). All 8 workflow runs found for this SHA are `status=completed`, `conclusion=success`.
+
+| SHA | Event | Workflow | Run ID / URL | Status | Conclusion |
+|---|---|---|---|---:|---:|
+| `b4e6e973` | push | ScholarZone CI | [51736485302](https://github.com/gopal735/ScholarZone/actions/runs/51736485302) | completed | success |
+| `b4e6e973` | push | Test Workflow | [51736485475](https://github.com/gopal735/ScholarZone/actions/runs/51736485475) | completed | success |
+| `b4e6e973` | push | Minimal CI Test | [51736485373](https://github.com/gopal735/ScholarZone/actions/runs/51736485373) | completed | success |
+| `b4e6e973` | pull_request | ScholarZone CI | [51736492438](https://github.com/gopal735/ScholarZone/actions/runs/51736492438) | completed | success |
+| `b4e6e973` | pull_request | Catalogue Snapshot Generation | [51736492502](https://github.com/gopal735/ScholarZone/actions/runs/51736492502) | completed | success |
+| `b4e6e973` | pull_request | Zero-Paid Dependency Guard | [51736492505](https://github.com/gopal735/ScholarZone/actions/runs/51736492505) | completed | success |
+| `b4e6e973` | pull_request | Test Workflow | [51736492566](https://github.com/gopal735/ScholarZone/actions/runs/51736492566) | completed | success |
+| `b4e6e973` | pull_request | Minimal CI Test | [51736492568](https://github.com/gopal735/ScholarZone/actions/runs/51736492568) | completed | success |
+
+**PR checks summary (gh pr checks 133):** all reported checks passed for the PR at head `b4e6e973` (includes the ScholarZone CI push+PR jobs, Catalogue Snapshot PR, Zero-Paid PR, Test Workflow push+PR, Minimal CI push+PR, Vercel, and Netlify entries). Netlify deploy-preview status context is `success` with description "Deploy Preview canceled" (no failing Netlify build reported). Vercel status is `success` ("Deployment has completed"). No non-success, non-skipped GitHub Actions workflow runs were found for SHA `b4e6e973`.
+
+**Historical CI evidence (not current head):**
 
 | SHA | Workflow / run | Result | Notes |
 |---|---|---|---|
-| `0978f7d7565d5ccbcbfd3bdcee470fb340b38783` (prior pushed code head) | ScholarZone CI PR [51646009120](https://github.com/gopal735/ScholarZone/actions/runs/51646009120) | **success** | All jobs success, including Backup/Restore Drill PostgreSQL 16/18. |
-| `0978f7d7` | ScholarZone CI push [51646001981](https://github.com/gopal735/ScholarZone/actions/runs/51646001981) / Zero-Paid PR [51646009131](https://github.com/gopal735/ScholarZone/actions/runs/51646009131) / Zero-Paid push [51646001967](https://github.com/gopal735/ScholarZone/actions/runs/51646001967) / Test Workflow PR [51646009187](https://github.com/gopal735/ScholarZone/actions/runs/51646009187) / Test Workflow push [51646001943](https://github.com/gopal735/ScholarZone/actions/runs/51646001943) / Minimal CI PR [51646009069](https://github.com/gopal735/ScholarZone/actions/runs/51646009069) / Minimal CI push [51646001964](https://github.com/gopal735/ScholarZone/actions/runs/51646001964) / Catalogue Snapshot PR [51646009041](https://github.com/gopal735/ScholarZone/actions/runs/51646009041) / Catalogue Snapshot push [51646001975](https://github.com/gopal735/ScholarZone/actions/runs/51646001975) | **success** | Exact-SHA green evidence for 0978f7d7. |
-| `52d8d1271fb3ca4bff05676072f760fda563160c` (latest pushed code head) | ScholarZone CI push [51735254633](https://github.com/gopal735/ScholarZone/actions/runs/51735254633) | **in_progress (do not claim green)** | At verification time: workflow in_progress; Backup/Restore Drill PostgreSQL 16 and 18 jobs completed success; other jobs not all confirmed complete. |
-| `52d8d127` | ScholarZone CI PR [51735257971](https://github.com/gopal735/ScholarZone/actions/runs/51735257971) | **in_progress (do not claim green)** | At verification time: workflow in_progress; Backup/Restore Drill PostgreSQL 16/18 jobs in_progress. |
-| `52d8d127` | Minimal CI PR [51735257929](https://github.com/gopal735/ScholarZone/actions/runs/51735257929) / Minimal CI push [51735254603](https://github.com/gopal735/ScholarZone/actions/runs/51735254603) / Test Workflow PR [51735257933](https://github.com/gopal735/ScholarZone/actions/runs/51735257933) / Test Workflow push [51735254598](https://github.com/gopal735/ScholarZone/actions/runs/51735254598) / Zero-Paid PR [51735257880](https://github.com/gopal735/ScholarZone/actions/runs/51735257880) / Zero-Paid push [51735254596](https://github.com/gopal735/ScholarZone/actions/runs/51735254596) / Catalogue Snapshot PR [51735257849](https://github.com/gopal735/ScholarZone/actions/runs/51735257849) / Catalogue Snapshot push [51735254553](https://github.com/gopal735/ScholarZone/actions/runs/51735254553) | **success** | Sibling workflows green for 52d8d127 at verification time. |
+| `52d8d1271fb3ca4bff05676072f760fda563160c` (historical pushed code head) | ScholarZone CI push [51735254633](https://github.com/gopal735/ScholarZone/actions/runs/51735254633) / ScholarZone CI PR [51735257971](https://github.com/gopal735/ScholarZone/actions/runs/51735257971) / Test Workflow push [51735254535](https://github.com/gopal735/ScholarZone/actions/runs/51735254535) / Test Workflow PR [51735257911](https://github.com/gopal735/ScholarZone/actions/runs/51735257911) / Minimal CI push [51735254467](https://github.com/gopal735/ScholarZone/actions/runs/51735254467) / Minimal CI PR [51735257901](https://github.com/gopal735/ScholarZone/actions/runs/51735257901) / Zero-Paid push [51735254468](https://github.com/gopal735/ScholarZone/actions/runs/51735254468) / Zero-Paid PR [51735257854](https://github.com/gopal735/ScholarZone/actions/runs/51735257854) / Catalogue Snapshot push [51735254559](https://github.com/gopal735/ScholarZone/actions/runs/51735254559) / Catalogue Snapshot PR [51735258069](https://github.com/gopal735/ScholarZone/actions/runs/51735258069) | **success** | Historical exact-SHA green evidence (superseded by `b4e6e973`). |
+| `0978f7d7565d5ccbcbfd3bdcee470fb340b38783` (historical pushed code head) | ScholarZone CI PR [51646009120](https://github.com/gopal735/ScholarZone/actions/runs/51646009120) / ScholarZone CI push [51646001981](https://github.com/gopal735/ScholarZone/actions/runs/51646001981) / Zero-Paid PR [51646009131](https://github.com/gopal735/ScholarZone/actions/runs/51646009131) / Zero-Paid push [51646001967](https://github.com/gopal735/ScholarZone/actions/runs/51646001967) / Test Workflow PR [51646009187](https://github.com/gopal735/ScholarZone/actions/runs/51646009187) / Test Workflow push [51646001943](https://github.com/gopal735/ScholarZone/actions/runs/51646001943) / Minimal CI PR [51646009069](https://github.com/gopal735/ScholarZone/actions/runs/51646009069) / Minimal CI push [51646001964](https://github.com/gopal735/ScholarZone/actions/runs/51646001964) / Catalogue Snapshot PR [51646009041](https://github.com/gopal735/ScholarZone/actions/runs/51646009041) / Catalogue Snapshot push [51646001975](https://github.com/gopal735/ScholarZone/actions/runs/51646001975) | **success** | Historical exact-SHA green evidence. |
 
 **Historical CI-fix chain (preserved, not current head):**
 
@@ -43,16 +58,15 @@
 - Merge-base before reconciliation: `ebe1f548c84d6c2a9b28e86429ba171fb501b0cd`.
 - `origin/master` head reconciled: `1217adfd66cf57b74a94edee8990cf155cf526b1` (master-only commits were `dc7ef63a` #134, `32055da0` #135, `1217adfd` #136).
 - Reconciliation commit: `19539b8d7050c20605c4a82b445fa1c80112f3b9` (parent2 = `1217adfd`), pushed on this PR branch.
-- Current PR mergeability (GitHub): `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED` (draft/review/policy), `reviewDecision=` empty. No conflict markers; no further in-branch conflict-resolution merge performed.
+- Current PR mergeability (GitHub, verified 2026-12-29): `mergeable=MERGEABLE`, `mergeStateStatus=CLEAN`, `reviewDecision=` empty, draft=true. No conflict markers; no further in-branch conflict-resolution merge performed.
 
 ### 4. Owner-blocked / not completed (explicit)
-- **ScholarZone CI for latest pushed code head `52d8d127` is not confirmed green** (push/PR runs were in_progress at verification time). Do not claim green. Sibling workflows were green for 52d8d127.
-- Production DB read-only inventory + migration apply (D-012 + supervisor nullable-relaxation/mentor artifacts) with backup/restore evidence and explicit owner authorization.
-- Production API/deploy remediation (`/api/health` 503 sslmode policy mismatch `require` vs `verify-full`/`verify-ca`; `/api/scholarships/stats` 500; stale deployed revision `f085b718...`) + Vercel env/approval + post-deploy SHA verification.
-- Real disposable PG16/PG18 mentor restoration runtime evidence and real disposable restore-drill runtime evidence remain environment/owner dependent beyond CI job results.
-- Credential rotation verification (old Resend/verification secret) and Supabase project rotation remain owner actions.
-- Purge execution remains blocked pending inventory/backup/restore/fresh-post-migration-deploy verification.
-- PR review/ready-for-review/owner approval/merge.
+- Production DB read-only inventory + migration apply (D-012 + supervisor nullable-relaxation/mentor artifacts) with backup/restore evidence and explicit owner authorization. **Not done.**
+- Production API/deploy remediation (`/api/health` 503 sslmode policy mismatch `require` vs `verify-full`/`verify-ca`; `/api/scholarships/stats` 500; stale deployed revision `f085b718...`) + Vercel env/approval + post-deploy SHA verification. **Not done.**
+- Real disposable PG16/PG18 mentor restoration runtime evidence and real disposable restore-drill runtime evidence remain environment/owner dependent beyond CI job results. **Not done outside CI.**
+- Credential rotation verification (old Resend/verification secret) and Supabase project rotation remain owner actions. **Not done.**
+- Purge execution remains blocked pending inventory/backup/restore/fresh-post-migration-deploy verification. **Blocked / not done.**
+- PR review/ready-for-review/owner approval/merge. **Owner action required.**
 
 ## Implementation details (preserved)
 
@@ -150,8 +164,9 @@ npm run build
 - `docs/D001_D016_TRACEABILITY_MATRIX_V17.md` / `docs/V17_PRODUCTION_MIGRATION_DEPLOY_RUNBOOK.md` / `PR_BODY.md` — factual release/CI/blocker/runbook status refresh.
 
 ## Merge / release note
-- This PR branch is **not merged**. Master reconciliation (`19539b8d`, includes #134/#135/#136) is in-branch/pushed. PR is currently `mergeable=MERGEABLE`, `mergeStateStatus=BLOCKED` (draft/review/policy), not approved.
-- **Latest pushed code head:** `52d8d1271fb3ca4bff05676072f760fda563160c`. ScholarZone CI for 52d8d127 was in_progress at verification time (do not claim green); 0978f7d7 has exact-SHA green Actions evidence. If this docs refresh is committed/pushed, update this section and CI evidence for the new head SHA.
+- This PR branch is **not merged**. Master reconciliation (`19539b8d`, includes #134/#135/#136) is in-branch/pushed. PR is currently `mergeable=MERGEABLE`, `mergeStateStatus=CLEAN` (GitHub, verified 2026-12-29), draft=true, not approved.
+- **Latest pushed code head:** `b4e6e97368d8834c0c6a2e6ef8926dc088b803cb` ("docs: refresh PR 133 release evidence status"). Local `HEAD` = `origin/release/v17-final-production-readiness` = PR `headRefOid`. CI for `b4e6e973` is green: all 8 GitHub Actions workflow runs found for this SHA completed with `conclusion=success` (push: ScholarZone CI 51736485302, Test Workflow 51736485475, Minimal CI 51736485373; pull_request: ScholarZone CI 51736492438, Catalogue Snapshot 51736492502, Zero-Paid Dependency Guard 51736492505, Test Workflow 51736492566, Minimal CI 51736492568).
+- Historical heads `52d8d127` and `0978f7d7` retain green exact-SHA evidence but are superseded by `b4e6e973`.
 
 ## Review Checklist
 - [ ] Only OPEN/UPCOMING records added (strict inclusion rules)
@@ -162,7 +177,7 @@ npm run build
 - [ ] No production database writes
 - [ ] Historical records preserved
 - [x] Master divergence/conflicts resolved safely in-branch (`19539b8d` reconciles #134/#135/#136; no blind merge)
-- [ ] Exact-SHA ScholarZone CI green for latest pushed code head (`52d8d127` in_progress at verification time; `0978f7d7` green)
-- [x] PR description/traceability repo files updated (GitHub PR body edit may still be needed by owner after final push)
+- [x] Exact-SHA CI green for latest pushed code head (`b4e6e973`: 8/8 GitHub Actions runs completed success; push+PR ScholarZone CI/Test/Minimal CI and PR Catalogue Snapshot/Zero-Paid evidence listed above)
+- [x] PR description/body updated with factual CI evidence for `b4e6e973`
 - [ ] Production migration/deploy/health/smoke verification complete (owner-blocked)
 - [ ] PR review/ready-for-review/owner approval/merge
