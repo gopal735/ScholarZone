@@ -114,6 +114,22 @@ BEGIN
         RAISE EXCEPTION 'Invalid schema name: %', v_schema;
     END IF;
 
+    IF v_db <> current_database() THEN
+        RAISE EXCEPTION 'Refusing to run: target database % does not match current database %', v_db, current_database();
+    END IF;
+
+    IF v_role = current_user OR v_role = session_user THEN
+        RAISE EXCEPTION 'Refusing to run: reader role % must not be the executing role (current_user=%, session_user=%)', v_role, current_user, session_user;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_database WHERE datname = v_db AND pg_get_userbyid(datdba) = v_role
+    ) OR EXISTS (
+        SELECT 1 FROM pg_namespace WHERE nspname = v_schema AND pg_get_userbyid(nspowner) = v_role
+    ) THEN
+        RAISE EXCEPTION 'Refusing to run: reader role % must not own target database % or schema %', v_role, v_db, v_schema;
+    END IF;
+
     -- Create the replacement reader role if it does not exist yet.
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
         EXECUTE format(
@@ -144,6 +160,8 @@ BEGIN
     END LOOP;
 
     -- Database privileges: only CONNECT for the reader; no CREATE from PUBLIC.
+    -- PUBLIC TEMPORARY is intentionally NOT revoked here; it requires an explicit
+    -- owner/DBA decision (see DB_PRIVILEGE_DECISION_PACKAGE_2026-12-30.md).
     EXECUTE format('REVOKE ALL PRIVILEGES ON DATABASE %I FROM %I', v_db, v_role);
     EXECUTE format('REVOKE CREATE ON DATABASE %I FROM PUBLIC', v_db);
     EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', v_db, v_role);

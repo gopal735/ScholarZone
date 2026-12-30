@@ -75,3 +75,19 @@ def test_schema_manifest_covers_supervisor_tables():
         assert spec["unique_constraint"] in unique_names, table_name
         index_names = {index["name"] for index in table.get("indexes", [])}
         assert set(spec["indexes"]) <= index_names, table_name
+
+
+def test_professor_profile_entity_type_in_ddl_and_manifest():
+    for dialect in ("postgresql", "sqlite"):
+        ddl = NEW_TABLE_DDL["professor_profiles"][dialect]
+        assert "entity_type" in ddl, dialect
+        assert "REAL_PERSON_FACULTY" in ddl, dialect
+
+    manifest = json.loads((BACKEND_DIR / "schema_manifest.json").read_text(encoding="utf-8"))
+    columns = {
+        column["name"]: column
+        for column in manifest["tables"]["professor_profiles"]["columns"]
+    }
+    assert "entity_type" in columns
+    assert columns["entity_type"]["nullable"] is False
+    assert "REAL_PERSON_FACULTY" in columns["entity_type"]["default"]

@@ -205,6 +205,8 @@ def test_postgres_migration_contains_fail_closed_and_canonical_objects():
         "CREATE TABLE IF NOT EXISTS mentor_messages",
         "CREATE TABLE IF NOT EXISTS official_contacts",
         "CREATE TABLE IF NOT EXISTS scholarship_supervisor_applicability",
+        "ADD COLUMN IF NOT EXISTS entity_type VARCHAR(32) NOT NULL",
+        "DEFAULT 'REAL_PERSON_FACULTY'",
         "ADD COLUMN IF NOT EXISTS scholarship_title_snapshot VARCHAR(500)",
         "D-012 MIGRATION BLOCKED",
         "ALTER TABLE saved_scholarships DROP CONSTRAINT IF EXISTS",
@@ -213,3 +215,43 @@ def test_postgres_migration_contains_fail_closed_and_canonical_objects():
         "uq_study_plan_tasks_plan_position",
     ):
         assert token in sql, f"missing expected token in PostgreSQL migration: {token}"
+
+
+def test_sqlite_startup_upgrade_adds_professor_entity_type_idempotently(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.database import _create_supervisor_tables
+    from app.supervisor_ddl import NEW_TABLE_DDL
+
+    legacy_ddl = "\n".join(
+        line
+        for line in NEW_TABLE_DDL["professor_profiles"]["sqlite"].splitlines()
+        if "entity_type" not in line
+    )
+    assert "entity_type" not in legacy_ddl
+
+    engine = create_engine(f"sqlite:///{(tmp_path / 'legacy_professor.db').as_posix()}")
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(f"CREATE TABLE professor_profiles ({legacy_ddl})"))
+            conn.execute(text(
+                "INSERT INTO professor_profiles "
+                "(canonical_name, institution_name, official_profile_url) "
+                "VALUES ('Dr Legacy', 'Legacy University', 'https://legacy.edu/people/one')"
+            ))
+            _create_supervisor_tables(conn)
+            _create_supervisor_tables(conn)
+
+        columns = {
+            column["name"]: column
+            for column in inspect(engine).get_columns("professor_profiles")
+        }
+        assert "entity_type" in columns
+        assert columns["entity_type"]["nullable"] is False
+        with engine.connect() as conn:
+            value = conn.execute(text(
+                "SELECT entity_type FROM professor_profiles WHERE canonical_name = 'Dr Legacy'"
+            )).scalar_one()
+        assert value == "REAL_PERSON_FACULTY"
+    finally:
+        engine.dispose()

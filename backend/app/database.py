@@ -310,6 +310,10 @@ def _upgrade_postgresql_schema(engine: Engine) -> None:
         # the production migration script cannot describe different schemas.
         for _statement in create_table_statements("postgresql"):
             connection.execute(text(_statement))
+        connection.execute(text(
+            "ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS "
+            "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+        ))
         for _statement in index_statements():
             connection.execute(text(_statement))
 
@@ -1666,6 +1670,14 @@ def _create_supervisor_tables(connection) -> None:
     """
     for _statement in create_table_statements("sqlite"):
         connection.execute(text(_statement))
+    professor_profile_columns = {
+        column["name"] for column in inspect(connection).get_columns("professor_profiles")
+    }
+    if "entity_type" not in professor_profile_columns:
+        connection.execute(text(
+            "ALTER TABLE professor_profiles ADD COLUMN "
+            "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+        ))
     for _statement in index_statements():
         connection.execute(text(_statement))
 

@@ -259,6 +259,12 @@
           "default": "'active'"
         },
         {
+          "name": "entity_type",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "default": "'REAL_PERSON_FACULTY'"
+        },
+        {
           "name": "last_verified_at",
           "type": "TIMESTAMPTZ",
           "nullable": true

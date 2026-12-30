@@ -19,6 +19,11 @@
 --     saved_scholarships.scholarship_title_snapshot
 --     nullable saved_scholarships/application_records/professor_outreach_records
 --       scholarship_id
+--     professor_profiles.entity_type (VARCHAR(32) NOT NULL DEFAULT
+--       'REAL_PERSON_FACULTY'), added by the idempotent startup upgrade in
+--       backend/app/database.py (_create_supervisor_tables) before any query
+--       filters on it. Fresh tables already include the column via
+--       app.supervisor_ddl.
 --   This script covers the SQLite-supported, idempotent tables/indexes and the
 --   D-012 fail-closed preflight/index contract.
 --

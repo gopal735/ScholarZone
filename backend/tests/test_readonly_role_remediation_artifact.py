@@ -21,6 +21,21 @@ def test_remediation_script_contains_write_privilege_revocations():
     assert "RAISE EXCEPTION" in sql
 
 
+def test_remediation_script_guards_target_database_and_executing_role():
+    sql = SCRIPT.read_text(encoding="utf-8")
+    assert "v_db <> current_database()" in sql
+    assert "v_role = current_user" in sql
+    assert "v_role = session_user" in sql
+    assert "pg_get_userbyid" in sql
+    assert "Refusing to run" in sql
+
+
+def test_remediation_script_does_not_revoke_public_temporary():
+    sql = SCRIPT.read_text(encoding="utf-8")
+    assert not re.search(r"(?is)revoke[^;]*\btemp(?:orary)?\b[^;]*from\s+public", sql)
+    assert "PUBLIC TEMPORARY" in sql
+
+
 def test_remediation_script_has_no_password_assignments():
     sql = SCRIPT.read_text(encoding="utf-8")
     assert not re.search(r"(?i)\bpassword\s*=", sql)

@@ -717,6 +717,7 @@ def upsert_professor(
         lab_url=candidate.lab_url,
         research_areas=candidate.research_areas,
         research_keywords=[],
+        entity_type="REAL_PERSON_FACULTY",
         last_verified_at=now,
         next_verification_at=next_check_at(True, now),
     )

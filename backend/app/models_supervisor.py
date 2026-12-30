@@ -130,6 +130,13 @@ class ProfessorProfile(Base):
     #: One of ProfessorProfileStatus. Never hard-deleted; retirement keeps
     #: historical relationships and foreign keys resolvable.
     profile_status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    #: Discriminates real-person faculty from institutional/admin entities.
+    #: ``REAL_PERSON_FACULTY`` is the safe default for the discovery pipeline:
+    #: every profile created by discovery is a named academic, and public
+    #: supervisor discovery filters on this value.
+    entity_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="REAL_PERSON_FACULTY"
+    )
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_verification_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

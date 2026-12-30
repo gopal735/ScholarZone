@@ -10,7 +10,10 @@
 --   2. Create the six missing feature tables IF NOT EXISTS:
 --        study_plans, study_plan_tasks, mentor_conversations, mentor_messages,
 --        official_contacts, scholarship_supervisor_applicability
---   3. D-012 / detached history:
+--   3. professor_profiles.entity_type: add the real-person faculty
+--      discriminator column required by the public global supervisor search
+--      (defaults existing rows to REAL_PERSON_FACULTY).
+--   4. D-012 / detached history:
 --        saved_scholarships.scholarship_title_snapshot
 --        nullable scholarship_id on saved_scholarships / application_records /
 --          professor_outreach_records
@@ -342,6 +345,16 @@ CREATE INDEX IF NOT EXISTS ix_supervisor_applicability_status
     ON scholarship_supervisor_applicability (applicability_status);
 CREATE INDEX IF NOT EXISTS ix_supervisor_applicability_scholarship_id
     ON scholarship_supervisor_applicability (scholarship_id);
+
+-- ---------------------------------------------------------------------------
+-- 2b. professor_profiles.entity_type (supervisor discovery discriminator)
+-- ---------------------------------------------------------------------------
+-- Public global supervisor search filters on
+-- ProfessorProfile.entity_type == 'REAL_PERSON_FACULTY'. Additive and
+-- idempotent; existing rows inherit the safe faculty default.
+ALTER TABLE professor_profiles
+    ADD COLUMN IF NOT EXISTS entity_type VARCHAR(32) NOT NULL
+    DEFAULT 'REAL_PERSON_FACULTY';
 
 -- ---------------------------------------------------------------------------
 -- 3. D-012 / detached history reconciliation
