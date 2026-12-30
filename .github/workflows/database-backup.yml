@@ -81,17 +81,15 @@ jobs:
           cd backend
           pip install -r requirements.txt
 
-      - name: Fail closed when the backup secret is absent
-        id: secrets
+      - name: Fail when required backup secrets are missing
         env:
           SZ_BACKUP_PASSPHRASE: ${{ secrets.SZ_BACKUP_PASSPHRASE }}
           SZ_BACKUP_SOURCE_URL: ${{ secrets.SZ_BACKUP_SOURCE_URL }}
           SZ_BACKUP_ALLOWED_HOSTS: ${{ vars.SZ_BACKUP_ALLOWED_HOSTS }}
         run: |
-          # Absence is reported as a skip, not a failure. A repository that has
-          # not been given a passphrase has not been given permission to make
-          # a backup, and failing the workflow would make the missing secret
-          # look like a broken build rather than an unconsumed capability.
+          # Missing configuration fails the run. A scheduled run that skipped
+          # the backup and reported success would be indistinguishable from a
+          # real backup in the Actions history.
           #
           # The allow-list is treated the same way: with no hosts named, there
           # is nothing the script is allowed to read, so the run stops rather
@@ -102,7 +100,7 @@ jobs:
           [ -n "$SZ_BACKUP_SOURCE_URL" ] || missing+=("SZ_BACKUP_SOURCE_URL")
           [ -n "$SZ_BACKUP_ALLOWED_HOSTS" ] || missing+=("SZ_BACKUP_ALLOWED_HOSTS")
           if [ ${#missing[@]} -gt 0 ]; then
-            echo "Backup not run. Required configuration is absent: ${missing[*]}"
+            echo "::error::Backup did not run. Required configuration is absent: ${missing[*]}"
             echo "Adding these enables it:"
             echo "  SZ_BACKUP_PASSPHRASE    - the encryption passphrase, stored nowhere else"
             echo "  SZ_BACKUP_SOURCE_URL    - the source connection string. A PRODUCTION"
@@ -113,25 +111,26 @@ jobs:
             echo "  SZ_BACKUP_ALLOWED_HOSTS - comma-separated hostnames the backup"
             echo "                           may read. Default-deny: a source host"
             echo "                           that is not named there is refused."
-            echo "  SZ_BACKUP_RESTORE_URI   - optional non-production empty target the"
-            echo "                           backup is restored into, so the manifest"
-            echo "                           can say restore_verified: true."
-            echo "skipped=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "  SZ_BACKUP_RESTORE_URI   - optional GitHub Secret naming a"
+            echo "                           non-production empty target the backup"
+            echo "                           is restored into, so the manifest can"
+            echo "                           say restore_verified: true."
+            exit 1
           fi
-          echo "skipped=false" >> "$GITHUB_OUTPUT"
 
       - name: Produce the encrypted backup
-        if: steps.secrets.outputs.skipped != 'true'
         env:
           SZ_BACKUP_PASSPHRASE: ${{ secrets.SZ_BACKUP_PASSPHRASE }}
           SZ_BACKUP_SOURCE_URL: ${{ secrets.SZ_BACKUP_SOURCE_URL }}
           SZ_BACKUP_ALLOWED_HOSTS: ${{ vars.SZ_BACKUP_ALLOWED_HOSTS }}
           # The non-production database a backup is restored into to prove it.
-          # A repository variable, never a secret: it names a host. When it is
-          # unset the run is reported below as "restore verification not
-          # configured" rather than as a verified backup.
-          SZ_BACKUP_RESTORE_URI: ${{ vars.SZ_BACKUP_RESTORE_URI }}
+          # A GitHub Secret, never a repository variable: a connection string
+          # carries credentials and must not be shown in logs or exposed as
+          # repository configuration. Passed to the script by environment
+          # variable name, never as a command-line argument, so the value does
+          # not appear in the process table. When unset the manifest records
+          # restore_verified: false rather than claiming a verified backup.
+          SZ_BACKUP_RESTORE_URI: ${{ secrets.SZ_BACKUP_RESTORE_URI }}
           # Set by the repository owner to record that a PRODUCTION source is
           # authorised (who approved it and when). Absent means a production
           # host cannot be backed up at all - the path exists for the owner to
@@ -168,11 +167,13 @@ jobs:
           verify_args=()
           if [ -n "${SZ_BACKUP_RESTORE_URI:-}" ]; then
             # The restore target is configured, so the backup is proven this
-            # run and the manifest says so. With no target configured the run
-            # still produces a decryptable artifact, but its manifest records
+            # run and the manifest says so. Only the environment variable name
+            # is passed: the URI stays out of argv and therefore out of the
+            # process table and logs. With no target configured the run still
+            # produces a decryptable artifact, but its manifest records
             # restore_verified: false - a state that must not satisfy a
             # migration or deletion gate.
-            verify_args+=(--verify-restore-into "$SZ_BACKUP_RESTORE_URI")
+            verify_args+=(--verify-restore-into-env SZ_BACKUP_RESTORE_URI)
           fi
           python scripts/pg_backup.py \
             --source-url-env SZ_BACKUP_SOURCE_URL \
@@ -184,7 +185,6 @@ jobs:
             | tee ../backup-out/result.json
 
       - name: Upload the ciphertext and its manifest
-        if: steps.secrets.outputs.skipped != 'true'
         uses: actions/upload-artifact@v4
         with:
           # Only these two files. The plaintext dump is deleted before this
@@ -199,7 +199,6 @@ jobs:
           if-no-files-found: error
 
       - name: Verify the artifact is not plaintext
-        if: steps.secrets.outputs.skipped != 'true'
         run: |
           # A final, independent check on what is about to be published. The
           # script already refuses to write an unencrypted backup, but this
@@ -230,7 +229,6 @@ jobs:
           echo "All artifacts are encrypted."
 
       - name: Report the backup identity
-        if: steps.secrets.outputs.skipped != 'true'
         run: |
           {
             echo "### Database backup"

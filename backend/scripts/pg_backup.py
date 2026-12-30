@@ -173,14 +173,15 @@ def _credential_env(source_url: str) -> tuple[dict[str, str], "Path | None"]:
     A connection string passed as `pg_dump --dbname <url>` is visible to
     every process on the host through /proc, `ps`, and any process
     supervisor that logs argv. libpq's own mechanism avoids all of that:
-    the split parts are supplied through the environment
-    (`PGPASSWORD`/`PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`), which is
-    visible only to the same user and to root.
+    the split host/port/user/database parts are supplied through the
+    environment (`PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`) and the password
+    is supplied only through `PGPASSFILE`, never `PGPASSWORD`.
 
-    The password is additionally written to a temporary pgpass file with
-    0600 permissions and referenced by `PGPASSFILE`, so the same credential
-    works unchanged on hosts that disable in-environment passwords, and the
-    file is deleted by the caller on every exit path. When the URL carries
+    The password is written to a temporary pgpass file with 0600
+    permissions and referenced by `PGPASSFILE`, so the credential is not
+    present in the environment or argv, works on hosts that disable
+    in-environment passwords, and the file is deleted by the caller on
+    every exit path. When the URL carries
     no password at all (trust authentication, or an already-safe peer
     connection), no file is created and nothing is cleaned up - the absence
     of a secret is not a reason to create one.
@@ -327,6 +328,7 @@ def _restore_verify(plaintext: bytes, destination: str) -> dict[str, Any]:
 
     psql = _which("psql")
     tmpdir = Path(tempfile.mkdtemp(prefix="sz-verify-"))
+    env, passfile = _credential_env(destination)
     try:
         dump_path = tmpdir / "verify.dump"
         _write_private(dump_path, plaintext)
@@ -343,11 +345,17 @@ def _restore_verify(plaintext: bytes, destination: str) -> dict[str, Any]:
                 _which("pg_restore"),
                 "--no-owner",
                 "--no-privileges",
+                "--host",
+                env["PGHOST"],
+                "--port",
+                str(env["PGPORT"]),
+                "--username",
+                env["PGUSER"],
                 "--dbname",
-                destination,
+                env["PGDATABASE"],
                 str(dump_path),
             ],
-            env={**os.environ, "PGPASSFILE": os.devnull},
+            env=env,
             capture_output=True,
             text=True,
         )
@@ -358,6 +366,8 @@ def _restore_verify(plaintext: bytes, destination: str) -> dict[str, Any]:
             )
         counts = _table_rows(destination, psql) if psql else {}
     finally:
+        if passfile is not None:
+            passfile.unlink(missing_ok=True)
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     return {
@@ -372,23 +382,31 @@ def _restore_verify(plaintext: bytes, destination: str) -> dict[str, Any]:
 def _relations(destination: str, psql: str) -> list[str]:
     """The names of existing relations in the target database, most recently
     created first. The count of *objects*, not of rows: a target with tables
-    in it is not a target this verification may write into."""
-    proc = subprocess.run(
-        [
-            psql,
-            destination,
-            "-At",
-            "-c",
-            "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c "
-            "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','S') "
-            "ORDER BY c.oid DESC LIMIT 20",
-        ],
-        env={**os.environ, "PGPASSFILE": os.devnull},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    in it is not a target this verification may write into.
+
+    Connection parameters come from PG* environment variables and a temporary
+    0600 pass file, never from argv, so the restore URI is not exposed in the
+    process table."""
+    env, passfile = _credential_env(destination)
+    try:
+        proc = subprocess.run(
+            [
+                psql,
+                "-At",
+                "-c",
+                "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','S') "
+                "ORDER BY c.oid DESC LIMIT 20",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        if passfile is not None:
+            passfile.unlink(missing_ok=True)
     if proc.returncode != 0:
         raise BackupRefused(
             f"could not inspect the restore target: {proc.stderr.strip()[:200]}"
@@ -398,30 +416,34 @@ def _relations(destination: str, psql: str) -> list[str]:
 
 def _table_rows(destination: str, psql: str) -> dict[str, int]:
     """Row counts per table in the restored database, for reconciliation."""
-    proc = subprocess.run(
-        [
-            psql,
-            destination,
-            "-At",
-            "-c",
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
-        ],
-        env={**os.environ, "PGPASSFILE": os.devnull},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    counts: dict[str, int] = {}
-    for table in [line.strip() for line in proc.stdout.splitlines() if line.strip()]:
-        rows = subprocess.run(
-            [psql, destination, "-At", "-c", f'SELECT COUNT(*) FROM "{table}"'],
-            env={**os.environ, "PGPASSFILE": os.devnull},
+    env, passfile = _credential_env(destination)
+    try:
+        proc = subprocess.run(
+            [
+                psql,
+                "-At",
+                "-c",
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+            ],
+            env=env,
             capture_output=True,
             text=True,
             check=False,
         )
-        counts[table] = int(rows.stdout.strip() or 0)
-    return counts
+        counts: dict[str, int] = {}
+        for table in [line.strip() for line in proc.stdout.splitlines() if line.strip()]:
+            rows = subprocess.run(
+                [psql, "-At", "-c", f'SELECT COUNT(*) FROM "{table}"'],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            counts[table] = int(rows.stdout.strip() or 0)
+        return counts
+    finally:
+        if passfile is not None:
+            passfile.unlink(missing_ok=True)
 
 
 def run_backup(args: argparse.Namespace) -> dict[str, Any]:
@@ -623,7 +645,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="a NON-production PostgreSQL URI that is empty; the dump is "
         "restored into it before the artifact is written, and the manifest "
         "records the verification. Required for a production source: an "
-        "unproven production backup is not a backup.",
+        "unproven production backup is not a backup. Prefer "
+        "--verify-restore-into-env so the URI never appears in argv.",
+    )
+    parser.add_argument(
+        "--verify-restore-into-env",
+        default=None,
+        help="name of the environment variable holding the non-production "
+        "restore URI. The value is read from the environment rather than "
+        "passed on the command line, keeping credentials out of the process "
+        "table and logs.",
     )
     parser.add_argument(
         "--authorization-mode",
@@ -653,6 +684,23 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_verify_restore_target(args: argparse.Namespace) -> str | None:
+    """Resolve the restore target from an env var name, or an explicit flag.
+
+    The workflow passes the name of an environment variable so the connection
+    string is not present in the process arguments. The explicit flag remains
+    for local/manual use.
+    """
+    explicit = getattr(args, "verify_restore_into", None)
+    if explicit:
+        return explicit
+    env_name = getattr(args, "verify_restore_into_env", None)
+    if env_name:
+        value = os.environ.get(env_name, "")
+        return value or None
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     # No transfer-budget argument exists, so a caller - including a
@@ -661,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
     # it let anyone with dispatch rights switch the budget off for a run.
     args = parser.parse_args(argv)
     args.passphrase = os.environ.get(args.passphrase_env, "")
+    args.verify_restore_into = _resolve_verify_restore_target(args)
 
     try:
         result = run_backup(args)

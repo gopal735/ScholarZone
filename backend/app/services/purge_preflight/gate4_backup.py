@@ -837,6 +837,26 @@ def verify_checksum(file_path: str, checksum_file: str) -> bool:
 
 
 
+def publish_checksum_artifact(checksum_file: str, workspace_dir: Optional[str] = None) -> str:
+
+    """Copy the checksum beside gate4_result.json for workflow artifact upload.
+
+    The checksum is written in the temporary backup directory, which the
+    workflow's `*.sha256` artifact glob does not reach. Publishing it to the
+    workspace root makes the upload deterministic and keeps the evidence
+    available even when a later Gate 4 step fails.
+    """
+
+    if not checksum_file or not os.path.isfile(checksum_file):
+        raise FileNotFoundError(f"Checksum file does not exist: {checksum_file}")
+
+    target_dir = workspace_dir or os.getcwd()
+    os.makedirs(target_dir, exist_ok=True)
+    destination = os.path.join(target_dir, os.path.basename(checksum_file))
+    shutil.copyfile(checksum_file, destination)
+    return destination
+
+
 def build_remote_path(durable_storage: DurableStorageConfig, local_filename: str) -> str:
 
     """Build remote object path with prefix."""
@@ -981,61 +1001,21 @@ def upload_to_durable_storage(
 
         elif provider == "gcs":
 
-            # gsutil: gsutil cp <local> gs://<bucket>/<key>
+            # Explicitly unsupported until the workflow can materialize a
+            # service-account credential file without exposing it. Refusing is
+            # safer than accepting a path that does not exist on the runner.
 
-            # Credentials: GOOGLE_APPLICATION_CREDENTIALS env var pointing to service account JSON
+            return (
 
-            env = os.environ.copy()
+                False, None, None, None, None,
 
-            env["GOOGLE_APPLICATION_CREDENTIALS"] = credential
+                "Durable storage provider 'gcs' is not supported: the workflow "
 
-            if region:
+                "does not materialize a service-account credential file. Use "
 
-                env["GSUTIL_DEFAULT_REGION"] = region
-
-
-
-            # Upload encrypted file
-
-            result = subprocess.run(
-
-                ["gsutil", "cp", encrypted_file, f"gs://{bucket}/{remote_encrypted_path}"],
-
-                capture_output=True, text=True, timeout=300, env=env
+                "'s3' or 'azure' for durable backup storage."
 
             )
-
-            if result.returncode != 0:
-
-                return False, None, None, None, None, f"GCS upload failed: {result.stderr}"
-
-
-
-            # Upload checksum file
-
-            result = subprocess.run(
-
-                ["gsutil", "cp", checksum_file, f"gs://{bucket}/{remote_checksum_path}"],
-
-                capture_output=True, text=True, timeout=300, env=env
-
-            )
-
-            if result.returncode != 0:
-
-                return False, None, None, None, None, f"GCS checksum upload failed: {result.stderr}"
-
-
-
-            local_checksum = run_sha256sum(encrypted_file)
-
-            checksum_checksum = run_sha256sum(checksum_file)
-
-
-
-            return True, remote_encrypted_path, remote_checksum_path, local_checksum, checksum_checksum, None
-
-
 
         elif provider == "azure":
 
@@ -1239,31 +1219,9 @@ def download_from_durable_storage(
 
         elif provider == "gcs":
 
-            env = os.environ.copy()
+            # Explicitly unsupported: see upload_to_durable_storage.
 
-            env["GOOGLE_APPLICATION_CREDENTIALS"] = credential
-
-            if region:
-
-                env["GSUTIL_DEFAULT_REGION"] = region
-
-
-
-            result = subprocess.run(
-
-                ["gsutil", "cp", f"gs://{bucket}/{remote_path}", local_path],
-
-                capture_output=True, text=True, timeout=300, env=env
-
-            )
-
-            if result.returncode != 0:
-
-                return False, None
-
-            return True, run_sha256sum(local_path)
-
-
+            return False, None
 
         elif provider == "azure":
 
@@ -3177,6 +3135,13 @@ def run_gate4(
             return result
 
         print(f"✅ Checksum verified: {sha256_hash}")
+
+        try:
+            publish_checksum_artifact(checksum_file)
+        except Exception as e:
+            result.status = "FAIL"
+            result.error = f"Failed to publish checksum artifact: {e}"
+            return result
 
 
 

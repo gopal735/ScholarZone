@@ -21,6 +21,7 @@ jobs:
     environment: production
     env:
       SCHOLARZONE_API_URL: ${{ vars.SCHOLARZONE_API_URL }}
+      SCHOLARZONE_FRONTEND_URL: ${{ vars.SCHOLARZONE_FRONTEND_URL }}
     steps:
       - name: Validate production configuration
         run: |
@@ -116,6 +117,11 @@ jobs:
           # Read-only, unauthenticated public smoke checks. These prove availability
           # and basic response shape; they are NOT evidence that any secret works.
           # No POST/PUT/PATCH/DELETE/admin/seed/debug calls are made here.
+          #
+          # Runtime log scan: NOT PERFORMED here. No log-read credential (Vercel
+          # API token or logging-provider token) is configured for this workflow;
+          # only database/backup/restore secrets exist. The smoke summary records
+          # this as a documented gap rather than reporting a misleading pass.
 
           curl_get() {
             local url="$1"
@@ -128,15 +134,28 @@ jobs:
               "$url" || true
           }
 
+          SMOKE_RESULTS=/tmp/smoke_results.tsv
+          : > "$SMOKE_RESULTS"
+
+          record_result() {
+            local name="$1"
+            local expected="$2"
+            local actual="$3"
+            local validation="${4:-FAIL}"
+            local outcome="FAIL"
+            if [ "$expected" = "$actual" ] && [ "$validation" = "PASS" ]; then
+              outcome="PASS"
+            fi
+            printf '%s\texpected=%s\tactual=%s\t%s\n' "$name" "$expected" "$actual" "$outcome" >> "$SMOKE_RESULTS"
+            echo "SMOKE_CHECK name=${name} expected=${expected} actual=${actual} validation=${validation} result=${outcome}"
+          }
+
           echo "==> GET /scholarships/stats"
           HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships/stats" /tmp/public_check.json)
           echo "Public endpoint /scholarships/stats HTTP response code: $HTTP_CODE"
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::Public endpoint /scholarships/stats returned HTTP $HTTP_CODE."
-            cat /tmp/public_check.json 2>/dev/null || echo "  (no response body)"
-            exit 1
-          fi
-          python3 - <<'PY'
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - <<'PY'
           import json
           d = json.load(open('/tmp/public_check.json'))
           keys = ['total', 'countries', 'open', 'closing_soon', 'upcoming',
@@ -149,16 +168,29 @@ jobs:
               raise SystemExit(f'stats non-integer-or-negative values: { {k: d[k] for k in bad} }')
           print('stats shape OK')
           PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /scholarships/stats" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /scholarships/stats returned HTTP $HTTP_CODE."
+            cat /tmp/public_check.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Public endpoint /scholarships/stats returned HTTP 200 but failed content validation."
+            cat /tmp/public_check.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
 
           echo "==> GET /scholarships?limit=1&page=1&sort=recently-updated"
           HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships?limit=1&page=1&sort=recently-updated" /tmp/scholarships_list.json)
           echo "Public endpoint /scholarships?limit=1&page=1&sort=recently-updated HTTP response code: $HTTP_CODE"
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::Public endpoint /scholarships list returned HTTP $HTTP_CODE."
-            cat /tmp/scholarships_list.json 2>/dev/null || echo "  (no response body)"
-            exit 1
-          fi
-          FIRST_ID=$(python3 - <<'PY'
+          VALIDATION="FAIL"
+          FIRST_ID=""
+          if [ "$HTTP_CODE" = "200" ]; then
+            if FIRST_ID=$(python3 - <<'PY'
           import json
           d = json.load(open('/tmp/scholarships_list.json'))
           for k in ('items', 'pagination', 'lifecycle_counts'):
@@ -178,27 +210,44 @@ jobs:
           if len(d['items']) < 1:
               raise SystemExit('public scholarship list is empty; unexpected production catalogue / cannot smoke detail')
           first = d['items'][0]
-          fid = first.get('id')
-          if not isinstance(fid, str) or not fid:
-              raise SystemExit(f'invalid first item id: {fid!r}')
+          raw_id = first.get('id')
+          if isinstance(raw_id, bool):
+              raise SystemExit(f'invalid first item id: {raw_id!r}')
+          if isinstance(raw_id, int) and raw_id > 0:
+              fid = str(raw_id)
+          elif isinstance(raw_id, str) and raw_id.strip():
+              fid = raw_id.strip()
+          else:
+              raise SystemExit(f'invalid first item id: {raw_id!r}')
           print(fid)
           PY
-          )
+            ); then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /scholarships?limit=1&page=1&sort=recently-updated" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /scholarships list returned HTTP $HTTP_CODE."
+            cat /tmp/scholarships_list.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Public endpoint /scholarships list returned HTTP 200 but failed content validation."
+            cat /tmp/scholarships_list.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
           echo "Selected FIRST_ID=$FIRST_ID"
 
           echo "==> GET /scholarships/$FIRST_ID"
           HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships/$FIRST_ID" /tmp/scholarship_detail.json)
           echo "Public endpoint /scholarships/$FIRST_ID HTTP response code: $HTTP_CODE"
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::Public endpoint /scholarships/$FIRST_ID returned HTTP $HTTP_CODE."
-            cat /tmp/scholarship_detail.json 2>/dev/null || echo "  (no response body)"
-            exit 1
-          fi
-          python3 - "$FIRST_ID" <<'PY'
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - "$FIRST_ID" <<'PY'
           import json, sys
           expected = sys.argv[1]
           d = json.load(open('/tmp/scholarship_detail.json'))
-          if d.get('id') != expected:
+          if str(d.get('id')) != str(expected):
               raise SystemExit(f'detail id mismatch: {d.get("id")!r} != {expected!r}')
           if not d.get('title'):
               raise SystemExit('detail missing/empty title')
@@ -206,16 +255,28 @@ jobs:
               raise SystemExit('detail missing/empty country')
           print('detail OK')
           PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /scholarships/$FIRST_ID" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /scholarships/$FIRST_ID returned HTTP $HTTP_CODE."
+            cat /tmp/scholarship_detail.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Public endpoint /scholarships/$FIRST_ID returned HTTP 200 but failed content validation."
+            cat /tmp/scholarship_detail.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
 
           echo "==> GET /v2/countries"
           HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/v2/countries" /tmp/countries.json)
           echo "Public endpoint /v2/countries HTTP response code: $HTTP_CODE"
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::Public endpoint /v2/countries returned HTTP $HTTP_CODE."
-            cat /tmp/countries.json 2>/dev/null || echo "  (no response body)"
-            exit 1
-          fi
-          python3 - <<'PY'
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - <<'PY'
           import json
           d = json.load(open('/tmp/countries.json'))
           if 'countries' not in d or not isinstance(d['countries'], list):
@@ -238,12 +299,29 @@ jobs:
                   raise SystemExit(f'countries[{i}] missing/empty name')
           print('countries OK')
           PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /v2/countries" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /v2/countries returned HTTP $HTTP_CODE."
+            cat /tmp/countries.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Public endpoint /v2/countries returned HTTP 200 but failed content validation."
+            cat /tmp/countries.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
 
           echo "==> GET /scholarships/$FIRST_ID/supervisor-summary (read-only schema readiness)"
           # Read-only: do NOT call POST /supervisors/search or the heavy global coverage-report.
           HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/scholarships/$FIRST_ID/supervisor-summary" /tmp/supervisor_summary.json)
           echo "Public endpoint /scholarships/$FIRST_ID/supervisor-summary HTTP response code: $HTTP_CODE"
-          python3 - "$HTTP_CODE" "$FIRST_ID" <<'PY'
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - "$HTTP_CODE" "$FIRST_ID" <<'PY'
           import json, sys
           code = sys.argv[1]
           expected = sys.argv[2]
@@ -266,6 +344,21 @@ jobs:
           else:
               raise SystemExit(f'supervisor summary unexpected HTTP {code} for FIRST_ID={expected}')
           PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /scholarships/$FIRST_ID/supervisor-summary" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /scholarships/$FIRST_ID/supervisor-summary returned HTTP $HTTP_CODE, expected 200."
+            cat /tmp/supervisor_summary.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Public endpoint /scholarships/$FIRST_ID/supervisor-summary failed content/schema validation."
+            cat /tmp/supervisor_summary.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
 
           echo "==> GET /auth/session (unauthenticated auth-router liveness probe)"
           # Limitation: this is NOT an authenticated dashboard/applications/mentor smoke.
@@ -274,12 +367,9 @@ jobs:
           # This probe only verifies the auth router is mounted and responds safely.
           HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/auth/session" /tmp/auth_session.json)
           echo "Public endpoint /auth/session HTTP response code: $HTTP_CODE"
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::/auth/session returned HTTP $HTTP_CODE (expected 200)."
-            cat /tmp/auth_session.json 2>/dev/null || echo "  (no response body)"
-            exit 1
-          fi
-          python3 - <<'PY'
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - <<'PY'
           import json
           d = json.load(open('/tmp/auth_session.json'))
           if 'user' not in d:
@@ -288,8 +378,225 @@ jobs:
               raise SystemExit(f'expected unauthenticated user null, got {d["user"]!r}')
           print('auth session probe OK (unauthenticated; not a dashboard/apps/mentor smoke)')
           PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /auth/session" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::/auth/session returned HTTP $HTTP_CODE (expected 200)."
+            cat /tmp/auth_session.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::/auth/session returned HTTP 200 but failed content validation."
+            cat /tmp/auth_session.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+
+          echo "==> GET /mentor/overview (unauthenticated; vocabulary only)"
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/mentor/overview" /tmp/mentor_overview.json)
+          echo "Public endpoint /mentor/overview HTTP response code: $HTTP_CODE"
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/mentor_overview.json'))
+          required = ['supported_intents', 'intents', 'redirects',
+                      'max_message_length', 'assistance_available']
+          missing = [k for k in required if k not in d]
+          if missing:
+              raise SystemExit(f'mentor overview missing keys: {missing}')
+          for key in ('supported_intents', 'intents'):
+              value = d[key]
+              if not isinstance(value, list) or not value:
+                  raise SystemExit(f'mentor overview {key} must be a non-empty list')
+              if not all(isinstance(item, str) and item.strip() for item in value):
+                  raise SystemExit(f'mentor overview {key} must contain non-empty strings')
+          if not isinstance(d['redirects'], list):
+              raise SystemExit('mentor overview redirects must be a list')
+          limit = d['max_message_length']
+          if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+              raise SystemExit(f'mentor overview max_message_length invalid: {limit!r}')
+          if not isinstance(d['assistance_available'], bool):
+              raise SystemExit('mentor overview assistance_available must be a boolean')
+          for private_key in ('user', 'email'):
+              if private_key in d:
+                  raise SystemExit(f'mentor overview must not expose {private_key}')
+          print('mentor overview shape OK')
+          PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /mentor/overview" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Public endpoint /mentor/overview returned HTTP $HTTP_CODE, expected 200."
+            cat /tmp/mentor_overview.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Public endpoint /mentor/overview returned HTTP 200 but failed content validation."
+            cat /tmp/mentor_overview.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+
+          echo "==> GET /study-plans (unauthenticated; expect 401, not 503/500)"
+          HTTP_CODE=$(curl_get "$SCHOLARZONE_API_URL/study-plans" /tmp/study_plans_unauth.json)
+          echo "Unauthenticated endpoint /study-plans HTTP response code: $HTTP_CODE"
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "401" ]; then
+            if python3 - <<'PY'
+          import json
+          try:
+              d = json.load(open('/tmp/study_plans_unauth.json'))
+          except Exception as exc:
+              raise SystemExit(f'/study-plans 401 response is not JSON: {exc}')
+          if not isinstance(d, dict) or not d.get('detail'):
+              raise SystemExit('/study-plans 401 response missing detail')
+          print('study-plans unauthenticated boundary OK')
+          PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /study-plans (unauthenticated)" "401" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "401" ]; then
+            echo "::error::Unauthenticated /study-plans returned HTTP $HTTP_CODE, expected 401."
+            echo "::error::503 means the study planner schema is not ready; 500 means a server error."
+            cat /tmp/study_plans_unauth.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Unauthenticated /study-plans returned HTTP 401 but failed content validation."
+            cat /tmp/study_plans_unauth.json 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+
+          FRONTEND_URL="${SCHOLARZONE_FRONTEND_URL:-}"
+          if [ -z "$FRONTEND_URL" ]; then
+            API_BASE="${SCHOLARZONE_API_URL%/}"
+            FRONTEND_URL="${API_BASE%/api}"
+          fi
+          FRONTEND_URL="${FRONTEND_URL%/}"
+          if [ -z "$FRONTEND_URL" ]; then
+            echo "::error::Could not resolve frontend base URL for page-load smoke checks."
+            exit 1
+          fi
+          echo "Frontend base URL: $FRONTEND_URL"
+
+          echo "==> GET $FRONTEND_URL/scholarships (frontend page)"
+          HTTP_CODE=$(curl_get "$FRONTEND_URL/scholarships" /tmp/frontend_scholarships.html)
+          echo "Frontend page /scholarships HTTP response code: $HTTP_CODE"
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - <<'PY'
+          html = open('/tmp/frontend_scholarships.html', encoding='utf-8', errors='replace').read()
+          if '<html' not in html.lower():
+              raise SystemExit('frontend /scholarships did not return an HTML document')
+          print('frontend /scholarships HTML OK')
+          PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /scholarships (frontend)" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Frontend page /scholarships returned HTTP $HTTP_CODE, expected 200."
+            head -c 500 /tmp/frontend_scholarships.html 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Frontend page /scholarships returned HTTP 200 but failed HTML validation."
+            head -c 500 /tmp/frontend_scholarships.html 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+
+          echo "==> GET $FRONTEND_URL/scholarships/$FIRST_ID (frontend page)"
+          HTTP_CODE=$(curl_get "$FRONTEND_URL/scholarships/$FIRST_ID" /tmp/frontend_scholarship_detail.html)
+          echo "Frontend page /scholarships/$FIRST_ID HTTP response code: $HTTP_CODE"
+          VALIDATION="FAIL"
+          if [ "$HTTP_CODE" = "200" ]; then
+            if python3 - <<'PY'
+          html = open('/tmp/frontend_scholarship_detail.html', encoding='utf-8', errors='replace').read()
+          if '<html' not in html.lower():
+              raise SystemExit('frontend scholarship detail did not return an HTML document')
+          print('frontend /scholarships/{id} HTML OK')
+          PY
+            then
+              VALIDATION="PASS"
+            fi
+          fi
+          record_result "GET /scholarships/$FIRST_ID (frontend)" "200" "$HTTP_CODE" "$VALIDATION"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Frontend page /scholarships/$FIRST_ID returned HTTP $HTTP_CODE, expected 200."
+            head -c 500 /tmp/frontend_scholarship_detail.html 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
+          if [ "$VALIDATION" != "PASS" ]; then
+            echo "::error::Frontend page /scholarships/$FIRST_ID returned HTTP 200 but failed HTML validation."
+            head -c 500 /tmp/frontend_scholarship_detail.html 2>/dev/null || echo "  (no response body)"
+            exit 1
+          fi
 
           echo "Read-only public smoke checks passed."
+
+      - name: Write smoke check summary
+        if: always()
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import json
+          import os
+
+          results_path = '/tmp/smoke_results.tsv'
+          checks = []
+          if os.path.exists(results_path):
+              with open(results_path, encoding='utf-8') as handle:
+                  for raw in handle:
+                      raw = raw.rstrip('\n')
+                      if not raw:
+                          continue
+                      parts = raw.split('\t')
+                      if len(parts) != 4:
+                          continue
+                      name, expected, actual, result = parts
+                      checks.append({
+                          'name': name,
+                          'expected': expected.split('=', 1)[-1],
+                          'actual': actual.split('=', 1)[-1],
+                          'result': result,
+                      })
+
+          report = {
+              'checks': checks,
+              'runtime_log_scan': {
+                  'performed': False,
+                  'reason': (
+                      'No production log-read credential is available to this '
+                      'workflow. Configured repository secrets cover database, '
+                      'backup and restore access only; no Vercel or log-provider '
+                      'token is provided. Recorded as a documented gap rather '
+                      'than a pass.'
+                  ),
+              },
+          }
+
+          with open('/tmp/smoke_summary.json', 'w', encoding='utf-8') as handle:
+              json.dump(report, handle, indent=2)
+              handle.write('\n')
+
+          print('=== Post-deploy smoke summary ===')
+          for check in checks:
+              print(
+                  f"SMOKE_SUMMARY name={check['name']} "
+                  f"expected={check['expected']} actual={check['actual']} "
+                  f"result={check['result']}"
+              )
+          print('runtime_log_scan: NOT PERFORMED (no log-read credential; documented gap)')
+          print(json.dumps(report, indent=2))
+          PY
 
       - name: Upload health check artifacts
         uses: actions/upload-artifact@v4
@@ -304,3 +611,9 @@ jobs:
             /tmp/countries.json
             /tmp/supervisor_summary.json
             /tmp/auth_session.json
+            /tmp/mentor_overview.json
+            /tmp/study_plans_unauth.json
+            /tmp/frontend_scholarships.html
+            /tmp/frontend_scholarship_detail.html
+            /tmp/smoke_results.tsv
+            /tmp/smoke_summary.json

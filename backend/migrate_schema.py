@@ -1115,7 +1115,7 @@ def dry_run(engine: Engine) -> dict[str, Any]:
     # Scholarship column reconciliation
     scholarship_columns = check_existing_scholarship_columns(engine)
     missing_scholarship_columns = [name for name, present in scholarship_columns.items() if not present]
-    scholarship_column_stmts = generate_scholarship_column_statements(missing_scholarship_columns)
+    scholarship_column_stmts = generate_scholarship_column_statements(missing_scholarship_columns, dialect)
 
     # Scholarship unique indexes (legacy_id)
     scholarship_unique_index_stmts = []

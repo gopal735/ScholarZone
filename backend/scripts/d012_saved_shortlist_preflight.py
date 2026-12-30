@@ -129,6 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     session = sessionmaker(bind=engine)()
     report: dict[str, Any] = {
         "check": "d012_saved_shortlist_preflight",
+        "report_schema_version": "1.0",
         "read_only": True,
         "database": db_label,
         "target_index": "uq_saved_scholarships_user_scholarship_active",
@@ -301,6 +302,17 @@ def main(argv: list[str] | None = None) -> int:
                     "definition": index_def,
                 },
                 "migration_blocked": blocking_group_count > 0,
+                "evaluation": {
+                    "status": "BLOCKED" if blocking_group_count > 0 else "CLEAR",
+                    "exit_code": 1 if blocking_group_count > 0 else 0,
+                    "migration_ready": blocking_group_count == 0,
+                    "blocking_group_count": blocking_group_count,
+                    "blocking_excess_rows": blocking_excess_rows,
+                    "detached_history_rows": null_rows,
+                    "active_index_ready": bool(
+                        index_present and index_unique is True and index_partial is True
+                    ),
+                },
             }
         )
 
@@ -364,6 +376,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  partial: {idx['partial']}")
         if idx["definition"]:
             print(f"  definition: {idx['definition']}")
+        print()
+        print(f"evaluation_status: {report['evaluation']['status']}")
+        print(f"migration_ready: {report['evaluation']['migration_ready']}")
         print()
         if report["migration_blocked"]:
             print("RESULT: BLOCKED - resolve non-NULL duplicates before applying D-012 migration. NO auto-deletion performed.")
