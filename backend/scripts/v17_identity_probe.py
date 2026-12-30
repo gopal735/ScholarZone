@@ -299,7 +299,13 @@ def main() -> int:
         print(json.dumps(report, indent=2, sort_keys=True, default=str))
         return 0
     except Exception as exc:
-        print(json.dumps({"error": _safe_error(exc, raw_dsn)}))
+        import traceback
+
+        frames = [
+            f"{os.path.basename(frame.filename)}:{frame.lineno} in {frame.name}"
+            for frame in traceback.extract_tb(exc.__traceback__)
+        ]
+        print(json.dumps({"error": _safe_error(exc, raw_dsn), "frames": frames}))
         return 1
     finally:
         if conn is not None:
