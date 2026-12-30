@@ -61,8 +61,16 @@ jobs:
             echo "Health HTTP response code: $HTTP_CODE"
 
             if [ "$HTTP_CODE" != "200" ]; then
-              echo "::error::Health returned ${HTTP_CODE:-no response}, expected 200."
-              exit 1
+              if [ "$i" -eq "$MAX_ATTEMPTS" ]; then
+                echo "::error::Health returned ${HTTP_CODE:-no response}, expected 200 after ${MAX_ATTEMPTS} attempts."
+                exit 1
+              fi
+              # 502/503 (and other non-200s) can be transient while a rollout
+              # is in flight; keep retrying until the configured attempts are
+              # exhausted instead of failing on the first response.
+              echo "Health returned ${HTTP_CODE:-no response}, expected 200; retrying..."
+              sleep "$DELAY"
+              continue
             fi
 
             if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/health.json; then

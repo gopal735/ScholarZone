@@ -217,121 +217,129 @@ def main() -> int:
     if second != expected:
         raise SystemExit(f"second restore mismatch: {second} rows, expected {expected}")
 
-    # 4. The negative cases: each of these must fail, or the pipeline lies.
-    # 4a. A gzip-wrapped custom archive is not a pg_restore input.
-    listing = _run(["pg_restore", "--list", str(artefact)], expect_ok=False)
-    # The artefact is the encrypted .szbak, so --list is not the right reader
-    # for it; the decrypted plaintext is what pg_restore consumes. Wrap the
-    # decrypted dump in gzip and prove pg_restore refuses it - the archived
-    # failure mode of an outer gzip layer.
-    decrypted = _run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; sys.path.insert(0, 'backend');"
-            "from app.services.backup_crypto import select_backend;"
-            f"data = open({str(artefact)!r},'rb').read();"
-            f"open({str(out_dir / 'drill-plain.dump')!r},'wb').write(select_backend().decrypt(data, {PASSPHRASE!r}))",
-        ],
-        expect_ok=False,
-    )
-    if decrypted.returncode != 0:
-        raise SystemExit("could not decrypt the artifact for the negative test")
     plain = out_dir / "drill-plain.dump"
-    with open(plain, "rb") as source, gzip.open(out_dir / "wrapped.dump.gz", "wb") as sink:
-        shutil.copyfileobj(source, sink)
-    wrapped = _run(["pg_restore", "--list", str(out_dir / "wrapped.dump.gz")], expect_ok=False)
-    if wrapped.returncode == 0:
-        raise SystemExit(
-            "a gzip-wrapped custom archive was accepted by pg_restore; the outer "
-            "compression layer this drill refuses is apparently being unwrapped"
-        )
-    listing_ok = _run(["pg_restore", "--list", str(plain)], expect_ok=False)
-    if listing_ok.returncode != 0:
-        raise SystemExit("pg_restore --list rejected an unwrapped custom archive")
-
-    # 4b. A corrupted artifact must fail, and must not produce a manifest
-    #     that claims success.
+    wrapped_path = out_dir / "wrapped.dump.gz"
     corrupt = out_dir / "corrupt.szbak"
-    corrupt.write_bytes(artefact.read_bytes()[:-16] + b"\x00" * 16)
-    corrupted = _run(
-        [
-            sys.executable,
-            str(ENCRYPTED_RESTORE),
-            "--artefact",
-            str(corrupt),
-            "--destination-url-env",
-            "SZ_RESTORE_DEST_URL",
-            "--passphrase-env",
-            "SZ_BACKUP_PASSPHRASE",
-        ],
-        env=restore_env,
-        expect_ok=False,
-    )
-    if corrupted.returncode == 0:
-        raise SystemExit("a corrupted artifact restored successfully; corruption is not being detected")
 
-    # 4c. A wrong passphrase must fail.
-    wrong = _run(
-        [
-            sys.executable,
-            str(ENCRYPTED_RESTORE),
-            "--artefact",
-            str(artefact),
-            "--destination-url-env",
-            "SZ_RESTORE_DEST_URL",
-            "--passphrase-env",
-            "SZ_WRONG_PASSPHRASE",
-        ],
-        env=_env(restore_env | {"SZ_WRONG_PASSPHRASE": "not-the-passphrase"}),
-        expect_ok=False,
-    )
-    if wrong.returncode == 0:
-        raise SystemExit("a wrong passphrase restored successfully; authentication is not enforced")
-
-    # 4d. A restore into a non-empty target is refused.
-    _run(["psql", args.restore_target, "-c", "CREATE TABLE IF NOT EXISTS drill_occupied (id int)"])
-    nonempty = _run(
-        [
-            sys.executable,
-            str(ENCRYPTED_RESTORE),
-            "--artefact",
-            str(artefact),
-            "--destination-url-env",
-            "SZ_RESTORE_DEST_URL",
-            "--passphrase-env",
-            "SZ_BACKUP_PASSPHRASE",
-        ],
-        env=restore_env,
-        expect_ok=False,
-    )
-    if nonempty.returncode == 0:
-        raise SystemExit("a restore into a non-empty target succeeded; the empty check is not working")
-
-    # 5. Cleanup: remove the plaintext dump produced by the negative test.
-    plain.unlink(missing_ok=True)
-    (out_dir / "wrapped.dump.gz").unlink(missing_ok=True)
-    corrupt.unlink(missing_ok=True)
-
-    print(
-        json.dumps(
-            {
-                "drill": "ok",
-                "source_rows": expected,
-                "manifest_count": evidence.get("scholarships"),
-                "second_restore_rows": second,
-                "artifact": str(artefact),
-                "artifact_sha256": summary.get("ciphertext_sha256"),
-                "gzip_artifact_refused": True,
-                "corrupt_artifact_refused": True,
-                "wrong_passphrase_refused": True,
-                "non_empty_target_refused": True,
-                "plaintext_removed": not plain.exists(),
-            },
-            indent=2,
+    try:
+        # 4. The negative cases: each of these must fail, or the pipeline lies.
+        # 4a. A gzip-wrapped custom archive is not a pg_restore input.
+        listing = _run(["pg_restore", "--list", str(artefact)], expect_ok=False)
+        # The artefact is the encrypted .szbak, so --list is not the right reader
+        # for it; the decrypted plaintext is what pg_restore consumes. Wrap the
+        # decrypted dump in gzip and prove pg_restore refuses it - the archived
+        # failure mode of an outer gzip layer.
+        decrypted = _run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.path.insert(0, 'backend');"
+                "from app.services.backup_crypto import select_backend;"
+                f"data = open({str(artefact)!r},'rb').read();"
+                f"open({str(plain)!r},'wb').write(select_backend().decrypt(data, {PASSPHRASE!r}))",
+            ],
+            expect_ok=False,
         )
-    )
-    return 0
+        if decrypted.returncode != 0:
+            raise SystemExit("could not decrypt the artifact for the negative test")
+        with open(plain, "rb") as source, gzip.open(wrapped_path, "wb") as sink:
+            shutil.copyfileobj(source, sink)
+        wrapped = _run(["pg_restore", "--list", str(wrapped_path)], expect_ok=False)
+        if wrapped.returncode == 0:
+            raise SystemExit(
+                "a gzip-wrapped custom archive was accepted by pg_restore; the outer "
+                "compression layer this drill refuses is apparently being unwrapped"
+            )
+        listing_ok = _run(["pg_restore", "--list", str(plain)], expect_ok=False)
+        if listing_ok.returncode != 0:
+            raise SystemExit("pg_restore --list rejected an unwrapped custom archive")
+
+        # 4b. A corrupted artifact must fail, and must not produce a manifest
+        #     that claims success.
+        corrupt.write_bytes(artefact.read_bytes()[:-16] + b"\x00" * 16)
+        corrupted = _run(
+            [
+                sys.executable,
+                str(ENCRYPTED_RESTORE),
+                "--artefact",
+                str(corrupt),
+                "--destination-url-env",
+                "SZ_RESTORE_DEST_URL",
+                "--passphrase-env",
+                "SZ_BACKUP_PASSPHRASE",
+            ],
+            env=restore_env,
+            expect_ok=False,
+        )
+        if corrupted.returncode == 0:
+            raise SystemExit("a corrupted artifact restored successfully; corruption is not being detected")
+
+        # 4c. A wrong passphrase must fail.
+        wrong = _run(
+            [
+                sys.executable,
+                str(ENCRYPTED_RESTORE),
+                "--artefact",
+                str(artefact),
+                "--destination-url-env",
+                "SZ_RESTORE_DEST_URL",
+                "--passphrase-env",
+                "SZ_WRONG_PASSPHRASE",
+            ],
+            env=_env(restore_env | {"SZ_WRONG_PASSPHRASE": "not-the-passphrase"}),
+            expect_ok=False,
+        )
+        if wrong.returncode == 0:
+            raise SystemExit("a wrong passphrase restored successfully; authentication is not enforced")
+
+        # 4d. A restore into a non-empty target is refused.
+        _run(["psql", args.restore_target, "-c", "CREATE TABLE IF NOT EXISTS drill_occupied (id int)"])
+        nonempty = _run(
+            [
+                sys.executable,
+                str(ENCRYPTED_RESTORE),
+                "--artefact",
+                str(artefact),
+                "--destination-url-env",
+                "SZ_RESTORE_DEST_URL",
+                "--passphrase-env",
+                "SZ_BACKUP_PASSPHRASE",
+            ],
+            env=restore_env,
+            expect_ok=False,
+        )
+        if nonempty.returncode == 0:
+            raise SystemExit("a restore into a non-empty target succeeded; the empty check is not working")
+
+        # 5. Cleanup: remove the plaintext dump produced by the negative test.
+        plain.unlink(missing_ok=True)
+        wrapped_path.unlink(missing_ok=True)
+        corrupt.unlink(missing_ok=True)
+
+        print(
+            json.dumps(
+                {
+                    "drill": "ok",
+                    "source_rows": expected,
+                    "manifest_count": evidence.get("scholarships"),
+                    "second_restore_rows": second,
+                    "artifact": str(artefact),
+                    "artifact_sha256": summary.get("ciphertext_sha256"),
+                    "gzip_artifact_refused": True,
+                    "corrupt_artifact_refused": True,
+                    "wrong_passphrase_refused": True,
+                    "non_empty_target_refused": True,
+                    "plaintext_removed": not plain.exists(),
+                },
+                indent=2,
+            )
+        )
+        return 0
+    finally:
+        # Never leave decrypted plaintext behind when an assertion above fails.
+        plain.unlink(missing_ok=True)
+        wrapped_path.unlink(missing_ok=True)
+        corrupt.unlink(missing_ok=True)
 
 
 def _host_of(url: str) -> str:

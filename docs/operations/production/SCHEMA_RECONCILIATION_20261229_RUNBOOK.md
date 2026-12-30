@@ -119,7 +119,8 @@ The PostgreSQL migration is transactional and fails closed before DDL if
 duplicate non-null `legacy_id` values or duplicate active saved-shortlist rows
 exist. `migrate_schema.py --apply` is an alternative guarded executor that
 re-verifies database identity, requires the backup/PITR attestation variables,
-re-plans after locking, and validates in-transaction:
+re-plans after locking, reconciles missing `professor_profiles.entity_type`
+additively, and validates in-transaction:
 
 ```powershell
 python backend/migrate_schema.py --apply --report --output evidence/post_migration_apply.json
@@ -154,12 +155,18 @@ python backend/migrate_schema.py --validate-only --report --output evidence/post
 if ($LASTEXITCODE -ne 0) { throw "Canonical schema validation failed" }
 ```
 
+`post_migration_verify.py` also reports `checks.professor_entity_type` when the
+column is absent or has a mismatched type/nullability/default; such failures
+make `ok == false` and the process exits non-zero.
+
 Gate G4 requires all of the following in `post_migration_verify.json`:
 
 - exit code `0`, `ok == true`, `failures == []`, `read_only == true`;
 - `checks.scholarship_columns.missing == []` (all six columns);
 - `checks.legacy_id_unique_index.ok == true` (unique, exact column, non-partial);
 - `checks.feature_tables.missing == []` (all six feature tables);
+- `checks.professor_entity_type.ok == true` (`professor_profiles.entity_type`
+  exists with `VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'`);
 - `checks.d012.active_index.ok == true` (unique, partial predicate
   `scholarship_id IS NOT NULL`, exact columns);
 - `checks.d012.obsolete_index_absent.present == false`;

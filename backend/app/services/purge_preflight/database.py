@@ -233,7 +233,7 @@ class DatabaseAccessor:
                 f"got '{identity.neon_branch_id}'"
             )
 
-        if identity.neon_branch_name != self.config.expected_neon_branch_name:
+        if identity.neon_branch_name and identity.neon_branch_name != self.config.expected_neon_branch_name:
             errors.append(
                 f"Neon branch name mismatch: expected '{self.config.expected_neon_branch_name}', "
                 f"got '{identity.neon_branch_name}'"

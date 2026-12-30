@@ -84,5 +84,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: restore-drill
-          path: backups/
+          # Only the encrypted artifact, its manifest and the drill evidence.
+          # The decrypted plaintext dump (and the negative-test temporaries)
+          # must never be uploaded, on success or failure.
+          path: |
+            backups/*.szbak
+            backups/*.manifest.json
+            !backups/corrupt.szbak
+            !backups/drill-plain.dump
+            !backups/wrapped.dump.gz
           if-no-files-found: warn

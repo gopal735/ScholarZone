@@ -4,7 +4,7 @@ Gate 2: Production Identity Verification
 Connects using READ-ONLY role. Verifies:
 - Exact Neon project ID
 - Exact Neon branch ID
-- Exact Neon branch name
+- Neon branch name (optional when the database does not expose it; if present must match)
 - Exact database name
 - Current database identity
 - Current database user
@@ -52,6 +52,8 @@ class Gate2Result:
     role_privileges_verified: bool = False
     role_privilege_errors: list[str] = None
     connection_consistency_verified: bool = False
+    connection_consistency_details: list[str] = None
+    neon_branch_name_optional_accepted: bool = False
     all_metadata_present: bool = False
     status: str = "PENDING"
     error: Optional[str] = None
@@ -65,6 +67,8 @@ class Gate2Result:
             self.records = []
         if self.role_privilege_errors is None:
             self.role_privilege_errors = []
+        if self.connection_consistency_details is None:
+            self.connection_consistency_details = []
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -102,7 +106,6 @@ def run_gate2(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate2Result:
             metadata_fields = {
                 "neon_project_id": identity.neon_project_id,
                 "neon_branch_id": identity.neon_branch_id,
-                "neon_branch_name": identity.neon_branch_name,
                 "database_name": identity.database_name,
                 "current_user": identity.current_user,
                 "server_address": identity.server_address,
@@ -135,8 +138,17 @@ def run_gate2(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate2Result:
                 return result
 
             # 5. Verify connection target consistency
-            consistency_ok = _verify_connection_consistency(conn, accessor.config)
+            consistency_details: list[str] = []
+            consistency_ok = _verify_connection_consistency(
+                conn, accessor.config, consistency_details
+            )
             result.connection_consistency_verified = consistency_ok
+            result.connection_consistency_details = consistency_details
+            result.neon_branch_name_optional_accepted = (
+                consistency_ok and any(
+                    "branch_name not exposed" in detail for detail in consistency_details
+                )
+            )
             if not consistency_ok:
                 result.status = "FAIL"
                 result.error = "Connection target consistency check failed"
@@ -827,10 +839,17 @@ def _check_function_privileges(cur, current_user: str, errors: list[str]) -> Non
     pass
 
 
-def _verify_connection_consistency(conn, config: DatabaseConfig) -> bool:
+def _verify_connection_consistency(
+    conn, config: DatabaseConfig, details: Optional[list[str]] = None
+) -> bool:
     """
     Verify connection target consistency by checking that the connection
     parameters match the expected Neon project/branch.
+
+    neon.project_id and neon.branch_id are mandatory and must match exactly.
+    neon.branch_name is optional because some Neon branches do not expose it;
+    when present it must match expected. When absent, the connection is
+    accepted because the mandatory project_id + branch_id checks passed.
     """
     try:
         with conn.cursor() as cur:
@@ -847,13 +866,21 @@ def _verify_connection_consistency(conn, config: DatabaseConfig) -> bool:
             """)
             neon_row = cur.fetchone()
 
-            # All Neon settings must be present and match expected
+            # Mandatory Neon IDs must be present and match expected exactly
             if not neon_row["project_id"] or neon_row["project_id"] != config.expected_neon_project_id:
                 return False
             if not neon_row["branch_id"] or neon_row["branch_id"] != config.expected_neon_branch_id:
                 return False
-            if not neon_row["branch_name"] or neon_row["branch_name"] != config.expected_neon_branch_name:
-                return False
+
+            branch_name = neon_row["branch_name"]
+            if branch_name:
+                if branch_name != config.expected_neon_branch_name:
+                    return False
+            elif details is not None:
+                details.append(
+                    "neon.branch_name not exposed; accepted because neon.project_id "
+                    "and neon.branch_id matched expected values"
+                )
 
         return True
     except Exception:

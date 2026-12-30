@@ -16,7 +16,7 @@
   - `19539b8d` — merged `origin/master` (includes #134 Refresh ScholarZone student discovery UI and repair DB SSL compatibility, #135 use system CA roots for production postgres, #136 use maintained CA bundle for production postgres) into release branch.
   - `3300197e` — hardened production deploy smoke (`.github/workflows/deploy.yml`): read-only smoke checks for `/scholarships?limit=1...`, `/scholarships/{id}`, `/v2/countries` consistency, `/scholarships/{id}/supervisor-summary` (detects `schema_not_ready` without failing smoke), and `/auth/session` unauthenticated liveness probe (not authenticated dashboard/apps/mentor smoke); artifacts uploaded.
   - `0978f7d7` — aligned restore-drill fixture with scholarship visibility columns required by `pg_restore` `PUBLIC_VISIBILITY` verification (`backend/tests/test_pg_restore_drill_integration.py` includes `status/is_archived/verification_status`).
-  - `41003ad0` — added v17 production migration/deploy runbook (`docs/V17_PRODUCTION_MIGRATION_DEPLOY_RUNBOOK.md`).
+  - `41003ad0` — added v17 production migration/deploy runbook (`docs/V17_PRODUCTION_MIGRATION_AND_DEPLOY_RUNBOOK.md`).
   - `52d8d127` — removed stale maintenance dispatch cron configuration (`vercel.json` cron to removed `/api/internal/maintenance/dispatch` removed); updated isolation test and stale README/DEPLOYMENT_GUIDE/ZERO_PAID_ARCHITECTURE_REPORT/main.py comment. No public HTTP maintenance endpoint added.
   - `b4e6e973` — docs refresh for PR 133 release evidence status.
   - `d215b447` — docs-only execution-readiness packet/templates for owner-blocked Tasks 3-6 (`docs/operations/production/PRODUCTION_TASKS_3_6_EXECUTION_PACKET.md`, templates, evidence doc refresh). No prod access.
@@ -169,7 +169,7 @@ npm run build
 - `backend/tests/test_pg_restore_drill_integration.py` — restore-drill fixture aligned with real restore contract (`scholarship_reviews`, visibility columns).
 - `backend/app/schemas.py` — `OutreachResponse.scholarship_id` made nullable for detached-history rows.
 - `vercel.json` / `README.md` / `DEPLOYMENT_GUIDE.md` / `ZERO_PAID_ARCHITECTURE_REPORT.md` / `backend/app/main.py` / `backend/tests/test_supabase_free_tier_isolation.py` — removed stale maintenance dispatch cron/public-endpoint contradiction (no public HTTP maintenance endpoint added).
-- `docs/D001_D016_TRACEABILITY_MATRIX_V17.md` / `docs/V17_PRODUCTION_MIGRATION_DEPLOY_RUNBOOK.md` / `PR_BODY.md` — factual release/CI/blocker/runbook status refresh.
+- `docs/D001_D016_TRACEABILITY_MATRIX_V17.md` / `docs/V17_PRODUCTION_MIGRATION_AND_DEPLOY_RUNBOOK.md` / `PR_BODY.md` — factual release/CI/blocker/runbook status refresh.
 - `docs/operations/production/PRODUCTION_TASKS_3_6_EXECUTION_PACKET.md` + `docs/operations/production/templates/*` + `docs/PRODUCTION_REMAINING_TASKS_EVIDENCE_2026-12-29.md` — owner-run execution-readiness artifacts for Tasks 3-6 (no prod access).
 
 ## Merge / release note

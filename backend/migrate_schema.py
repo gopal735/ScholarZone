@@ -861,6 +861,79 @@ def generate_nullable_relaxation_statements(
 
 
 # ============================================================
+# professor_profiles.entity_type reconciliation
+# ============================================================
+
+PROFESSOR_PROFILES_TABLE = "professor_profiles"
+PROFESSOR_ENTITY_TYPE_COLUMN = "entity_type"
+PROFESSOR_ENTITY_TYPE_TYPE = "VARCHAR(32)"
+PROFESSOR_ENTITY_TYPE_DEFAULT = "'REAL_PERSON_FACULTY'"
+PROFESSOR_ENTITY_TYPE_DEFINITION = (
+    f"{PROFESSOR_ENTITY_TYPE_COLUMN} {PROFESSOR_ENTITY_TYPE_TYPE} NOT NULL "
+    f"DEFAULT {PROFESSOR_ENTITY_TYPE_DEFAULT}"
+)
+
+
+def check_professor_entity_type(target: Any) -> dict[str, Any]:
+    """Return presence/shape metadata for professor_profiles.entity_type.
+
+    Accepts an Engine or Connection. The column is additive and must never
+    rewrite or delete existing rows.
+    """
+    conn, close = _resolve_connection(target)
+    try:
+        inspector = inspect(conn)
+        if not inspector.has_table(PROFESSOR_PROFILES_TABLE):
+            return {
+                "table_exists": False,
+                "column_exists": False,
+                "column": None,
+            }
+        columns = {
+            column["name"]: column
+            for column in inspector.get_columns(PROFESSOR_PROFILES_TABLE)
+        }
+        return {
+            "table_exists": True,
+            "column_exists": PROFESSOR_ENTITY_TYPE_COLUMN in columns,
+            "column": columns.get(PROFESSOR_ENTITY_TYPE_COLUMN),
+        }
+    finally:
+        if close:
+            conn.close()
+
+
+def generate_professor_entity_type_statements(
+    dialect: str,
+    table_exists: bool,
+    column_exists: bool,
+) -> list[str]:
+    """Generate the additive ALTER for professor_profiles.entity_type."""
+    if not table_exists or column_exists:
+        return []
+    is_sqlite = str(dialect).lower() == "sqlite"
+    if is_sqlite:
+        return [
+            f"ALTER TABLE {PROFESSOR_PROFILES_TABLE} ADD COLUMN "
+            f"{PROFESSOR_ENTITY_TYPE_DEFINITION}"
+        ]
+    return [
+        f"ALTER TABLE {PROFESSOR_PROFILES_TABLE} ADD COLUMN IF NOT EXISTS "
+        f"{PROFESSOR_ENTITY_TYPE_DEFINITION}"
+    ]
+
+
+def plan_professor_entity_type_statements(target: Any, dialect: str) -> list[str]:
+    """Inspect target and plan professor_profiles.entity_type reconciliation."""
+    info = check_professor_entity_type(target)
+    return generate_professor_entity_type_statements(
+        dialect,
+        table_exists=bool(info.get("table_exists")),
+        column_exists=bool(info.get("column_exists")),
+    )
+
+
+# ============================================================
 # D-012 saved shortlist reconciliation
 # ============================================================
 
@@ -1149,6 +1222,13 @@ def dry_run(engine: Engine) -> dict[str, Any]:
         nullable_relaxation_mismatches, dialect
     )
 
+    professor_entity_type_info = check_professor_entity_type(engine)
+    professor_entity_type_statements = generate_professor_entity_type_statements(
+        dialect,
+        table_exists=bool(professor_entity_type_info.get("table_exists")),
+        column_exists=bool(professor_entity_type_info.get("column_exists")),
+    )
+
     # D-012 saved shortlist reconciliation (snapshot column, obsolete cleanup,
     # partial unique index). Only planned when the table exists.
     inspector = inspect(engine)
@@ -1207,6 +1287,11 @@ def dry_run(engine: Engine) -> dict[str, Any]:
         "additional_index_statements": additional_index_stmts,
         "nullable_relaxation_mismatches": nullable_relaxation_mismatches,
         "nullable_relaxation_statements": nullable_relaxation_statements,
+        "professor_profiles_entity_type": {
+            "table_exists": professor_entity_type_info.get("table_exists", False),
+            "column_exists": professor_entity_type_info.get("column_exists", False),
+        },
+        "professor_entity_type_statements": professor_entity_type_statements,
         "d012_saved_scholarships": {
             "table_exists": has_saved_scholarships,
             "scholarship_title_snapshot_present": d012_snapshot_present,
@@ -1217,7 +1302,7 @@ def dry_run(engine: Engine) -> dict[str, Any]:
         },
         "d012_statement_count": len(d012_pre_statements) + len(d012_index_statements),
         "d012_statements": d012_pre_statements + d012_index_statements,
-        "total_statements": len(create_stmts) + len(index_stmts) + len(scholarship_column_stmts) + len(scholarship_unique_index_stmts) + len(image_reviews_create_stmts) + len(image_reviews_index_stmts) + len(additional_index_stmts) + len(nullable_relaxation_statements) + len(d012_pre_statements) + len(d012_index_statements),
+        "total_statements": len(create_stmts) + len(index_stmts) + len(scholarship_column_stmts) + len(scholarship_unique_index_stmts) + len(image_reviews_create_stmts) + len(image_reviews_index_stmts) + len(additional_index_stmts) + len(nullable_relaxation_statements) + len(professor_entity_type_statements) + len(d012_pre_statements) + len(d012_index_statements),
     }
 
 
@@ -1255,6 +1340,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
         "indexes_created": [],
         "columns_added": [],
         "nullable_relaxed": [],
+        "professor_entity_type_statements": [],
         "d012_statements": [],
         "errors": [],
     }
@@ -1262,7 +1348,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
 
     def recompute_plan() -> tuple[
         list[str], list[str], list[str], list[str], list[str],
-        list[str], list[str], list[str], list[str], list[str],
+        list[str], list[str], list[str], list[str], list[str], list[str],
     ]:
         table_info = check_existing_supervisor_tables(engine)
         missing_tables = [t for t, info in table_info["tables"].items() if not info["exists"]]
@@ -1301,6 +1387,13 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             nullable_relaxation_mismatches, dialect
         )
 
+        professor_entity_type_info = check_professor_entity_type(engine)
+        professor_entity_type_stmts = generate_professor_entity_type_statements(
+            dialect,
+            table_exists=bool(professor_entity_type_info.get("table_exists")),
+            column_exists=bool(professor_entity_type_info.get("column_exists")),
+        )
+
         inspector = inspect(engine)
         if inspector.has_table("saved_scholarships"):
             d012_pre_stmts = generate_d012_pre_statements(
@@ -1324,6 +1417,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
             image_reviews_index_stmts,
             additional_index_stmts,
             nullable_relaxation_stmts,
+            professor_entity_type_stmts,
             d012_pre_stmts,
             d012_index_stmts,
         )
@@ -1342,6 +1436,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                     image_reviews_index_stmts,
                     additional_index_stmts,
                     nullable_relaxation_stmts,
+                    professor_entity_type_stmts,
                     d012_pre_stmts,
                     d012_index_stmts,
                 ) = recompute_plan()
@@ -1415,6 +1510,12 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                 for stmt in nullable_relaxation_stmts:
                     conn.execute(text(stmt))
                     applied["nullable_relaxed"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                for stmt in professor_entity_type_stmts:
+                    conn.execute(text(stmt))
+                    applied["columns_added"].append(stmt)
+                    applied["professor_entity_type_statements"].append(stmt)
                     print(f"[APPLIED] {stmt}")
 
                 validation = validate_schema_with_connection(conn)
@@ -1449,6 +1550,7 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                     image_reviews_index_stmts,
                     additional_index_stmts,
                     nullable_relaxation_stmts,
+                    professor_entity_type_stmts,
                     d012_pre_stmts,
                     d012_index_stmts,
                 ) = recompute_plan()
@@ -1522,6 +1624,12 @@ def apply_migration(engine: Engine, report: dict[str, Any] | None = None) -> dic
                 for stmt in nullable_relaxation_stmts:
                     conn.execute(text(stmt))
                     applied["nullable_relaxed"].append(stmt)
+                    print(f"[APPLIED] {stmt}")
+
+                for stmt in professor_entity_type_stmts:
+                    conn.execute(text(stmt))
+                    applied["columns_added"].append(stmt)
+                    applied["professor_entity_type_statements"].append(stmt)
                     print(f"[APPLIED] {stmt}")
 
                 validation = validate_schema_with_connection(conn)
@@ -2482,6 +2590,97 @@ def validate_schema_with_connection(conn: Connection) -> dict[str, Any]:
     }
     if not image_reviews_ok:
         validation["valid"] = False
+
+    # professor_profiles.entity_type validation (supervisor discovery
+    # discriminator). Missing table/column or a shape mismatch fails closed.
+    expected_entity_type = {
+        "type": PROFESSOR_ENTITY_TYPE_TYPE,
+        "nullable": False,
+        "default": PROFESSOR_ENTITY_TYPE_DEFAULT,
+    }
+    professor_entity_type_validation: dict[str, Any]
+    if not inspector.has_table(PROFESSOR_PROFILES_TABLE):
+        professor_entity_type_validation = {
+            "table": PROFESSOR_PROFILES_TABLE,
+            "column": PROFESSOR_ENTITY_TYPE_COLUMN,
+            "table_exists": False,
+            "present": False,
+            "status": "TABLE_MISSING",
+            "expected": expected_entity_type,
+            "actual": None,
+            "checks": {
+                "present": False,
+                "type": False,
+                "nullable": False,
+                "default": False,
+            },
+            "all_ok": False,
+        }
+        validation["valid"] = False
+    else:
+        professor_columns = {
+            column["name"]: column
+            for column in inspector.get_columns(PROFESSOR_PROFILES_TABLE)
+        }
+        actual_entity_type = professor_columns.get(PROFESSOR_ENTITY_TYPE_COLUMN)
+        if actual_entity_type is None:
+            professor_entity_type_validation = {
+                "table": PROFESSOR_PROFILES_TABLE,
+                "column": PROFESSOR_ENTITY_TYPE_COLUMN,
+                "table_exists": True,
+                "present": False,
+                "status": "MISSING",
+                "expected": expected_entity_type,
+                "actual": None,
+                "checks": {
+                    "present": False,
+                    "type": False,
+                    "nullable": False,
+                    "default": False,
+                },
+                "all_ok": False,
+            }
+            validation["valid"] = False
+        else:
+            actual_type = actual_entity_type.get("type", "")
+            actual_type_label = str(actual_type)
+            type_ok = types_match(
+                dialect, PROFESSOR_ENTITY_TYPE_TYPE, actual_type
+            )
+            nullable_ok = actual_entity_type.get("nullable", True) is False
+            default_ok = defaults_match(
+                PROFESSOR_ENTITY_TYPE_DEFAULT,
+                actual_entity_type.get("default"),
+            )
+            professor_entity_type_validation = {
+                "table": PROFESSOR_PROFILES_TABLE,
+                "column": PROFESSOR_ENTITY_TYPE_COLUMN,
+                "table_exists": True,
+                "present": True,
+                "status": (
+                    "OK"
+                    if (type_ok and nullable_ok and default_ok)
+                    else "MISMATCH"
+                ),
+                "expected": expected_entity_type,
+                "actual": {
+                    "type": actual_type_label,
+                    "nullable": actual_entity_type.get("nullable"),
+                    "default": actual_entity_type.get("default"),
+                },
+                "checks": {
+                    "present": True,
+                    "type": type_ok,
+                    "nullable": nullable_ok,
+                    "default": default_ok,
+                },
+                "all_ok": bool(type_ok and nullable_ok and default_ok),
+            }
+            if not professor_entity_type_validation["all_ok"]:
+                validation["valid"] = False
+    validation["professor_entity_type_validation"] = (
+        professor_entity_type_validation
+    )
 
     # D-012 saved shortlist reconciliation validation. When the table is not
     # present in this database (for example a minimal migration test fixture),

@@ -35,6 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -172,28 +173,109 @@ def _assert_destination_is_empty(destination: str) -> None:
         )
 
 
+#: Destination URL query parameters that libpq accepts and the restore must
+#: preserve. They map to the equivalent PG* environment variable so the URL
+#: never appears in argv. `password`, `passfile`, and the core connection keys
+#: are handled separately below.
+_RESTORE_QUERY_ENV = {
+    "sslmode": "PGSSLMODE",
+    "sslcert": "PGSSLCERT",
+    "sslkey": "PGSSLKEY",
+    "sslrootcert": "PGSSLROOTCERT",
+    "sslpassword": "PGSSLPASSWORD",
+    "sslcrl": "PGSSLCRL",
+    "sslcrldir": "PGSSLCRLDIR",
+    "sslsni": "PGSSLSNI",
+    "sslnegotiation": "PGSSLNEGOTIATION",
+    "ssl_min_protocol_version": "PGSSLMINPROTOCOLVERSION",
+    "ssl_max_protocol_version": "PGSSLMAXPROTOCOLVERSION",
+    "channel_binding": "PGCHANNELBINDING",
+    "connect_timeout": "PGCONNECT_TIMEOUT",
+    "application_name": "PGAPPNAME",
+    "options": "PGOPTIONS",
+    "client_encoding": "PGCLIENTENCODING",
+    "target_session_attrs": "PGTARGETSESSIONATTRS",
+    "require_auth": "PGREQUIREAUTH",
+    "gssencmode": "PGGSSENCMODE",
+    "krbsrvname": "PGKRBSRVNAME",
+    "gsslib": "PGGSSLIB",
+    "service": "PGSERVICE",
+}
+
+
+def _restore_environment(destination: str) -> tuple[dict[str, str], str]:
+    """Build a libpq child environment without any credential in argv.
+
+    The destination URL is parsed once here and reduced to the PG* variables
+    libpq reads. The password travels only in ``PGPASSWORD``; the process
+    table and error messages never see it. ``PGPASSFILE`` is pinned to the
+    null device so an ambient pass file cannot supply a different credential.
+    Returns ``(env, database_name)`` where the database name is safe to pass
+    on the command line (it is not a secret) or empty when absent.
+    """
+    try:
+        parts = urlsplit(destination)
+        query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    except ValueError as exc:
+        raise RestoreRefused(
+            "the destination URL could not be parsed; refusing to restore"
+        ) from exc
+
+    env = dict(os.environ)
+    env["PGPASSFILE"] = os.devnull
+    if parts.hostname:
+        env["PGHOST"] = parts.hostname
+    if parts.port:
+        env["PGPORT"] = str(parts.port)
+    if parts.username:
+        env["PGUSER"] = unquote(parts.username)
+
+    password = unquote(parts.password) if parts.password else query.get("password")
+    if password:
+        env["PGPASSWORD"] = password
+    else:
+        env.pop("PGPASSWORD", None)
+
+    database = unquote((parts.path or "").lstrip("/")) or query.get("dbname", "")
+    if database:
+        env["PGDATABASE"] = database
+
+    for key, env_name in _RESTORE_QUERY_ENV.items():
+        value = query.get(key)
+        if value:
+            env[env_name] = value
+
+    return env, database
+
+
+def _scrub_secret(text: str, secret: str | None) -> str:
+    """Remove a credential from diagnostic text before it is reported."""
+    if not secret:
+        return text
+    return text.replace(secret, "***")
+
+
 def _run_restore(pg_restore: str, plaintext_path: Path, destination: str) -> None:
     """Feed the decrypted custom-format dump into `pg_restore`.
 
     `--clean --if-exists` is deliberately absent: a restore into a database that
     already has content should fail loudly rather than silently merging with it,
     because the operator asked for a restore, not a merge.
+
+    Connection parameters are supplied through libpq environment variables and
+    only the database name (never the full URI or password) is passed in argv.
     """
-    env = dict(os.environ)
-    env["PGPASSFILE"] = os.devnull
-    proc = subprocess.run(
-        [
-            pg_restore,
-            "--no-owner",
-            "--no-privileges",
-            "--dbname", destination,
-            str(plaintext_path),
-        ],
-        env=env,
-        capture_output=True,
-    )
+    env, database = _restore_environment(destination)
+    command = [pg_restore, "--no-owner", "--no-privileges"]
+    if database:
+        command.extend(["--dbname", database])
+    command.append(str(plaintext_path))
+    proc = subprocess.run(command, env=env, capture_output=True)
     if proc.returncode != 0:
-        stderr = proc.stderr.decode("utf-8", "replace").strip()
+        stderr = _scrub_secret(
+            proc.stderr.decode("utf-8", "replace").strip(),
+            env.get("PGPASSWORD"),
+        )
         # pg_restore exits non-zero on warnings as well as errors; a warning is
         # not a failed restore, so the distinction is reported rather than
         # guessed from the exit code alone.

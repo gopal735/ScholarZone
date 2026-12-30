@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -432,6 +433,64 @@ def test_encrypted_restore_corrupt_artefact_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(enc_restore, "select_backend", lambda name=None: real_backend)
     with pytest.raises(enc_restore.RestoreRefused, match="could not be decrypted|digest|corrupt|decrypt"):
         enc_restore.run_restore(_restore_args(tmp_path, artefact))
+
+
+def test_run_restore_passes_password_only_via_env_not_argv(monkeypatch, tmp_path):
+    password = "super-secret-restore-password"
+    destination = (
+        "postgresql://restore_user:" + password
+        + "@backup.staging.example.org:6543/restored_db"
+        "?sslmode=require&connect_timeout=17&application_name=sz-restore"
+        "&sslrootcert=%2Fetc%2Fssl%2Fca.pem"
+    )
+    dump = tmp_path / "restore.dump"
+    dump.write_bytes(b"PGDMP")
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs.get("env", {})))
+        return type("R", (), {"returncode": 0, "stderr": b""})()
+
+    monkeypatch.setattr(enc_restore.subprocess, "run", fake_run)
+    enc_restore._run_restore("pg_restore", dump, destination)
+
+    assert len(calls) == 1
+    command, env = calls[0]
+    joined = " ".join(str(part) for part in command)
+    assert password not in joined
+    assert destination not in joined
+    assert "--dbname" in command
+    assert command[command.index("--dbname") + 1] == "restored_db"
+    assert env["PGHOST"] == "backup.staging.example.org"
+    assert env["PGPORT"] == "6543"
+    assert env["PGUSER"] == "restore_user"
+    assert env["PGPASSWORD"] == password
+    assert env["PGDATABASE"] == "restored_db"
+    assert env["PGSSLMODE"] == "require"
+    assert env["PGCONNECT_TIMEOUT"] == "17"
+    assert env["PGAPPNAME"] == "sz-restore"
+    assert env["PGSSLROOTCERT"] == "/etc/ssl/ca.pem"
+    assert env["PGPASSFILE"] == os.devnull
+
+
+def test_run_restore_error_text_scrubs_password(monkeypatch, tmp_path):
+    password = "leak-me-not-please"
+    destination = f"postgresql://u:{password}@backup.staging.example.org:5432/db"
+    dump = tmp_path / "restore.dump"
+    dump.write_bytes(b"PGDMP")
+
+    def fake_run(command, **kwargs):
+        return type(
+            "R",
+            (),
+            {"returncode": 1, "stderr": f"could not connect with {password}".encode()},
+        )()
+
+    monkeypatch.setattr(enc_restore.subprocess, "run", fake_run)
+    with pytest.raises(enc_restore.RestoreRefused) as exc:
+        enc_restore._run_restore("pg_restore", dump, destination)
+    assert password not in str(exc.value)
+    assert "pg_restore exited 1" in str(exc.value)
 
 
 def test_encrypted_restore_rejects_non_empty_target_before_pg_restore(monkeypatch, tmp_path):

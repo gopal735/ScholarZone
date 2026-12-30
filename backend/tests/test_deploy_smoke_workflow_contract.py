@@ -229,6 +229,25 @@ def test_all_smoke_artifacts_are_uploaded_even_on_failure():
         assert artifact in path_text, f"missing uploaded artifact: {artifact}"
 
 
+def test_health_check_retries_transient_non_200_until_attempts_exhausted():
+    health_step = next(
+        step
+        for step in _steps()
+        if "Wait for deployment to become healthy" in str(step.get("name", ""))
+    )
+    script = str(health_step.get("run", ""))
+    non_200_block = script.split('if [ "$HTTP_CODE" != "200" ]; then', 1)[1].split(
+        "\n            fi", 1
+    )[0]
+    assert 'if [ "$i" -eq "$MAX_ATTEMPTS" ]' in non_200_block
+    assert "exit 1" in non_200_block
+    assert 'sleep "$DELAY"' in non_200_block
+    assert "continue" in non_200_block
+    # Exact-SHA enforcement must remain untouched in the same loop.
+    assert 'if [ "$CURRENT" = "$EXPECTED_REVISION" ]' in script
+    assert "^[0-9a-f]{40}$" in script
+
+
 def test_runtime_log_scan_gap_is_documented_not_reported_as_pass():
     raw = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
     assert "Runtime log scan: NOT PERFORMED" in raw

@@ -7,6 +7,8 @@ Verifies the production schema contract after applying
 * six ``scholarships`` columns exist
 * canonical unique index ``uq_scholarships_legacy_id`` exists and is unique
 * six feature tables exist
+* ``professor_profiles.entity_type`` exists with canonical type,
+  nullability, and default
 * D-012 partial unique index exists, obsolete unique index is absent,
   ``scholarship_id`` is nullable on detached-history tables, and
   ``saved_scholarships.scholarship_title_snapshot`` exists
@@ -336,6 +338,75 @@ def _check_feature_tables(existing_tables: set[str]) -> dict[str, Any]:
     }
 
 
+def _check_professor_entity_type(conn, existing_tables: set[str]) -> dict[str, Any]:
+    from migrate_schema import (
+        PROFESSOR_ENTITY_TYPE_COLUMN,
+        PROFESSOR_ENTITY_TYPE_DEFAULT,
+        PROFESSOR_ENTITY_TYPE_TYPE,
+        defaults_match,
+        types_match,
+    )
+
+    expected = {
+        "type": PROFESSOR_ENTITY_TYPE_TYPE,
+        "nullable": False,
+        "default": PROFESSOR_ENTITY_TYPE_DEFAULT,
+    }
+    table = "professor_profiles"
+    if table not in existing_tables:
+        return {
+            "ok": False,
+            "table": table,
+            "column": PROFESSOR_ENTITY_TYPE_COLUMN,
+            "table_exists": False,
+            "exists": False,
+            "reason": "table_missing",
+            "expected": expected,
+        }
+    column = _table_columns(conn, table).get(PROFESSOR_ENTITY_TYPE_COLUMN)
+    if column is None:
+        return {
+            "ok": False,
+            "table": table,
+            "column": PROFESSOR_ENTITY_TYPE_COLUMN,
+            "table_exists": True,
+            "exists": False,
+            "reason": "column_missing",
+            "expected": expected,
+        }
+    dialect = conn.engine.dialect.name
+    actual_type = column.get("type", "")
+    type_ok = types_match(dialect, PROFESSOR_ENTITY_TYPE_TYPE, actual_type)
+    nullable_ok = column.get("nullable", True) is False
+    default_ok = defaults_match(
+        PROFESSOR_ENTITY_TYPE_DEFAULT, column.get("default")
+    )
+    checks = {
+        "exists": True,
+        "type": type_ok,
+        "nullable": nullable_ok,
+        "default": default_ok,
+    }
+    ok = all(checks.values())
+    result: dict[str, Any] = {
+        "ok": ok,
+        "table": table,
+        "column": PROFESSOR_ENTITY_TYPE_COLUMN,
+        "table_exists": True,
+        "exists": True,
+        "expected": expected,
+        "actual": {
+            "type": str(actual_type),
+            "nullable": column.get("nullable"),
+            "default": column.get("default"),
+        },
+        "checks": checks,
+    }
+    if not ok:
+        result["reason"] = "shape_mismatch"
+    return result
+
+
 def _check_d012(conn, existing_tables: set[str]) -> dict[str, Any]:
     table_exists = "saved_scholarships" in existing_tables
     active_index: dict[str, Any] = {
@@ -542,6 +613,7 @@ def _run_checks(conn, baseline_tables: dict[str, int] | None = None) -> dict[str
         "scholarship_columns": _check_scholarship_columns(conn, existing_tables),
         "legacy_id_unique_index": _check_legacy_index(conn, existing_tables),
         "feature_tables": _check_feature_tables(existing_tables),
+        "professor_entity_type": _check_professor_entity_type(conn, existing_tables),
         "d012": _check_d012(conn, existing_tables),
         "row_counts": _check_row_counts(conn, baseline_tables),
     }

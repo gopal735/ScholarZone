@@ -1291,6 +1291,128 @@ def test_composite_unique_unrestricted_then_partial_ordering(sqlite_engine_with_
         assert any(r.get("found") is True for r in comp), "Unrestricted unique index should be found"
 
 
+def test_professor_entity_type_plan_applies_validation_and_preserves_rows(
+    sqlite_engine_with_supervisor,
+):
+    from app.supervisor_ddl import NEW_TABLE_DDL
+    from migrate_schema import apply_migration, dry_run, validate_schema
+
+    engine = sqlite_engine_with_supervisor
+    legacy_ddl = "\n".join(
+        line
+        for line in NEW_TABLE_DDL["professor_profiles"]["sqlite"].splitlines()
+        if "entity_type" not in line
+    )
+    assert "entity_type" not in legacy_ddl
+
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE professor_profiles"))
+        conn.execute(text(f"CREATE TABLE professor_profiles ({legacy_ddl})"))
+        conn.execute(text(
+            "INSERT INTO professor_profiles "
+            "(canonical_name, institution_name, official_profile_url) "
+            "VALUES ('Dr Legacy', 'Legacy University', 'https://legacy.edu/people/one')"
+        ))
+
+    validation_before = validate_schema(engine)
+    assert validation_before["valid"] is False
+    entity_before = validation_before["professor_entity_type_validation"]
+    assert entity_before["status"] == "MISSING"
+    assert entity_before["present"] is False
+    assert entity_before["all_ok"] is False
+
+    report = dry_run(engine)
+    planned = report["professor_entity_type_statements"]
+    expected_alter = (
+        "ALTER TABLE professor_profiles ADD COLUMN "
+        "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+    )
+    assert planned == [expected_alter]
+    assert all(
+        token not in stmt.upper()
+        for stmt in planned
+        for token in ("DROP ", "DELETE ", "TRUNCATE ", "UPDATE ")
+    )
+
+    with patch.dict(os.environ, {
+        "SCHOLARZONE_BACKUP_VERIFIED": "true",
+        "SCHOLARZONE_RESTORE_TEST_DATE": datetime.now(timezone.utc).date().isoformat(),
+        "SCHOLARZONE_BACKUP_EVIDENCE_REF": "test-backup",
+    }):
+        result = apply_migration(engine, report)
+
+    assert result["applied"]["professor_entity_type_statements"] == [expected_alter]
+    validation_after = validate_schema(engine)
+    assert validation_after["valid"] is True
+    entity_after = validation_after["professor_entity_type_validation"]
+    assert entity_after["status"] == "OK"
+    assert entity_after["all_ok"] is True
+
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT entity_type FROM professor_profiles "
+            "WHERE canonical_name = 'Dr Legacy'"
+        )).scalar_one()
+    assert row == "REAL_PERSON_FACULTY"
+
+    report_second = dry_run(engine)
+    assert report_second["professor_entity_type_statements"] == []
+
+
+def test_validate_professor_entity_type_reports_wrong_shape(
+    sqlite_engine_with_supervisor,
+):
+    from app.supervisor_ddl import NEW_TABLE_DDL
+    from migrate_schema import validate_schema
+
+    engine = sqlite_engine_with_supervisor
+    wrong_ddl = "\n".join(
+        line
+        for line in NEW_TABLE_DDL["professor_profiles"]["sqlite"].splitlines()
+        if "entity_type" not in line
+    )
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE professor_profiles"))
+        conn.execute(text(f"CREATE TABLE professor_profiles ({wrong_ddl})"))
+        conn.execute(text(
+            "ALTER TABLE professor_profiles ADD COLUMN "
+            "entity_type VARCHAR(16) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+        ))
+
+    validation = validate_schema(engine)
+    assert validation["valid"] is False
+    entity = validation["professor_entity_type_validation"]
+    assert entity["status"] == "MISMATCH"
+    assert entity["checks"]["present"] is True
+    assert entity["checks"]["type"] is False
+    assert entity["all_ok"] is False
+
+
+def test_plan_professor_entity_type_statements_is_additive_and_dialect_aware():
+    from migrate_schema import generate_professor_entity_type_statements
+
+    sqlite_stmts = generate_professor_entity_type_statements(
+        "sqlite", table_exists=True, column_exists=False
+    )
+    postgres_stmts = generate_professor_entity_type_statements(
+        "postgresql", table_exists=True, column_exists=False
+    )
+    assert sqlite_stmts == [
+        "ALTER TABLE professor_profiles ADD COLUMN "
+        "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+    ]
+    assert postgres_stmts == [
+        "ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS "
+        "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+    ]
+    assert generate_professor_entity_type_statements(
+        "postgresql", table_exists=False, column_exists=False
+    ) == []
+    assert generate_professor_entity_type_statements(
+        "postgresql", table_exists=True, column_exists=True
+    ) == []
+
+
 def test_composite_unique_only_partial_rejected():
     """If only partial unique indexes exist for a constraint, validation must fail."""
     from sqlalchemy import create_engine, text

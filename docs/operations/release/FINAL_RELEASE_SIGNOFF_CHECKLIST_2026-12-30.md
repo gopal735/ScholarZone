@@ -20,7 +20,7 @@ Blocking owner-controlled items remain pending:
 - Post-deploy verification on production.
 - Final human review and owner approval of PR #133.
 
-> Local working-tree note: the `ProfessorProfile.entity_type` fix and these final documentation files must be committed and pushed by the owner to PR #133 before the release line is final. They are present in the local release worktree only.
+> Release note: the `ProfessorProfile.entity_type` fix is committed in `c7c24ff1` on the `release/v17-final-production-readiness` branch and pushed to PR #133. These final documentation files are committed on the same release branch before the release line is final.
 
 ## 2. Completed engineering deliverables
 
@@ -31,7 +31,7 @@ Blocking owner-controlled items remain pending:
 | Migration verification tooling | `backend/scripts/post_migration_verify.py`, `backend/scripts/d012_saved_shortlist_preflight.py`, `backend/migrate_schema.py`, `backend/migrations/20261229_schema_reconciliation_production.sql`, `backend/migrations/20261229_schema_reconciliation_production_sqlite.sql`, `docs/operations/production/SCHEMA_RECONCILIATION_20261229_RUNBOOK.md`, `backend/tests/test_post_migration_verify.py`, `backend/tests/test_d012_preflight_report.py`, `backend/tests/test_schema_reconciliation_migration.py` | Delivered (local tests) — production apply pending |
 | DB privilege decision package | `docs/operations/production/DB_PRIVILEGE_DECISION_PACKAGE_2026-12-30.md`, `docs/operations/production/LEAST_PRIVILEGE_DB_ROLE_REMEDIATION.md`, `backend/scripts/remediate_readonly_role.sql`, `backend/tests/test_readonly_role_remediation_artifact.py` | Delivered (local tests) — owner/DBA decision and apply pending |
 | PR disposition matrix | `docs/operations/release/OPEN_PR_DISPOSITION_MATRIX_2026-12-30.md` | Delivered (owner-only decisions pending) |
-| `ProfessorProfile.entity_type` fix | Model: `backend/app/models_supervisor.py`; DDL (PostgreSQL + SQLite): `backend/app/supervisor_ddl.py`; migrations: `backend/migrations/20261229_schema_reconciliation_production.sql`, `backend/migrations/20261229_schema_reconciliation_production_sqlite.sql`; startup upgrade: `backend/app/database.py`; manifest: `backend/schema_manifest.json`; tests: `backend/tests/test_supervisor_applicability_ddl.py`, `backend/tests/test_schema_reconciliation_migration.py`, `backend/tests/test_supervisor_discovery.py` | Fixed in release worktree — production verification pending reconciliation migration/deploy |
+| `ProfessorProfile.entity_type` fix | Model: `backend/app/models_supervisor.py`; DDL (PostgreSQL + SQLite): `backend/app/supervisor_ddl.py`; migrations: `backend/migrations/20261229_schema_reconciliation_production.sql`, `backend/migrations/20261229_schema_reconciliation_production_sqlite.sql`; startup upgrade: `backend/app/database.py`; manifest: `backend/schema_manifest.json`; tests: `backend/tests/test_supervisor_applicability_ddl.py`, `backend/tests/test_schema_reconciliation_migration.py`, `backend/tests/test_supervisor_discovery.py` | Fixed in `c7c24ff1` (release branch) — production verification pending reconciliation migration/deploy |
 | Mentor / Planner / Supervisor readiness report | `docs/operations/production/MENTOR_PLANNER_SUPERVISOR_READINESS_2026-12-30.md` | Updated to record the `entity_type` fix and remaining production gates |
 
 ## 3. Remaining owner-controlled milestones and acceptance gates

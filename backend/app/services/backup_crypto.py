@@ -18,10 +18,11 @@ Three things this module deliberately does not do:
 * **It does not accept an unauthenticated cipher by default.** Both backends use
   an AEAD mode, because a ciphertext that can be tampered with without detection
   is not much use as a backup - the restore would "succeed" with corrupted data.
-* **It does not silently pick a weaker backend when a stronger one is present.**
-  `select_backend()` prefers OpenSSL, which is audited C code present in every
-  CI image, and falls back to Python's `cryptography`; `available()` is what
-  decides, and a false result fails the backup rather than degrading it.
+* **It does not pass key material to a subprocess.** The only automatically
+  selected backend is the in-process `cryptography` AES-256-GCM implementation.
+  The old OpenSSL CLI backend passed the derived key via `-K` in argv, exposing
+  it in the process table, and is disabled rather than silently used as a
+  fallback; a legacy artefact naming it fails closed with a clear message.
 
 The on-disk format is a short text header followed by raw bytes. The header names
 the backend and its parameters, so a restore can decrypt without guessing, and it
@@ -32,11 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Iterable
 
 #: Format identifier. Bumped only in a way that breaks decryption, so a restore
@@ -95,8 +92,8 @@ class Backend:
     """One encryption implementation and the name it records in the header."""
 
     name: str
-    #: `True` when this backend shells out. Used by tests to exercise the
-    #: "OpenSSL is preferred" path without needing OpenSSL installed.
+    #: `True` for a backend that would shell out. The retained legacy
+    #: OpenSSL backend reports True but is never selected.
     external: bool
 
     def encrypt(self, plaintext: bytes, passphrase: str) -> bytes:  # pragma: no cover
@@ -109,112 +106,40 @@ class Backend:
         return {"backend": self.name, "external": self.external}
 
 
-def _openssl_binary() -> str | None:
-    return shutil.which("openssl")
-
-
 class OpenSSLBackend(Backend):
-    """`openssl enc` with AES-256-GCM, invoked with the key on stdin.
+    """Retired legacy backend name, retained only to fail closed.
 
-    OpenSSL's CLI does not expose GCM through `enc` in every build, so the
-    availability of this backend is decided by a *round-trip probe* rather than
-    by the binary existing: a binary that cannot do GCM must not be used, because
-    the fallback to a non-AEAD mode would be a silent downgrade to unauthenticated
-    ciphertext.
+    Earlier releases ran ``openssl enc ... -K <derived key>``. The derived key
+    was visible in the process table for the lifetime of the command, so this
+    class never invokes OpenSSL and is never selected. Both operations raise a
+    clear refusal instead of falling back to the unsafe argv path.
     """
+
+    _DISABLED = (
+        "the legacy OpenSSL backup backend is disabled: it exposed derived key "
+        "material in the process table via argv. Use the in-process cryptography "
+        "AES-256-GCM backend; decrypt legacy artefacts with a previous release "
+        "and re-encrypt them."
+    )
 
     def __init__(self) -> None:
         super().__init__(name=BACKEND_OPENSSL, external=True)
 
     def encrypt(self, plaintext: bytes, passphrase: str) -> bytes:
-        binary = _openssl_binary()
-        if not binary:
-            raise BackupCryptoUnavailable("openssl is not on PATH")
-
-        salt = _random_bytes(_SALT_BYTES)
-        key = _derive_key(passphrase, salt).hex()
-
-        # `-md sha256` fixes the digest, `-pbkdf2` is explicit rather than the
-        # legacy key derivation, and the IV is passed via `-iv` from the same
-        # random material so it is not re-derived from the passphrase.
-        nonce = _random_bytes(_NONCE_BYTES)
-        proc = subprocess.run(
-            [
-                binary, "enc", "-aes-256-gcm",
-                "-pbkdf2", "-md", "sha256", "-iter", str(_PBKDF2_ITERATIONS),
-                "-K", key, "-iv", nonce.hex(),
-            ],
-            input=plaintext,
-            capture_output=True,
-        )
-        if proc.returncode != 0:
-            raise BackupCryptoError(
-                f"openssl encrypt exited {proc.returncode}: "
-                f"{proc.stderr.decode('utf-8', 'replace').strip()[:200]}"
-            )
-
-        return _frame({
-            "backend": self.name,
-            "kdf": "pbkdf2-sha256",
-            "iterations": _PBKDF2_ITERATIONS,
-            "salt": salt.hex(),
-            "nonce": nonce.hex(),
-            "plaintext_sha256": hashlib.sha256(plaintext).hexdigest(),
-            "plaintext_bytes": len(plaintext),
-        }, proc.stdout)
+        raise BackupCryptoError(self._DISABLED)
 
     def decrypt(self, payload: bytes, passphrase: str) -> bytes:
-        header, body = _unframe(payload)
-        binary = _openssl_binary()
-        if not binary:
-            raise BackupCryptoUnavailable("openssl is not on PATH")
-
-        salt = bytes.fromhex(header["salt"])
-        key = _derive_key(passphrase, salt).hex()
-        proc = subprocess.run(
-            [
-                binary, "enc", "-d", "-aes-256-gcm",
-                "-pbkdf2", "-md", "sha256", "-iter", str(header["iterations"]),
-                "-K", key, "-iv", header["nonce"],
-            ],
-            input=body,
-            capture_output=True,
-        )
-        if proc.returncode != 0:
-            raise BackupCryptoError(
-                f"openssl decrypt exited {proc.returncode}; wrong passphrase or "
-                "corrupt artefact"
-            )
-        _verify_digest(proc.stdout, header)
-        return proc.stdout
+        raise BackupCryptoError(self._DISABLED)
 
     def available(self) -> bool:
-        """Probe by round-trip, because presence does not imply GCM support."""
-        binary = _openssl_binary()
-        if not binary:
-            return False
-        probe = b"sz-backup-probe"
-        try:
-            self._probe_round_trip(binary, probe)
-        except Exception:  # noqa: BLE001 - any failure means unusable
-            return False
-        return True
-
-    def _probe_round_trip(self, binary: str, probe: bytes) -> None:
-        result = subprocess.run(
-            [binary, "enc", "-aes-256-gcm", "-pbkdf2", "-K", "00" * 32, "-iv", "00" * 12],
-            input=probe, capture_output=True,
-        )
-        if result.returncode != 0:
-            raise BackupCryptoError("openssl cannot perform AES-256-GCM")
+        return False
 
 
 class CryptographyBackend(Backend):
     """AES-256-GCM through Python's `cryptography`, with no subprocess.
 
-    Used when OpenSSL is absent. It is the backend the local tests can exercise
-    end to end, which matters: a cryptographic path nobody has run is a path that
-    is assumed to work.
+    This is the only automatically selected backend. Keeping the cipher in
+    process means no key material ever appears in an argv or child environment.
     """
 
     def __init__(self) -> None:
@@ -260,6 +185,19 @@ class CryptographyBackend(Backend):
 
     def decrypt(self, payload: bytes, passphrase: str) -> bytes:
         header, body = _unframe(payload)
+        recorded = header.get("backend")
+        if recorded == BACKEND_OPENSSL:
+            raise BackupCryptoError(
+                "artefact was encrypted with the legacy OpenSSL backend "
+                f"{recorded!r}, which is disabled because it exposed key "
+                "material in argv; decrypt it with a previous release and "
+                "re-encrypt it with the cryptography backend"
+            )
+        if recorded != self.name:
+            raise BackupCryptoError(
+                f"artefact names backend {recorded!r}, but this backend is "
+                f"{self.name!r}; refusing to decrypt with the wrong cipher"
+            )
         aesgcm = self._aesgcm(_derive_key(passphrase, bytes.fromhex(header["salt"])))
         try:
             plaintext = aesgcm.decrypt(bytes.fromhex(header["nonce"]), body, None)
@@ -358,27 +296,39 @@ def _random_bytes(count: int) -> bytes:
 
 
 def available_backends() -> list[Backend]:
-    """Every backend that could work here, strongest first.
+    """Every backend eligible for encryption or decryption.
 
-    Order is the precedence: OpenSSL, then Python cryptography. A caller that
-    asks for "the" backend gets the first available one, so adding a backend
-    here is a deliberate act of putting it ahead of the others.
+    Only the in-process ``cryptography`` AES-256-GCM backend is eligible. The
+    OpenSSL CLI backend is deliberately absent: it passed the derived key via
+    ``-K`` in argv, which exposed it to the process table. A legacy artefact
+    naming that backend is refused rather than sent through an unsafe path.
     """
-    candidates: Iterable[Backend] = [OpenSSLBackend(), CryptographyBackend()]
+    candidates: Iterable[Backend] = [CryptographyBackend()]
     return [b for b in candidates if b.available()]
 
 
 def select_backend(name: str | None = None) -> Backend:
     """Choose a backend, refusing when nothing usable is present.
 
-    ``name`` selects explicitly by the name recorded in a header, which is what
-    a restore uses. With no name the strongest available backend is chosen.
+    ``name`` selects explicitly by the name recorded in a header. The legacy
+    OpenSSL backend is always refused, even if an environment appears to have
+    ``openssl`` installed, because it cannot encrypt or decrypt without placing
+    key material in argv. With no name the in-process cryptography backend is
+    chosen when available.
     """
+    if name == BACKEND_OPENSSL:
+        raise BackupCryptoError(
+            "the legacy OpenSSL backend 'openssl-aes-256-gcm' is disabled: it "
+            "exposed derived key material in argv. New backups use the "
+            "in-process cryptography AES-256-GCM backend; legacy artefacts "
+            "must be decrypted with a previous release and re-encrypted."
+        )
+
     available = available_backends()
     if not available:
         raise BackupCryptoUnavailable(
-            "no encryption backend is available; install openssl or the "
-            "cryptography package. Refusing to write an unencrypted backup."
+            "no encryption backend is available; install the cryptography "
+            "package. Refusing to write an unencrypted backup."
         )
 
     if name:

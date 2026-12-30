@@ -109,15 +109,10 @@ class TestRefusals:
         with pytest.raises(BackupCryptoUnavailable, match="no encryption backend"):
             select_backend()
 
-    def test_select_by_name_requires_that_backend(self, monkeypatch):
-        monkeypatch.setattr(OpenSSLBackend, "available", lambda self: False)
-        available = available_backends()
-        pytest.skip(
-            "the cryptography backend is not installed in this environment"
-        ) if not available else None
-        if available:
-            with pytest.raises(BackupCryptoError, match="not available here"):
-                select_backend(BACKEND_OPENSSL)
+    def test_select_by_name_refuses_the_legacy_openssl_backend(self, monkeypatch):
+        monkeypatch.setattr(OpenSSLBackend, "available", lambda self: True)
+        with pytest.raises(BackupCryptoError, match="legacy OpenSSL backend.*disabled"):
+            select_backend(BACKEND_OPENSSL)
 
     def test_a_wrong_passphrase_fails_rather_than_returning_garbage(
         self, plaintext, passphrase
@@ -149,23 +144,50 @@ class TestRefusals:
 
 
 class TestSelection:
-    def test_the_strongest_available_backend_is_chosen(self):
+    def test_the_only_selectable_backend_is_cryptography(self):
         backend = select_backend()
-        assert backend.name in {BACKEND_OPENSSL, BACKEND_PYTHON}
+        assert backend.name == BACKEND_PYTHON
 
-    def test_openssl_is_preferred_when_present(self, monkeypatch):
-        """Precedence is a decision, not an accident of installation order.
+    def test_openssl_is_never_selected_even_when_present(self, monkeypatch):
+        """The in-process backend is the only automatically selected one.
 
-        Forced so the preference is tested on a machine where Python
-        cryptography is the only real backend: OpenSSL is stubbed to look
-        available, and the next backend must not be chosen instead.
+        Stub OpenSSL as available to prove it is not merely missing from this
+        machine: the selection must still choose cryptography and must not
+        expose an OpenSSL backend in the available list.
         """
-        monkeypatch.setattr(
-            OpenSSLBackend,
-            "available",
-            lambda self: True,
-        )
-        assert select_backend().name == BACKEND_OPENSSL
+        monkeypatch.setattr(OpenSSLBackend, "available", lambda self: True)
+        assert select_backend().name == BACKEND_PYTHON
+        assert [b.name for b in available_backends()] == [BACKEND_PYTHON]
+
+    def test_no_production_crypto_path_invokes_openssl_with_key_argv(
+        self, monkeypatch, plaintext, passphrase
+    ):
+        """Regression: no encrypt/decrypt path may pass a key via openssl -K.
+
+        The unsafe path is blocked at the subprocess boundary as well as in
+        selection, so even a future accidental fallback is caught here.
+        """
+        import subprocess
+
+        def fail_if_openssl_key_argv(command, *args, **kwargs):
+            joined = " ".join(str(part) for part in command)
+            if "openssl" in joined or "-K" in [str(part) for part in command]:
+                raise AssertionError(f"unsafe openssl invocation: {command}")
+            raise AssertionError(f"unexpected subprocess during crypto: {command}")
+
+        monkeypatch.setattr(subprocess, "run", fail_if_openssl_key_argv)
+
+        backend = select_backend()
+        payload = backend.encrypt(plaintext, passphrase)
+        assert backend.decrypt(payload, passphrase) == plaintext
+
+        legacy = OpenSSLBackend()
+        with pytest.raises(BackupCryptoError, match="disabled"):
+            legacy.encrypt(plaintext, passphrase)
+        with pytest.raises(BackupCryptoError, match="disabled"):
+            legacy.decrypt(payload, passphrase)
+        with pytest.raises(BackupCryptoError, match="disabled"):
+            select_backend(BACKEND_OPENSSL)
 
     def test_the_summary_describes_the_mechanism_not_the_key(self, passphrase):
         backend = available_backends()[0]

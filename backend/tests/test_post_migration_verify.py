@@ -55,6 +55,7 @@ def _create_sqlite_schema(
     snapshot_column: bool = True,
     nullable_detached_tables: bool = True,
     duplicate_active_rows: bool = False,
+    professor_entity_type: str = "canonical",
 ):
     scholarship_columns = [
         "id INTEGER PRIMARY KEY AUTOINCREMENT",
@@ -87,6 +88,23 @@ def _create_sqlite_schema(
         if table == missing_feature_table:
             continue
         statements.append(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)")
+
+    professor_columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT"]
+    if professor_entity_type == "canonical":
+        professor_columns.append(
+            "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+        )
+    elif professor_entity_type == "nullable":
+        professor_columns.append(
+            "entity_type VARCHAR(32) DEFAULT 'REAL_PERSON_FACULTY'"
+        )
+    elif professor_entity_type == "wrong_type":
+        professor_columns.append(
+            "entity_type VARCHAR(16) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+        )
+    statements.append(
+        f"CREATE TABLE professor_profiles ({', '.join(professor_columns)})"
+    )
 
     nullable = "" if nullable_detached_tables else " NOT NULL"
     saved_columns = [
@@ -162,6 +180,8 @@ def test_verify_engine_reports_success_and_allows_detached_null_history(tmp_path
         assert report["checks"]["scholarship_columns"]["missing"] == []
         assert report["checks"]["legacy_id_unique_index"]["ok"] is True
         assert report["checks"]["feature_tables"]["missing"] == []
+        assert report["checks"]["professor_entity_type"]["ok"] is True
+        assert report["checks"]["professor_entity_type"]["exists"] is True
         d012 = report["checks"]["d012"]
         assert d012["ok"] is True
         assert d012["active_index"]["ok"] is True
@@ -215,6 +235,56 @@ def test_verify_engine_reports_all_contract_failures(tmp_path):
             assert d012["nullable_scholarship_id"]["tables"][table]["status"] == "NOT_NULL"
         assert d012["duplicate_active_groups"]["group_count"] == 1
         assert d012["duplicate_active_groups"]["ok"] is False
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected_reason"),
+    [
+        ("missing", "column_missing"),
+        ("nullable", "shape_mismatch"),
+        ("wrong_type", "shape_mismatch"),
+    ],
+)
+def test_verify_engine_reports_entity_type_contract_failures(
+    tmp_path, shape, expected_reason
+):
+    verify = _load_verify_module()
+    engine = _create_sqlite_schema(
+        tmp_path / f"entity_{shape}.db",
+        professor_entity_type=shape,
+    )
+    try:
+        report = verify.verify_engine(engine)
+        assert report["ok"] is False
+        assert "professor_entity_type" in report["failures"]
+        check = report["checks"]["professor_entity_type"]
+        assert check["ok"] is False
+        assert check["reason"] == expected_reason
+        if shape == "missing":
+            assert check["table_exists"] is True
+            assert check["exists"] is False
+        else:
+            assert check["exists"] is True
+            assert check["checks"]["exists"] is True
+    finally:
+        engine.dispose()
+
+
+def test_verify_engine_reports_missing_professor_profiles_table(tmp_path):
+    verify = _load_verify_module()
+    engine = _create_sqlite_schema(tmp_path / "entity_table_missing.db")
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("DROP TABLE professor_profiles"))
+        report = verify.verify_engine(engine)
+        assert report["ok"] is False
+        assert "professor_entity_type" in report["failures"]
+        check = report["checks"]["professor_entity_type"]
+        assert check["ok"] is False
+        assert check["table_exists"] is False
+        assert check["reason"] == "table_missing"
     finally:
         engine.dispose()
 
@@ -403,6 +473,7 @@ def test_verify_engine_postgresql_contract_when_disposable_pg_configured():
             "CREATE TABLE application_records (id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY, scholarship_id INTEGER NOT NULL)",
             "CREATE TABLE professor_outreach_records (id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY, scholarship_id INTEGER NOT NULL)",
             "CREATE TABLE saved_scholarships (id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY, user_id INTEGER NOT NULL, scholarship_id INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+            "CREATE TABLE professor_profiles (id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY, canonical_name VARCHAR(255) NOT NULL)",
             "CREATE UNIQUE INDEX uq_saved_scholarships_user_scholarship ON saved_scholarships (user_id, scholarship_id)",
         )
         with engine.begin() as conn:
@@ -424,6 +495,7 @@ def test_verify_engine_postgresql_contract_when_disposable_pg_configured():
         assert report["checks"]["d012"]["duplicate_active_groups"]["group_count"] == 0
         assert report["checks"]["d012"]["active_index"]["partial"] is True
         assert report["checks"]["d012"]["active_index"]["unique"] is True
+        assert report["checks"]["professor_entity_type"]["ok"] is True
     finally:
         if engine is not None:
             engine.dispose()

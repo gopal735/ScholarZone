@@ -184,20 +184,6 @@ jobs:
             --runs-per-month "${{ github.event.inputs.runs_per_month || '4' }}" \
             | tee ../backup-out/result.json
 
-      - name: Upload the ciphertext and its manifest
-        uses: actions/upload-artifact@v4
-        with:
-          # Only these two files. The plaintext dump is deleted before this
-          # step runs, so there is nothing else for the glob to catch.
-          name: database-backup-${{ github.run_id }}
-          path: |
-            backup-out/*.szbak
-            backup-out/*.manifest.json
-          # Deliberately short. An artifact that outlives its usefulness is an
-          # encrypted copy of production data sitting in a public listing.
-          retention-days: 14
-          if-no-files-found: error
-
       - name: Verify the artifact is not plaintext
         run: |
           # A final, independent check on what is about to be published. The
@@ -227,6 +213,22 @@ jobs:
             fi
           done
           echo "All artifacts are encrypted."
+
+      - name: Upload the ciphertext and its manifest
+        uses: actions/upload-artifact@v4
+        with:
+          # Only these two files. The plaintext dump is deleted before this
+          # step runs, and the verification step above has already confirmed
+          # the .szbak is ciphertext, so a plaintext artifact cannot be
+          # uploaded.
+          name: database-backup-${{ github.run_id }}
+          path: |
+            backup-out/*.szbak
+            backup-out/*.manifest.json
+          # Deliberately short. An artifact that outlives its usefulness is an
+          # encrypted copy of production data sitting in a public listing.
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Report the backup identity
         run: |

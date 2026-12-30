@@ -2662,3 +2662,76 @@ def test_database_host_normalization_mismatch():
     )
     errors = accessor.validate_identity(identity)
     assert any('host mismatch' in e.lower() or 'Database host mismatch' in e for e in errors), errors
+
+
+def _mock_consistency_conn(project_id, branch_id, branch_name):
+    from unittest.mock import MagicMock
+    cur = MagicMock()
+    cur.fetchone.side_effect = [
+        {"addr": "127.0.0.1", "port": 5432},
+        {"project_id": project_id, "branch_id": branch_id, "branch_name": branch_name},
+    ]
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    return conn
+
+
+def _consistency_config():
+    from app.services.purge_preflight.config import DatabaseConfig
+    return DatabaseConfig(
+        readonly_url="postgresql://test",
+        backup_url="postgresql://test",
+        expected_neon_project_id="proj-123",
+        expected_neon_branch_id="branch-456",
+        expected_neon_branch_name="main",
+        expected_database_name="scholarzone",
+    )
+
+
+def test_connection_consistency_branch_name_null_matching_ids_passes():
+    """Gate 2 accepts NULL neon.branch_name when project_id and branch_id match."""
+    from app.services.purge_preflight.gate2_identity import _verify_connection_consistency
+    conn = _mock_consistency_conn("proj-123", "branch-456", None)
+    details = []
+    assert _verify_connection_consistency(conn, _consistency_config(), details) is True
+    assert any("branch_name not exposed" in d for d in details), details
+
+
+def test_connection_consistency_branch_name_mismatch_fails():
+    """Gate 2 rejects a present neon.branch_name that does not match expected."""
+    from app.services.purge_preflight.gate2_identity import _verify_connection_consistency
+    conn = _mock_consistency_conn("proj-123", "branch-456", "staging")
+    details = []
+    assert _verify_connection_consistency(conn, _consistency_config(), details) is False
+    assert details == []
+
+
+def test_connection_consistency_id_mismatch_fails():
+    """Gate 2 rejects mismatched Neon project_id or branch_id even without branch_name."""
+    from app.services.purge_preflight.gate2_identity import _verify_connection_consistency
+    conn = _mock_consistency_conn("wrong-proj", "branch-456", None)
+    assert _verify_connection_consistency(conn, _consistency_config()) is False
+    conn = _mock_consistency_conn("proj-123", "wrong-branch", None)
+    assert _verify_connection_consistency(conn, _consistency_config()) is False
+
+
+def test_validate_identity_allows_missing_branch_name():
+    """Identity validation allows absent branch_name but still enforces IDs."""
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseIdentity
+    cfg = _consistency_config()
+    accessor = DatabaseAccessor(cfg)
+    identity = DatabaseIdentity(
+        database_name="scholarzone", server_version="v", current_user="u",
+        server_address="127.0.0.1", server_port=5432, connection_host=None,
+        neon_project_id="proj-123", neon_branch_id="branch-456", neon_branch_name=None,
+        is_read_only=True, in_transaction=False,
+    )
+    assert accessor.validate_identity(identity) == []
+    mismatch = DatabaseIdentity(
+        database_name="scholarzone", server_version="v", current_user="u",
+        server_address="127.0.0.1", server_port=5432, connection_host=None,
+        neon_project_id="proj-123", neon_branch_id="branch-456", neon_branch_name="staging",
+        is_read_only=True, in_transaction=False,
+    )
+    errors = accessor.validate_identity(mismatch)
+    assert any("branch name mismatch" in e.lower() for e in errors), errors
