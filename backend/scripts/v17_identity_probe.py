@@ -30,10 +30,7 @@ RELEASE_ROLES = [
 D012_INDEX_NAME = "uq_saved_scholarships_user_scholarship_active"
 LEGACY_INDEX_NAME = "uq_scholarships_legacy_id"
 NON_SYSTEM_SCHEMA_FILTER = (
-    "nspname NOT IN ('pg_catalog', 'information_schema') "
-    "AND nspname NOT LIKE 'pg_toast%' "
-    "AND nspname NOT LIKE 'pg_temp%' "
-    "AND nspname NOT LIKE 'pg_toast_temp%'"
+    "nspname !~ '^pg_' AND nspname <> 'information_schema'"
 )
 
 
