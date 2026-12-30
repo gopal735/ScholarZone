@@ -37,9 +37,26 @@ jobs:
           cd backend
           pip install -r requirements.txt
 
+      - name: Import v17 transfer public key
+        run: |
+          if [ -f .github/v17-transfer-public.asc ]; then
+            gpg --batch --import .github/v17-transfer-public.asc
+          fi
+
       - name: Run DB State Query
         run: |
           cd backend
           python "scripts/${{ inputs.script }}" ${{ inputs.script_args }}
         env:
           SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+
+      - name: Upload v17 provisioning artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v17-provisioning
+          path: |
+            backend/v17_provisioning.gpg
+            backend/v17_provisioning_identity.json
+          retention-days: 1
+          if-no-files-found: warn
