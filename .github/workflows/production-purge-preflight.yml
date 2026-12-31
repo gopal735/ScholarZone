@@ -101,10 +101,8 @@ jobs:
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
       DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -148,10 +146,8 @@ jobs:
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
       DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -202,9 +198,6 @@ jobs:
       DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
       GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
       GPG_EXPECTED_FINGERPRINT: ${{ secrets.GPG_EXPECTED_FINGERPRINT }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
       EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
       RESTORE_TEST_PGHOST: ${{ secrets.RESTORE_TEST_PGHOST }}
@@ -216,7 +209,6 @@ jobs:
       DURABLE_STORAGE_REGION: ${{ secrets.DURABLE_STORAGE_REGION }}
       DURABLE_STORAGE_CREDENTIAL: ${{ secrets.DURABLE_STORAGE_CREDENTIAL }}
       DURABLE_STORAGE_CREDENTIAL_SECRET: ${{ secrets.DURABLE_STORAGE_CREDENTIAL_SECRET }}
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -312,10 +304,8 @@ jobs:
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
       DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -359,10 +349,8 @@ jobs:
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
       DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'

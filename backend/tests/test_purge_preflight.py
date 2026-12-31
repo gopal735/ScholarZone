@@ -127,6 +127,7 @@ def test_gate2_future_deadline_rejection():
         expected_neon_branch_id="branch-456",
         expected_neon_branch_name="main",
         expected_database_name="scholarzone",
+        provider="neon",
     )
 
     accessor = DatabaseAccessor(config)
@@ -915,6 +916,7 @@ def test_gate1_integration_with_disposable_db():
         expected_neon_branch_id="dummy",
         expected_neon_branch_name="main",
         expected_database_name="dummy",
+        provider="neon",
     )
 
     accessor = create_accessor(config)
@@ -997,6 +999,7 @@ def test_gate2_integration_pg16_real_db():
         expected_neon_branch_id=EXPECTED_NEON_BRANCH_ID_PG16,
         expected_neon_branch_name=EXPECTED_NEON_BRANCH_NAME,
         expected_database_name=EXPECTED_DATABASE_NAME,
+        provider="neon",
     )
 
     accessor = create_accessor(config)
@@ -1079,6 +1082,7 @@ def test_gate2_integration_pg18_real_db():
         expected_neon_branch_id=EXPECTED_NEON_BRANCH_ID_PG18,
         expected_neon_branch_name=EXPECTED_NEON_BRANCH_NAME,
         expected_database_name=EXPECTED_DATABASE_NAME,
+        provider="neon",
     )
 
     accessor = create_accessor(config)
@@ -1170,6 +1174,7 @@ def test_regression_incorrect_database_identity():
         expected_neon_branch_id="branch-456",
         expected_neon_branch_name="main",
         expected_database_name="scholarzone",
+        provider="neon",
     )
 
     accessor = DatabaseAccessor(config)
@@ -1327,6 +1332,7 @@ def test_regression_missing_target_ids():
         expected_neon_branch_id="branch-456",
         expected_neon_branch_name="main",
         expected_database_name="scholarzone",
+        provider="neon",
     )
 
     accessor = DatabaseAccessor(config)
@@ -1425,6 +1431,7 @@ def test_regression_unresolved_foreign_key_references():
         expected_neon_branch_id="branch-456",
         expected_neon_branch_name="main",
         expected_database_name="scholarzone",
+        provider="neon",
     )
 
     accessor = DatabaseAccessor(config)
@@ -1537,7 +1544,7 @@ def test_regression_invalid_pitr_evidence():
     # Test 1: Non-Neon instance (missing neon.project_id)
     mock_cursor.fetchone.return_value = ("PostgreSQL 16.0 on x86_64-pc-linux-gnu",)
     mock_cursor.fetchall.return_value = []  # no neon settings
-    status, retention, details = get_pitr_status(mock_conn)
+    status, retention, details = get_pitr_status(mock_conn, provider="neon")
     assert status == "UNAVAILABLE"
     assert details["is_neon_instance"] is False
 
@@ -1552,7 +1559,7 @@ def test_regression_invalid_pitr_evidence():
         {"name": "neon.pitr_retention_days", "setting": "7"},
         {"name": "neon.pitr_enabled", "setting": "off"}
     ]
-    status, retention, details = get_pitr_status(mock_conn)
+    status, retention, details = get_pitr_status(mock_conn, provider="neon")
     assert status == "DISABLED"
     assert retention == 7
 
@@ -1566,7 +1573,7 @@ def test_regression_invalid_pitr_evidence():
         {"name": "neon.pitr_retention_days", "setting": "invalid"},
         {"name": "neon.pitr_enabled", "setting": "on"}
     ]
-    status, retention, details = get_pitr_status(mock_conn)
+    status, retention, details = get_pitr_status(mock_conn, provider="neon")
     assert status == "UNVERIFIED"
     assert "Invalid retention_days value" in details.get("error", "")
 
@@ -1749,7 +1756,7 @@ def test_regression_missing_pitr_evidence():
     # Test 1: Missing PITR settings (non-Neon instance - missing neon.project_id)
     mock_cursor.fetchone.return_value = ("PostgreSQL 16.0 on x86_64-pc-linux-gnu",)
     mock_cursor.fetchall.return_value = []  # no neon settings
-    status, retention, details = get_pitr_status(mock_conn)
+    status, retention, details = get_pitr_status(mock_conn, provider="neon")
     assert status == "UNAVAILABLE"
     assert details["is_neon_instance"] is False
 
@@ -1761,7 +1768,7 @@ def test_regression_missing_pitr_evidence():
         {"name": "neon.pitr_retention_days", "setting": "7"},
         {"name": "neon.pitr_enabled", "setting": "off"}
     ]
-    status, retention, details = get_pitr_status(mock_conn)
+    status, retention, details = get_pitr_status(mock_conn, provider="neon")
     assert status == "DISABLED"
     assert retention == 7
 
@@ -1773,7 +1780,7 @@ def test_regression_missing_pitr_evidence():
         {"name": "neon.pitr_retention_days", "setting": "invalid"},
         {"name": "neon.pitr_enabled", "setting": "on"}
     ]
-    status, retention, details = get_pitr_status(mock_conn)
+    status, retention, details = get_pitr_status(mock_conn, provider="neon")
     assert status == "UNVERIFIED"
     assert "Invalid retention_days value" in details.get("error", "")
 
@@ -2509,6 +2516,7 @@ def test_regression_gate5_classification_mismatch():
         expected_neon_branch_id="branch-456",
         expected_neon_branch_name="main",
         expected_database_name="scholarzone",
+        provider="neon",
     )
 
     accessor = DatabaseAccessor(config)
@@ -2652,7 +2660,7 @@ def test_config_provider_conditional_credential_secret_gcs_not_required():
 def test_database_host_normalization_match():
     """Host validation normalizes case and trailing dot."""
     from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
-    cfg = DatabaseConfig(expected_database_name='db', expected_neon_project_id='p',
+    cfg = DatabaseConfig(provider='neon', expected_database_name='db', expected_neon_project_id='p',
                           expected_neon_branch_id='b', expected_neon_branch_name='main',
                           expected_database_host='Example.COM.')
     accessor = DatabaseAccessor(cfg)
@@ -2669,7 +2677,7 @@ def test_database_host_normalization_match():
 def test_database_host_normalization_mismatch():
     """Different host is rejected after normalization."""
     from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
-    cfg = DatabaseConfig(expected_database_name='db', expected_neon_project_id='p',
+    cfg = DatabaseConfig(provider='neon', expected_database_name='db', expected_neon_project_id='p',
                           expected_neon_branch_id='b', expected_neon_branch_name='main',
                           expected_database_host='expected.example.com')
     accessor = DatabaseAccessor(cfg)
@@ -2704,6 +2712,7 @@ def _consistency_config():
         expected_neon_branch_id="branch-456",
         expected_neon_branch_name="main",
         expected_database_name="scholarzone",
+        provider="neon",
     )
 
 

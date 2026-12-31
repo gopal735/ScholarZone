@@ -33,7 +33,7 @@ class DatabaseIdentity:
     is_read_only: bool
     in_transaction: bool
     connection_host: Optional[str] = None
-    provider: str = "neon"
+    provider: str = ""
     is_in_recovery: bool = False
 
 
@@ -172,7 +172,7 @@ class DatabaseAccessor:
 
     def verify_identity(self, conn: PgConnection) -> DatabaseIdentity:
         """Verify and return database identity information."""
-        provider = (self.config.provider or "neon").strip().lower()
+        provider = (self.config.provider or "").strip().lower()
         if provider not in ("neon", "postgres"):
             raise ValueError(f"Unsupported database provider: {self.config.provider!r}")
 

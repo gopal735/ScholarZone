@@ -42,8 +42,8 @@ class DatabaseConfig:
     expected_database_host: str = ""
     # Test database URL for Gate 1 (MUST be disposable)
     test_url: Optional[str] = None
-    # Database provider: "neon" or "postgres"
-    provider: str = "neon"
+    # Database provider: "neon" or "postgres" (explicitly configured; no default)
+    provider: str = ""
 
 
 @dataclass(frozen=True)
@@ -188,7 +188,7 @@ class PreflightConfig:
         else:
             raw_provider = (os.getenv("DATABASE_PROVIDER") or "").strip().lower()
             database_provider = (
-                cls._normalize_database_provider(raw_provider) if raw_provider else "neon"
+                cls._normalize_database_provider(raw_provider) if raw_provider else ""
             )
 
         # Build database config with only required fields populated

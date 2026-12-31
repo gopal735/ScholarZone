@@ -165,7 +165,7 @@ def test_provider_no_cross_provider_fallback_azure_missing_credential_not_s3():
 
 def test_host_normalization_case_and_trailing_dot():
     from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
-    cfg = DatabaseConfig(expected_database_name='db', expected_neon_project_id='p',
+    cfg = DatabaseConfig(provider='neon', expected_database_name='db', expected_neon_project_id='p',
                           expected_neon_branch_id='b', expected_neon_branch_name='main',
                           expected_database_host='Example.COM.')
     accessor = DatabaseAccessor(cfg)
@@ -173,7 +173,7 @@ def test_host_normalization_case_and_trailing_dot():
         database_name='db', server_version='v', current_user='u',
         server_address='example.com', server_port=5432, connection_host=None,
         neon_project_id='p', neon_branch_id='b', neon_branch_name='main',
-        is_read_only=True, in_transaction=False,
+        is_read_only=True, in_transaction=False, provider='neon',
     )
     errors = accessor.validate_identity(identity)
     assert errors == [], errors
@@ -181,7 +181,7 @@ def test_host_normalization_case_and_trailing_dot():
 
 def test_host_normalization_mismatch():
     from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
-    cfg = DatabaseConfig(expected_database_name='db', expected_neon_project_id='p',
+    cfg = DatabaseConfig(provider='neon', expected_database_name='db', expected_neon_project_id='p',
                           expected_neon_branch_id='b', expected_neon_branch_name='main',
                           expected_database_host='expected.example.com')
     accessor = DatabaseAccessor(cfg)
@@ -189,7 +189,7 @@ def test_host_normalization_mismatch():
         database_name='db', server_version='v', current_user='u',
         server_address='other.example.com', server_port=5432, connection_host=None,
         neon_project_id='p', neon_branch_id='b', neon_branch_name='main',
-        is_read_only=True, in_transaction=False,
+        is_read_only=True, in_transaction=False, provider='neon',
     )
     errors = accessor.validate_identity(identity)
     assert any('host mismatch' in e.lower() or 'Database host mismatch' in e for e in errors), errors
@@ -197,7 +197,7 @@ def test_host_normalization_mismatch():
 
 def test_host_malformed_fails_closed():
     from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
-    cfg = DatabaseConfig(expected_database_name='db', expected_neon_project_id='p',
+    cfg = DatabaseConfig(provider='neon', expected_database_name='db', expected_neon_project_id='p',
                           expected_neon_branch_id='b', expected_neon_branch_name='main',
                           expected_database_host='prod.example.com')
     accessor = DatabaseAccessor(cfg)
@@ -205,7 +205,7 @@ def test_host_malformed_fails_closed():
         database_name='db', server_version='v', current_user='u',
         server_address='prod.example.com.evil.com', server_port=5432, connection_host=None,
         neon_project_id='p', neon_branch_id='b', neon_branch_name='main',
-        is_read_only=True, in_transaction=False,
+        is_read_only=True, in_transaction=False, provider='neon',
     )
     errors = accessor.validate_identity(identity)
     assert len(errors) > 0, errors
@@ -213,7 +213,7 @@ def test_host_malformed_fails_closed():
 
 def test_host_missing_observed_fails():
     from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
-    cfg = DatabaseConfig(expected_database_name='db', expected_neon_project_id='p',
+    cfg = DatabaseConfig(provider='neon', expected_database_name='db', expected_neon_project_id='p',
                           expected_neon_branch_id='b', expected_neon_branch_name='main',
                           expected_database_host='prod.example.com')
     accessor = DatabaseAccessor(cfg)
@@ -221,7 +221,7 @@ def test_host_missing_observed_fails():
         database_name='db', server_version='v', current_user='u',
         server_address=None, server_port=5432, connection_host=None,
         neon_project_id='p', neon_branch_id='b', neon_branch_name='main',
-        is_read_only=True, in_transaction=False,
+        is_read_only=True, in_transaction=False, provider='neon',
     )
     errors = accessor.validate_identity(identity)
     assert len(errors) > 0, errors
@@ -388,3 +388,63 @@ def test_validate_identity_rejects_server_in_recovery():
     )
     errors = accessor.validate_identity(identity)
     assert any('recovery' in e.lower() for e in errors), errors
+
+
+def test_database_config_provider_default_is_empty():
+    from app.services.purge_preflight.config import DatabaseConfig
+    assert DatabaseConfig().provider == ''
+
+
+def test_validate_identity_missing_provider_fails_closed():
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+    accessor = DatabaseAccessor(DatabaseConfig(expected_database_name='scholarzone'))
+    identity = DatabaseIdentity(
+        database_name='scholarzone', server_version='v', current_user='u',
+        server_address='db.example.com', server_port=5432, connection_host=None,
+        neon_project_id=None, neon_branch_id=None, neon_branch_name=None,
+        is_read_only=True, in_transaction=False,
+    )
+    errors = accessor.validate_identity(identity)
+    assert any('Unsupported database provider' in e for e in errors), errors
+
+
+def test_verify_identity_missing_provider_fails_closed():
+    import pytest
+    from unittest.mock import MagicMock
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig
+    accessor = DatabaseAccessor(DatabaseConfig(expected_database_name='scholarzone'))
+    with pytest.raises(ValueError, match='Unsupported database provider'):
+        accessor.verify_identity(MagicMock())
+
+
+def test_verify_identity_unknown_provider_fails_closed():
+    import pytest
+    from unittest.mock import MagicMock
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig
+    accessor = DatabaseAccessor(DatabaseConfig(provider='mystery', expected_database_name='scholarzone'))
+    with pytest.raises(ValueError, match='Unsupported database provider'):
+        accessor.verify_identity(MagicMock())
+
+
+def test_get_pitr_status_missing_provider_fails_closed():
+    from unittest.mock import MagicMock
+    from app.services.purge_preflight.gate4_backup import get_pitr_status
+    conn = MagicMock()
+    status, retention, details = get_pitr_status(conn)
+    assert status == 'UNVERIFIED'
+    assert retention is None
+    assert details['provider'] == ''
+    assert 'Unsupported database provider' in details['error']
+    conn.cursor.assert_not_called()
+
+
+def test_get_pitr_status_unknown_provider_fails_closed():
+    from unittest.mock import MagicMock
+    from app.services.purge_preflight.gate4_backup import get_pitr_status
+    conn = MagicMock()
+    status, retention, details = get_pitr_status(conn, provider='mystery')
+    assert status == 'UNVERIFIED'
+    assert retention is None
+    assert details['provider'] == 'mystery'
+    assert 'Unsupported database provider' in details['error']
+    conn.cursor.assert_not_called()

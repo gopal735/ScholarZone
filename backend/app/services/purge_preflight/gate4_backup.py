@@ -169,7 +169,7 @@ class Gate4Result:
 
     test_name: str = "gate4_backup"
 
-    provider: str = "neon"
+    provider: str = ""
 
     backup_file: Optional[str] = None
 
@@ -2244,7 +2244,7 @@ def test_wrong_credentials_rejected(host: str, port: int, user: str, password: s
 
 
 
-def get_pitr_status(conn, provider: str = "neon") -> tuple[str, Optional[int], dict]:
+def get_pitr_status(conn, provider: str = "") -> tuple[str, Optional[int], dict]:
 
     """
 
@@ -2854,7 +2854,7 @@ def run_gate4(
 
     result = Gate4Result()
 
-    result.provider = (getattr(accessor.config, "provider", "neon") or "neon").strip().lower()
+    result.provider = (getattr(accessor.config, "provider", "") or "").strip().lower()
 
     result.gpg_recipient = gpg_config.recipient
 

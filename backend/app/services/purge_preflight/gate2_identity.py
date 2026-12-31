@@ -33,7 +33,7 @@ from .metadata import save_result_with_metadata
 class Gate2Result:
     """Gate 2 execution result."""
     test_name: str = "gate2_identity"
-    provider: str = "neon"
+    provider: str = ""
     neon_project_id: Optional[str] = None
     neon_branch_id: Optional[str] = None
     neon_branch_name: Optional[str] = None
@@ -866,7 +866,7 @@ def _verify_connection_consistency(
     For postgres: verify current_database() and the connection host without
     querying any Neon-specific GUCs.
     """
-    provider = (getattr(config, "provider", "neon") or "").strip().lower()
+    provider = (getattr(config, "provider", "") or "").strip().lower()
     try:
         if provider == "postgres":
             expected_db = config.expected_database_name
