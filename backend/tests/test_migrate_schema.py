@@ -48,6 +48,7 @@ from migrate_schema import (
     defaults_match,
     normalize_on_delete,
     get_production_engine,
+    evaluate_host_identity,
     verify_database_identity,
     verify_production_database,
     check_existing_supervisor_tables,
@@ -534,6 +535,48 @@ class TestIdentityVerification:
                 assert result["identity"]["verified"] is True
             finally:
                 engine.dispose()
+
+    def test_host_identity_direct_match_passes(self):
+        result = evaluate_host_identity(
+            "ep-example.us-east-2.aws.neon.tech",
+            "203.0.113.10",
+            "ep-example.us-east-2.aws.neon.tech",
+            resolved_addresses={"203.0.113.10", "203.0.113.11"},
+        )
+        assert result["host_match"] is True
+        assert result["host_match_method"] == "resolved_address"
+        assert result["warning"] is None
+
+    def test_host_identity_loopback_accepts_exact_connection_host(self):
+        result = evaluate_host_identity(
+            "EP-Example.US-East-2.aws.neon.tech.",
+            "127.0.0.1",
+            "ep-example.us-east-2.aws.neon.tech",
+            resolved_addresses={"203.0.113.10"},
+        )
+        assert result["host_match"] is True
+        assert result["host_match_method"] == "pooler_proxy_connection_host"
+        assert "loopback" in result["warning"].lower()
+
+    def test_host_identity_loopback_rejects_connection_host_mismatch(self):
+        result = evaluate_host_identity(
+            "ep-example.us-east-2.aws.neon.tech",
+            "127.0.0.1",
+            "different-host.example.net",
+            resolved_addresses={"203.0.113.10"},
+        )
+        assert result["host_match"] is False
+        assert result["host_match_method"] == "none"
+
+    def test_host_identity_non_loopback_mismatch_rejected(self):
+        result = evaluate_host_identity(
+            "ep-example.us-east-2.aws.neon.tech",
+            "203.0.113.99",
+            "ep-example.us-east-2.aws.neon.tech",
+            resolved_addresses={"203.0.113.10"},
+        )
+        assert result["host_match"] is False
+        assert result["host_match_method"] == "none"
 
 
 # ============================================================

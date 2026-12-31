@@ -47,18 +47,17 @@ Provider-neutral Gate 4 already remains fail-closed for `postgres`: `get_pitr_st
 - **Targeted preflight tests:** 109 passed, 5 skipped. The 5 skipped tests are live-database tests.
 - **Disposable PostgreSQL 16 reconciliation tests:** 27 passed, 1 warning. Run IDs: `52923717357`, `52923722703`.
 - **Disposable PostgreSQL 16/17 matrix:** added to `v17-schema-reconciliation-verification.yml` (image `postgres:${{ matrix.pg-version }}`, port 5434, versioned job/artifact names) to validate release schema migration and tests on PostgreSQL 17 without touching Supabase. Results are recorded in PR #133 and the workflow run.
-- **Release-branch verification run:** `52930722659` reached the Production read-only dry-run and failed at database host validation; no successful Production dry-run or D-012 result was produced.
+- **Release-branch verification run:** `52930722659` reached the Production read-only dry-run, connected, and failed at database host validation because the server-reported `inet_server_addr()` was loopback through a pooler connection; no successful Production dry-run or D-012 result was produced.
 
 The earlier 303-test code baseline is superseded by the current code and this evidence; it is not presented as current verification.
 
 ## 4. Production dry-run and environment cleanup
 
-- The `production` environment had been configured with an invalid/placeholder database URL whose host was `127.0.0.1`.
-- The `production-readonly` environment URL also resolved to `127.0.0.1`.
-- Master `apply=false` runs `52924574473` and `52925050699`, and release-branch run `52930722659`, failed at host validation.
-- Read-only branch access was temporarily added and then removed.
+- **Evidence correction:** the failed dry-run jobs did connect. The `127.0.0.1` came from PostgreSQL `SELECT inet_server_addr()` (the server-reported address on a pooler connection), not from a confirmed URL hostname. `SCHOLARZONE_EXPECTED_DB_HOST` resolved to the historical Neon endpoint IPs; the URL host remains masked/unverified. See [`PRODUCTION_CONNECTION_SECRET_MAPPING_2026-12-31.md`](../production/PRODUCTION_CONNECTION_SECRET_MAPPING_2026-12-31.md).
+- Repository-level `SCHOLARZONE_DATABASE_URL` points to the historical Neon project. GitHub `production` has no environment secrets now and falls back to that repository-level Neon URL; `production-readonly` has only an unverified URL secret and no expected-identity secrets. No GitHub secret path to the live Vercel Production database is currently proven.
+- Master `apply=false` runs `52924574473` and `52925050699`, and release-branch run `52930722659`, failed at host validation. Read-only branch access was temporarily added and then removed.
 - **No dry-run plan and no D-012 result were produced. No migration was applied.**
-- Incorrect expected host/identifier/provider secrets and Neon-specific secrets were removed from GitHub environments. `production` has no secrets left; `production-readonly` retains only its URL secret (invalid `127.0.0.1`); `production-backup` retains the backup URL and GPG material. No secret values are recorded in this report.
+- Incorrect expected host/identifier/provider secrets and Neon-specific secrets were removed from GitHub environments. `production` has no secrets left; `production-readonly` retains only its URL secret; `production-backup` retains the backup URL and GPG material. No secret values are recorded in this report.
 
 ## 5. RLS security finding summary
 
@@ -106,7 +105,7 @@ Full readiness record, validation evidence, and no-production-change confirmatio
 ## 8. Remaining blockers
 
 1. Prove the actual Production database host/provider through owner-authorized verification.
-2. Replace the invalid `127.0.0.1` database URL only after that verification.
+2. Configure verified Production migration/read-only URL and matching expected-identity secrets in the appropriate protected GitHub environment from the owner-controlled Vercel/provider source; do not treat the historical Neon URL or the prior loopback `inet_server_addr()` evidence as the current Production host. No GitHub secret path to the live Production database is proven.
 3. Confirm the actual provider's plan, backup, and PITR capabilities.
 4. Provide encrypted backup and isolated restore evidence for the confirmed Production provider.
 5. Authorize Supabase target credentials and run the prepared schema-parity tool; parity remains BLOCKED/unverified.
@@ -132,7 +131,7 @@ The isolated PG17.8 rehearsal passed, but it does not authorize Production apply
 | Supabase Free-plan capacity | **ASSESSED** — sized for current data (~21 MB of 500 MB); not approved for backup/PITR requirements. |
 | Live API list/detail endpoints | **HTTP 500** across parameter variants; live public IDs could not be compared; application issue to investigate separately. |
 | Isolated PG17.8 migration rehearsal | **PASSED.** Unmodified migration applied in one transaction, exit 0; before/after tables 31 → 37, rows 5,127 unchanged, scholarships 339 unchanged, indexes 149 → 172, constraints 84 → 103, sequences 29 → 35, invalid/not-ready indexes 0, DB size 21,141,171 → 21,583,539 bytes; verify/contract checks ok; 0 duplicate active shortlist groups; ORM 42703 → PASS; isolated dry-run exit 0 (26 planned statements). See [rehearsal approval package](PRODUCTION_SCHEMA_MIGRATION_REHEARSAL_APPROVAL_2026-12-31.md). |
-| Production schema dry-run / D-012 production preflight | **NOT EXECUTED SUCCESSFULLY.** Failed at host validation with `127.0.0.1`; no Production plan or D-012 result produced. The isolated dry-run passed only against the local rehearsal DB. |
+| Production schema dry-run / D-012 production preflight | **NOT EXECUTED SUCCESSFULLY.** Connected, then failed host validation because server-reported `inet_server_addr()` was loopback (`127.0.0.1`) through a pooler; connection URL host remained masked/unverified and no proven GitHub secret path to live Production exists. No Production plan or D-012 result produced. The isolated dry-run passed only against the local rehearsal DB. |
 | Production schema migration apply | **NOT APPROVED / NOT APPLIED.** Rehearsal passed on an isolated local PG17.8 cluster; no Production write was authorized or performed. |
 | Migration apply | **NOT PERFORMED. No Production migration applied.** |
 | Second secure backup copy | **NOT MADE / BLOCKED** — destination/access approvals pending; artifact expires `2027-03-31T13:08:20Z`. |

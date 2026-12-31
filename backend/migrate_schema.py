@@ -14,6 +14,7 @@ Usage:
 """
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -343,6 +344,107 @@ def get_production_engine() -> Engine:
     return create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
 
 
+def _normalize_host(value: Any) -> str | None:
+    if value is None:
+        return None
+    host = str(value).strip().lower()
+    if not host:
+        return None
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    host = host.rstrip(".")
+    return host or None
+
+
+def _is_loopback_host(value: Any) -> bool:
+    host = _normalize_host(value)
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _resolve_expected_host(expected_host: str) -> set[str]:
+    normalized_expected = _normalize_host(expected_host)
+    if not normalized_expected:
+        raise RuntimeError(f"Database host could not be resolved: {expected_host!r}")
+    resolved_addresses: set[str] = set()
+    try:
+        resolved_addresses.add(str(ipaddress.ip_address(normalized_expected)))
+    except ValueError:
+        try:
+            resolved = socket.getaddrinfo(normalized_expected, None)
+        except (socket.gaierror, OSError) as exc:
+            raise RuntimeError(
+                f"Database host could not be resolved: {expected_host!r}: {exc}"
+            ) from exc
+        for entry in resolved:
+            sockaddr = entry[4]
+            if isinstance(sockaddr, tuple) and sockaddr:
+                normalized = _normalize_host(sockaddr[0])
+                if normalized:
+                    resolved_addresses.add(normalized)
+    if not resolved_addresses:
+        raise RuntimeError(f"Database host could not be resolved: {expected_host!r}")
+    return resolved_addresses
+
+
+def evaluate_host_identity(
+    expected_host: str,
+    server_reported_host: Any,
+    connected_host: Any,
+    resolved_addresses: set[str] | None = None,
+) -> dict[str, Any]:
+    """Evaluate expected database host against server-reported and connection hosts.
+
+    A direct match requires the server-reported address to be one of the expected
+    host's resolved addresses. A pooler/proxy may report a loopback address from
+    inet_server_addr(); that is accepted only when the connection URL host exactly
+    matches the expected host. All other mismatches fail closed.
+    """
+    normalized_expected = _normalize_host(expected_host)
+    if not normalized_expected:
+        raise RuntimeError(f"Database host could not be resolved: {expected_host!r}")
+    if resolved_addresses is None:
+        addresses = _resolve_expected_host(normalized_expected)
+    else:
+        addresses = set()
+        for address in resolved_addresses:
+            normalized = _normalize_host(address)
+            if normalized:
+                addresses.add(normalized)
+    if not addresses:
+        raise RuntimeError(f"Database host could not be resolved: {expected_host!r}")
+
+    normalized_server = _normalize_host(server_reported_host)
+    normalized_connected = _normalize_host(connected_host)
+    result = {
+        "host_match": False,
+        "host_match_method": "none",
+        "expected_host": normalized_expected,
+        "connected_host": normalized_connected,
+        "server_reported_host": normalized_server,
+        "resolved_expected_host": sorted(addresses),
+        "warning": None,
+    }
+    if normalized_server and normalized_server in addresses:
+        result["host_match"] = True
+        result["host_match_method"] = "resolved_address"
+        return result
+    if _is_loopback_host(normalized_server) and normalized_connected == normalized_expected:
+        result["host_match"] = True
+        result["host_match_method"] = "pooler_proxy_connection_host"
+        result["warning"] = (
+            "Server-reported address is loopback; accepted via connection host "
+            "exact match (pooler/proxy fallback)."
+        )
+    return result
+
+
 def verify_database_identity(conn: Connection) -> dict[str, Any]:
     """Verify production database identity using trusted metadata.
 
@@ -360,7 +462,10 @@ def verify_database_identity(conn: Connection) -> dict[str, Any]:
 
             # Check the host/endpoint
             host_result = conn.execute(text("SELECT inet_server_addr()")).scalar()
+            connected_host = getattr(getattr(conn.engine, "url", None), "host", None)
             db_identity["details"]["host"] = str(host_result) if host_result else "unknown"
+            db_identity["details"]["server_reported_host"] = str(host_result) if host_result else "unknown"
+            db_identity["details"]["connected_host"] = str(connected_host) if connected_host else "unknown"
 
             # Require explicit environment variable for production DB identity
             expected_db_id = os.environ.get("SCHOLARZONE_EXPECTED_DB_IDENTIFIER")
@@ -385,32 +490,21 @@ def verify_database_identity(conn: Connection) -> dict[str, Any]:
                 # single DNS A record. Neon and other managed PostgreSQL endpoints
                 # can expose multiple addresses or route through proxies, so the
                 # server-reported address only has to match one resolved address.
-                resolved_addresses = set()
-                if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", expected_host):
-                    resolved_addresses.add(expected_host)
-                elif ":" in expected_host and re.fullmatch(r"[0-9A-Fa-f:]+", expected_host):
-                    resolved_addresses.add(expected_host)
-                else:
-                    try:
-                        resolved = socket.getaddrinfo(expected_host, None)
-                    except (socket.gaierror, OSError) as exc:
-                        raise RuntimeError(
-                            f"Database host could not be resolved: {expected_host!r}: {exc}"
-                        ) from exc
-                    for entry in resolved:
-                        sockaddr = entry[4]
-                        if isinstance(sockaddr, tuple) and sockaddr:
-                            resolved_addresses.add(str(sockaddr[0]))
-                if not resolved_addresses:
-                    raise RuntimeError(f"Database host could not be resolved: {expected_host!r}")
-                if str(host_result) in resolved_addresses:
+                host_identity = evaluate_host_identity(expected_host, host_result, connected_host)
+                db_identity["details"]["resolved_expected_host"] = host_identity["resolved_expected_host"]
+                db_identity["details"]["host_match_method"] = host_identity["host_match_method"]
+                if host_identity["host_match"]:
                     db_identity["details"]["host_match"] = True
-                    db_identity["details"]["resolved_expected_host"] = sorted(resolved_addresses)
+                    if host_identity.get("warning"):
+                        db_identity["details"]["warning"] = (
+                            db_identity["details"].get("warning", "") + " " + host_identity["warning"]
+                        ).strip()
                 else:
                     db_identity["details"]["host_match"] = False
                     raise RuntimeError(
-                        f"Database host mismatch. Expected '{expected_host}' (resolved to {sorted(resolved_addresses)}), "
-                        f"got '{host_result}'. Set SCHOLARZONE_EXPECTED_DB_HOST to the expected database host or IP."
+                        f"Database host mismatch. Expected '{expected_host}' (resolved to {host_identity['resolved_expected_host']}), "
+                        f"got server-reported '{host_result}' with connection host '{db_identity['details']['connected_host']}'. "
+                        f"Set SCHOLARZONE_EXPECTED_DB_HOST to the expected database host or IP."
                     )
             else:
                 db_identity["details"]["warning"] = (db_identity["details"].get("warning", "") +

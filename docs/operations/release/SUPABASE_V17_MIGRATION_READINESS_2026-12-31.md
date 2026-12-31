@@ -16,6 +16,7 @@
 3. **Free plan has no native backup/PITR.** Manual encrypted backup and an **acceptable RPO** must be confirmed by the owner before cutover; the Free plan provides no native automatic backup or PITR.
 4. **GitHub backup artifact expires 2027-03-31.** GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`; a **second authorized secure storage copy is required before expiry**. **No external copy has been made** because destination, custodian, access list, retention, and restore-test arrangements are not approved; see [`LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md`](LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md).
 5. **Production schema migration not approved.** The isolated PG17.8 rehearsal **PASSED** but Production apply is **NOT APPROVED / NOT APPLIED**; Production drift, roles, and extensions are unverified.
+6. **No proven GitHub secret path to live Production.** Repository-level `SCHOLARZONE_DATABASE_URL` targets the historical Neon project; `production` has no environment secrets and falls back to it; `production-readonly` has only an unverified URL and no expected-identity secrets. The previous dry-run failures connected and `127.0.0.1` came from server-reported `inet_server_addr()` on a pooler connection, not from a confirmed URL hostname. See [`PRODUCTION_CONNECTION_SECRET_MAPPING_2026-12-31.md`](../production/PRODUCTION_CONNECTION_SECRET_MAPPING_2026-12-31.md).
 
 ## Validation outcome snapshot
 
@@ -30,7 +31,7 @@
 | Security SQL review | **REVIEWED / NOT APPLIED** |
 | Supabase Free-plan capacity | **ASSESSED** — sized for data, not approved for backup/PITR |
 | Application readiness | **PARTIAL** — target smoke/latency unverified |
-| Current Production provider | **UNVERIFIED** (unrelated to the legacy source backup validation) |
+| Current Production provider | **UNVERIFIED** (unrelated to the legacy source backup validation); no proven GitHub secret path to live Production |
 
 ## Phase status summary
 
