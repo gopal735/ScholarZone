@@ -94,3 +94,10 @@ backend/app/build_revision.txt
 
 # Local Netlify folder
 .netlify
+
+# Legacy database backup artifacts must stay outside the repository
+legacy-free-db-*.dump
+legacy-free-db-*.dump.enc
+legacy-free-db-*.dump.enc.sha256
+legacy-free-db-*.manifest.json
+.scholarzone/
