@@ -5,25 +5,38 @@
 - **Repo:** `C:\Users\GopaL\Desktop\Projects folder\ScholarZone-v17-final-release`
 - **Branch:** `release/v17-final-production-readiness`
 - **Release PR:** #133 — `release/v17-final-production-readiness` -> `master` — **OPEN / DRAFT / not merged**
-- **Scope:** review, documentation, tests, and commit of the Supabase migration-preparation work only. No database connection, SQL execution, backup/restore, secret change, environment change, deployment, or merge was performed.
+- **Scope:** review, documentation, tests, and commit of the Supabase migration-preparation work, plus local validation of the encrypted legacy backup and restore rehearsals on temporary local PostgreSQL instances. No Production/Vercel/Supabase data or configuration, SQL execution against any target, secret change, environment change, deployment, or merge was performed.
+
+## Validation outcome snapshot
+
+| Area | Status |
+|---|---|
+| Backup integrity | **VALIDATED** |
+| 339 vs 333 reconciliation | **EXPLAINED** (339 − 6 excluded = 333) |
+| PG17 restore compatibility | **PASSED** |
+| Supabase target schema parity | **BLOCKED** — no authorized target credentials |
+| Security SQL review | **REVIEWED / NOT APPLIED** |
+| Supabase Free-plan capacity | **ASSESSED** — sized for data, not approved for backup/PITR |
+| Application readiness | **PARTIAL** — target smoke/latency unverified |
+| Current Production provider | **UNVERIFIED** (unrelated to the legacy source backup validation) |
 
 ## Phase status summary
 
 | Phase | Area | Status |
 |---|---|---|
-| 1 | Target schema parity | **NOT RUN / UNVERIFIED** |
-| 2 | Security / RLS | **SQL PREPARED, NOT APPLIED** |
-| 3 | Application compatibility | **CODE PREPARED AND UNIT-TESTED** |
-| 4 | Source export | **TOOLING READY, NOT EXECUTED** |
+| 1 | Target schema parity | **BLOCKED / NOT RUN / UNVERIFIED** |
+| 2 | Security / RLS | **REVIEWED / NOT APPLIED** |
+| 3 | Application compatibility | **PARTIAL** |
+| 4 | Source export | **BACKUP VALIDATED** |
 | 5 | Data migration | **NOT RUN** |
 | 6 | Vercel Preview | **NOT PREPARED** |
-| 7 | Backup / recovery | **DOCUMENTED, NOT EXECUTED** |
+| 7 | Backup / recovery | **CAPACITY ASSESSED** |
 
 ## Phase 1 — Target schema parity
 
-**Status: NOT RUN / UNVERIFIED.**
+**Status: BLOCKED / NOT RUN / UNVERIFIED.**
 
-- No source or target database credentials were available; no database connection was attempted and no live catalog was captured.
+- No authorized source or target database credentials were available; no database connection was attempted and no live catalog was captured. **Parity is not claimed.**
 - Owner-provided target facts (not re-queried): **31 public application tables**, **0 rows per table**, **3 migration-history records** in `supabase_migrations.schema_migrations`.
 - Release objects that must exist on the target are listed in the schema parity report (required `scholarships` columns, six feature tables, `professor_profiles.entity_type`, D-012 saved-shortlist contract, and `uq_scholarships_legacy_id`).
 - **No SQL was applied.**
@@ -32,40 +45,47 @@
 
 ## Phase 2 — Security / RLS
 
-**Status: reviewed target-only hardening SQL prepared but NOT applied.**
+**Status: REVIEWED / NOT APPLIED.**
 
-- Prepared `backend/scripts/supabase/20261231_supabase_security_hardening.sql` and read-only `backend/scripts/supabase/verify_supabase_security.sql`.
+- Prepared `backend/scripts/supabase/20261231_supabase_security_hardening.sql` and read-only `backend/scripts/supabase/verify_supabase_security.sql`; the hardening SQL was reviewed **statically**.
+- Static review covered the **31-table preflight**, role separation, default-deny/privilege revokes, per-table runtime-only policies, **no `auth.uid()`** dependency, and Data API defaults.
 - **Roles were not created** (`scholarzone_v17_runtime`, `scholarzone_v17_ro` are design-only).
 - **RLS was not enabled** on any table; no grants, revokes, or default privileges were changed.
-- **PostgREST/Data API exposure and live grants remain pending** a live read-only audit.
+- **Target security remains pending a live catalog review**; PostgREST/Data API exposure and live grants remain unverified.
 - Plan: [`docs/operations/production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md`](../production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md).
 
 ## Phase 3 — Application compatibility
 
-**Status: code prepared and unit-tested; no frontend database changes.**
+**Status: PARTIAL — code prepared and unit-tested; target smoke and latency unverified.**
 
 - Production configuration, startup messaging, and schema-upgrade documentation now use generic PostgreSQL wording (no implicit Neon assumption).
 - SSL `verify-full` policy and root-certificate handling are preserved.
 - A port-6543 Supabase shared transaction pooler URL uses `NullPool` and `prepare_threshold=None` (no prepared statements).
 - Ordinary PostgreSQL keeps small pool defaults: `pool_size=2`, `max_overflow=1`, `pool_recycle=300`; optional positive-integer env overrides are validated fail-closed.
-- No frontend database code was changed.
-- **Latency is unverified**; no load or latency testing against Supabase was performed.
+- Tests previously passed.
+- No frontend database code or database secrets were added.
+- Supabase target connectivity/latency and end-to-end smoke for auth, saved items, applications, Mentor, and Supervisor are **not verified** due to the absence of target credentials. No load or latency testing against Supabase was performed.
 
 ## Phase 4 — Source export
 
-**Status: PowerShell tooling and runbook ready; NOT EXECUTED.**
+**Status: BACKUP VALIDATED.**
 
-- Tool: `scripts/supabase/Invoke-ScholarZoneV17SupabaseMigration.ps1`.
-- Runbook: [`docs/operations/production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md`](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md).
-- Source access is absent; **no backup or export exists**, and no target backup was taken.
-- Tooling validates encrypted custom-format `pg_dump`, pinned GPG fingerprint, checksums, and manifests, and refuses output inside the repository.
+- An encrypted local legacy backup exists outside the repository; integrity and restores were validated. Details: [`LEGACY_BACKUP_VALIDATION_2026-12-31.md`](LEGACY_BACKUP_VALIDATION_2026-12-31.md).
+- Encrypted file: **1,850,943 bytes**, ciphertext SHA-256 `f6749f07d99c6a94595c090c6cde8da4fb11e24393b62b8f1f6017ec88840c98`; plaintext **1,850,514 bytes**, SHA-256 `7683cc365da1c0a9585f7d55710e29034b8120fc6559e26b8123ef7aee1dd20b`; manifest format `scholarzone-backup-v1`; private key local, **119 bytes**, ACL restricted; artifact expiration not specified in the manifest. The local encrypted copy and key are outside the repo.
+- Tooling: `pg_dump` 18.7; `pg_restore` 18.7 and 17.8; portable PG17.8 server installed temporarily; no Docker.
+- **PG18 restore:** exit 0 — 31 tables, 5,127 rows, 339 scholarships, 149 indexes, 17 sequences, 2 functions, 3 triggers, `plpgsql`; 31 PK / 27 FK / 24 unique / 2 check; DB size 21,534,399 bytes (~21 MB).
+- **PG17 restore rehearsal:** exit 0, zero unsupported SQL/warnings/errors — 31 tables, 5,127 rows, 339 scholarships, 149 indexes, 17 sequences, 2 functions, 3 triggers; PG17 DB size 21,132,979 bytes (~20 MB); no collation/type/extension issues; no target upgrade performed.
+- **339 vs 333 reconciliation:** total 339; public-visible 333; archived 6; quarantined 1; closed 0; country-policy-excluded 0; excluded union 6 (5 archived-only + 1 archived+quarantined); **339 − 6 = 333**. Public statuses: 268 open, 54 upcoming, 9 closing-soon, 2 active/other. Public ID-list MD5 `adc5e54877bb982c3834c402f27298dd`.
+- **Live API:** `/api/scholarships/stats` HTTP 200, total 333. The list and detail endpoints tested returned HTTP 500 across parameter variants, so live public IDs could not be compared; a stale sitemap (316 intersection) is not authoritative and is not a pass. This is an application issue to investigate separately.
+- The PowerShell tool `scripts/supabase/Invoke-ScholarZoneV17SupabaseMigration.ps1` and runbook remain available for target-side work: [`docs/operations/production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md`](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md).
+- No target backup was taken.
 
 ## Phase 5 — Data migration
 
 **Status: NOT RUN.**
 
 - No data migration was executed.
-- No source/target row counts or data parity were produced.
+- No source/target row counts or data parity were produced for the Supabase target.
 - No target backup was taken before any write (there was no write).
 
 ## Phase 6 — Vercel Preview
@@ -78,27 +98,31 @@
 
 ## Phase 7 — Backup / recovery
 
-**Status: documented and tooling prepared; NOT EXECUTED.**
+**Status: CAPACITY ASSESSED — legacy backup validated; Free plan not approved for backup/PITR.**
 
+- Legacy encrypted backup integrity and PG18/PG17 restores are **VALIDATED** (see Phase 4 and [`LEGACY_BACKUP_VALIDATION_2026-12-31.md`](LEGACY_BACKUP_VALIDATION_2026-12-31.md)).
 - The Supabase organization is on the **Free** plan; **no native automatic backup or PITR is claimed or available**.
-- Encrypted manual backup/restore/checksum tooling is prepared in the migration script but was not executed against any database.
-- RPO/RTO are documented in the runbook: RPO is the age of the last owner-retained encrypted backup (effectively unbounded until one exists); RTO is the manual restore time and is not guaranteed by any provider feature.
+- **Free-plan capacity:** restored source DB ~21 MB vs Supabase Free 500 MB database limit (~4% used, large size headroom); Free includes 5 GB egress and pauses after one week of inactivity; no native automatic backups/PITR. Egress/traffic behavior was not measured and no paid plan/PITR was added. Free is technically sized for current data but **not approved** for the backup/PITR requirements.
+- RPO/RTO are documented in the runbook: RPO is the age of the last owner-retained encrypted backup; RTO is the manual restore time and is not guaranteed by any provider feature.
 - Backup/PITR evaluation: [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md).
 
 ## Validation evidence
 
+- **Backup validation:** encrypted local backup exists (1,850,943 bytes; ciphertext SHA-256 `f6749f07d99c6a94595c090c6cde8da4fb11e24393b62b8f1f6017ec88840c98`); plaintext 1,850,514 bytes (SHA-256 `7683cc365da1c0a9585f7d55710e29034b8120fc6559e26b8123ef7aee1dd20b`); manifest `scholarzone-backup-v1`; local private key 119 bytes, ACL restricted; artifact expiration not specified; encrypted copy and key outside the repo.
+- **Restores:** PG18 exit 0 (31 tables, 5,127 rows, 339 scholarships, 149 indexes, 17 sequences, 2 functions, 3 triggers, `plpgsql`; 31 PK / 27 FK / 24 unique / 2 check; 21,534,399 bytes); PG17 exit 0 with zero unsupported SQL/warnings/errors (same object/row counts; 21,132,979 bytes; no collation/type/extension issues; no target upgrade).
+- **Reconciliation:** 339 total → 333 public-visible; excluded union 6 (5 archived-only + 1 archived+quarantined); public statuses 268 open / 54 upcoming / 9 closing-soon / 2 active/other; public ID-list MD5 `adc5e54877bb982c3834c402f27298dd`.
+- **Live API:** `/api/scholarships/stats` HTTP 200, total 333; list and detail endpoints returned HTTP 500 across parameter variants, so live public IDs could not be compared; stale sitemap (316 intersection) is not authoritative and not a pass — application issue to investigate separately.
 - Focused compatibility/parity/preflight/driver tests:
   `test_database_engine_policy.py`, `test_supabase_schema_parity.py`, `test_purge_preflight.py`, `test_provider_matrix.py`, `test_production_seeding.py`, `test_efficiency_safety.py`, `test_database_driver.py` — **204 passed, 3 skipped** (live-database tests skipped because `TEST_DATABASE_URL` was not set).
 - Mentor and Supervisor suites — **535 passed, 2 skipped, 46 warnings** (browser driver and `psql` not available).
 - Full backend pytest suite — **NOT COMPLETED** in this session; stopped after ~76% due to runtime limits. The partial run included environment-dependent errors/failures and produced no final summary, so it is not presented as verification; the focused suites above are the validation evidence.
-- Static SQL validation (from the security plan): both SQL files parsed with `pglast`; no live PostgreSQL execution.
-- PowerShell tool validation: parser check and local `Plan`/error-path runs only; no database connection.
+- Static SQL validation (from the security plan): both SQL files parsed with `pglast`; no live PostgreSQL target execution.
 
 ## Explicit no-production-change confirmation
 
-- No database connection was opened (source, target, or Production).
-- No SQL was executed; no schema, role, grant, RLS, or data change was applied.
-- No backup script was run against any database; no backup, export, or restore artifact exists.
+- No database connection was opened to the Supabase target or Production. Local restore rehearsals used temporary local PostgreSQL 18 and portable PostgreSQL 17.8 instances only.
+- **No SQL was applied** to the Supabase target or Production; no schema, role, grant, RLS, or target data change was applied.
+- No Production, Vercel, or Supabase data or configuration was changed.
 - No environment secrets or deployment settings were changed.
 - No Vercel deployment was promoted or created; no Production variable was modified.
 - No migration, merge, or release promotion was performed.

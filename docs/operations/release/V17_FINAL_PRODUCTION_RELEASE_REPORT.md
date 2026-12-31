@@ -10,10 +10,11 @@
 - **PR state:** **OPEN / DRAFT**, not merged
 - **Current code work:** provider-aware Gate 2/3/4 refactor `04da21f6`; schema verification workflow `a969c47c`; implicit-Neon cleanup and GitHub environment cleanup `530072d`
 - **`origin/master` merge-base / live Production revision:** `1217adfd66cf57b74a94edee8990cf155cf526b1`
-- **Documentation commit:** this report update, the new Supabase backup/PITR evaluation, the RLS investigation, and the refreshed `PR_BODY.md` are documentation-only and do not change code, workflows, cloud configuration, secrets, database state, or PR readiness.
-- **Supabase migration preparation:** reviewed migration-preparation tooling, SQL, tests, and documentation are recorded in [`SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md). Preparation only — no database connection, SQL execution, backup, secret change, deployment, or migration occurred.
+- **Documentation commit:** this report update, the new legacy backup validation record, the Supabase backup/PITR evaluation, the RLS investigation, and the refreshed `PR_BODY.md` are documentation-only and do not change code, workflows, cloud configuration, secrets, database state, or PR readiness.
+- **Supabase migration preparation:** reviewed migration-preparation tooling, SQL, tests, and documentation are recorded in [`SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md). Preparation only — no target or Production database connection, SQL execution, secret change, deployment, or migration occurred.
+- **Legacy backup validation:** the encrypted legacy backup was validated locally with PG18 and PG17 restore rehearsals, and the 339 vs 333 scholarship reconciliation was explained; this is unrelated to the still-UNVERIFIED current Production provider. Record: [`LEGACY_BACKUP_VALIDATION_2026-12-31.md`](LEGACY_BACKUP_VALIDATION_2026-12-31.md).
 
-This report records the current state of the V17 release line. The engineering work is committed, but the release remains blocked: the actual Production database provider/connection is unverified, the candidate Supabase project is rejected, the production dry-run and D-012 preflight have not succeeded, Gate 4 backup/restore evidence does not exist, no migration was applied, and no release promotion or post-deploy smoke verification occurred. The Supabase migration preparation described in §7 is reviewed and committed, but every migration phase remains unexecuted or unverified.
+This report records the current state of the V17 release line. The engineering work is committed, but the release remains blocked: the actual Production database provider/connection is unverified, the candidate Supabase project is rejected, the production dry-run and D-012 preflight have not succeeded, Gate 4 backup/restore evidence for the confirmed Production provider does not exist, no migration was applied, and no release promotion or post-deploy smoke verification occurred. The Supabase migration preparation described in §7 is reviewed and committed: the legacy encrypted source backup is validated and PG18/PG17 restore rehearsals passed, but Supabase target schema parity is blocked, the reviewed security SQL is not applied, and data migration, Preview preparation, and release promotion remain unexecuted.
 
 ## 1. Production verification evidence
 
@@ -69,9 +70,17 @@ Full investigation: [`docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGA
 
 Supabase backup/PITR for the candidate is unverified because its plan and features are unknown. The candidate is also rejected as the Production runtime database. Gate 4 remains blocked until the confirmed Production provider has an isolated restore target, encrypted `pg_dump` with a pinned GPG fingerprint, durable storage with independent checksum verification, restore validation, and authoritative provider-native PITR/backup evidence.
 
-The Supabase organization reports as **Free** plan: no native automatic backup or PITR is claimed. Encrypted manual backup/restore/checksum tooling is prepared but has not been executed against any database.
+The Supabase organization reports as **Free** plan: no native automatic backup or PITR is claimed. The legacy encrypted source backup is **VALIDATED** (local encrypted file 1,850,943 bytes; plaintext 1,850,514 bytes; ciphertext SHA-256 `f6749f07d99c6a94595c090c6cde8da4fb11e24393b62b8f1f6017ec88840c98`; plaintext SHA-256 `7683cc365da1c0a9585f7d55710e29034b8120fc6559e26b8123ef7aee1dd20b`; manifest `scholarzone-backup-v1`; local private key 119 bytes with restricted ACL; artifact expiration not specified; encrypted copy and key outside the repo).
 
-Full evaluation: [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md). Tooling and RPO/RTO: [`docs/operations/production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md`](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md).
+- **PG18 restore:** exit 0 — 31 tables, 5,127 rows, 339 scholarships, 149 indexes, 17 sequences, 2 functions, 3 triggers, `plpgsql`; 31 PK / 27 FK / 24 unique / 2 check; 21,534,399 bytes (~21 MB). `pg_dump` 18.7; `pg_restore` 18.7 and 17.8; no Docker.
+- **PG17 restore rehearsal:** exit 0 with zero unsupported SQL/warnings/errors — same object/row counts; 21,132,979 bytes (~20 MB); no collation/type/extension issues; portable PG17.8 server used temporarily; no target upgrade performed.
+- **Reconciliation:** 339 total → 333 public-visible; excluded union 6 (5 archived-only + 1 archived+quarantined); public statuses 268 open / 54 upcoming / 9 closing-soon / 2 active/other; public ID-list MD5 `adc5e54877bb982c3834c402f27298dd`.
+- **Live API:** `/api/scholarships/stats` HTTP 200 total 333; list and detail endpoints tested returned HTTP 500 across parameter variants, so live public IDs could not be compared; a stale sitemap (316 intersection) is not authoritative and not a pass — application issue to investigate separately.
+- **Free-plan capacity:** restored source DB ~21 MB vs Supabase Free 500 MB limit (~4% used, large size headroom); Free includes 5 GB egress and pauses after one week of inactivity; no native automatic backups/PITR; egress/traffic behavior not measured; no paid plan/PITR added. Free is technically sized for current data but **not approved** for the backup/PITR requirements.
+- **Target parity and security:** Supabase target schema parity is **BLOCKED** (not run/unverified; no authorized target credentials; prepared tool exists, parity not claimed). Prepared target-only hardening SQL was reviewed statically but is **NOT APPLIED** (no roles created, no RLS changes; 31-table preflight, role separation, default-deny/privilege revokes, per-table runtime-only policies, no `auth.uid()`, Data API defaults); target security pending live catalog review.
+- **Application readiness:** generic PostgreSQL + SQLAlchemy/psycopg, SSL `verify-full`, port 6543 `NullPool` + `prepare_threshold=None`, small pool limits; tests previously passed; target connectivity/latency and end-to-end auth/saved/applications/Mentor/Supervisor smoke unverified due to no target credentials; no frontend DB secrets added.
+
+Full validation record: [`LEGACY_BACKUP_VALIDATION_2026-12-31.md`](LEGACY_BACKUP_VALIDATION_2026-12-31.md). Full evaluation: [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md). Tooling and RPO/RTO: [`docs/operations/production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md`](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md).
 
 ## 7. Supabase migration preparation
 
@@ -79,22 +88,27 @@ Reviewed preparation work is committed on the release branch. It is not a migrat
 
 | Phase | Status | Evidence |
 |---|---|---|
-| 1. Schema parity | **NOT RUN / UNVERIFIED** — no source/target credentials; owner-provided target: 31 tables, 0 rows, 3 migration records; no SQL applied | [Schema parity report](../production/SUPABASE_SCHEMA_PARITY_2026-12-31.md) |
-| 2. Security / RLS | SQL prepared, **NOT APPLIED** — roles not created, RLS not enabled, PostgREST/grants audit pending | [Security migration plan](../production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md) |
-| 3. App compatibility | Generic PostgreSQL wording; SSL `verify-full` preserved; port-6543 pooler uses `NullPool` + `prepare_threshold=None`; ordinary PG pool defaults 2/1/recycle 300; no frontend DB changes; latency unverified | `backend/app/database.py`, `backend/app/core/config.py`, `backend/start.sh` |
-| 4. Source export | PowerShell tooling and runbook ready; **NOT EXECUTED** — source access absent, no backup/export exists | [Migration runbook](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md) |
-| 5. Data migration | **NOT RUN** — no counts/parity, no target backup taken | Readiness doc |
+| 1. Schema parity | **BLOCKED / NOT RUN / UNVERIFIED** — no authorized target credentials; prepared tool exists; parity not claimed; no SQL applied | [Schema parity report](../production/SUPABASE_SCHEMA_PARITY_2026-12-31.md) |
+| 2. Security / RLS | **REVIEWED / NOT APPLIED** — static review of 31-table preflight, role separation, default-deny/revokes, per-table runtime-only policies, no `auth.uid()`, Data API defaults; roles not created, RLS not enabled; target pending live catalog review | [Security migration plan](../production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md) |
+| 3. App compatibility | **PARTIAL** — generic PostgreSQL + SQLAlchemy/psycopg, SSL `verify-full`, port-6543 `NullPool` + `prepare_threshold=None`, small pool limits; tests previously passed; target connectivity/latency and end-to-end auth/saved/applications/Mentor/Supervisor smoke unverified; no frontend DB secrets | `backend/app/database.py`, `backend/app/core/config.py`, `backend/start.sh` |
+| 4. Source export | **BACKUP VALIDATED** — encrypted legacy backup integrity verified; PG18 and PG17 restores passed; 339 vs 333 reconciliation explained | [Legacy backup validation](LEGACY_BACKUP_VALIDATION_2026-12-31.md) |
+| 5. Data migration | **NOT RUN** — no target counts/parity, no target backup taken | Readiness doc |
 | 6. Vercel Preview | **NOT PREPARED** — no Production variable changed, no deploy | Readiness doc |
-| 7. Backup / recovery | Free plan, no native backup/PITR; manual encrypted tooling prepared but not executed; RPO/RTO documented | [Backup/PITR evaluation](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md) |
+| 7. Backup / recovery | **CAPACITY ASSESSED** — Free plan ~21 MB vs 500 MB (~4% used), 5 GB egress, pauses after one week idle, no native backup/PITR; not approved for backup/PITR requirements; RPO/RTO documented | [Backup/PITR evaluation](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md) |
 
-Full readiness record, validation evidence, and no-production-change confirmation: [`SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md).
+Full readiness record, validation evidence, and no-production-change confirmation: [`SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md). Legacy backup validation record: [`LEGACY_BACKUP_VALIDATION_2026-12-31.md`](LEGACY_BACKUP_VALIDATION_2026-12-31.md).
 
 ## 8. Remaining blockers
 
 1. Prove the actual Production database host/provider through owner-authorized verification.
 2. Replace the invalid `127.0.0.1` database URL only after that verification.
 3. Confirm the actual provider's plan, backup, and PITR capabilities.
-4. Provide encrypted backup and isolated restore evidence.
+4. Provide encrypted backup and isolated restore evidence for the confirmed Production provider.
+5. Authorize Supabase target credentials and run the prepared schema-parity tool; parity remains BLOCKED/unverified.
+6. Perform the live read-only target catalog review; the prepared security SQL is reviewed but NOT APPLIED.
+7. Measure target egress/traffic and connectivity/latency, and run the auth/saved/applications/Mentor/Supervisor end-to-end smoke on the target.
+8. Decide whether a paid plan with native backups/PITR is required for the Supabase target; Free is sized for current data but not approved for backup/PITR requirements.
+9. Investigate the live API list/detail HTTP 500 responses separately.
 
 After those items are satisfied, run the read-only Production dry-run and D-012 preflight, complete the remaining release gates, and only then proceed with release promotion and post-deploy verification.
 
@@ -104,7 +118,12 @@ After those items are satisfied, run the read-only Production dry-run and D-012 
 |---|---|
 | Actual Production provider and connection | **UNVERIFIED** |
 | Candidate Supabase project as Production DB | **REJECTED** (31 tables, 0 rows vs. 333 live scholarship rows) |
-| Gate 4 (production backup, restore, PITR) | **BLOCKED / NOT PASSED.** Provider-neutral `postgres` path returns `UNVERIFIED`; no encrypted backup, checksum verification, or isolated restore evidence exists. |
+| Legacy source backup validation (unrelated to current Production provider) | **VALIDATED.** Encrypted backup integrity verified; PG18 and PG17 restores passed; 339 vs 333 reconciled. See [Legacy backup validation](LEGACY_BACKUP_VALIDATION_2026-12-31.md). |
+| Gate 4 (production backup, restore, PITR) | **BLOCKED / NOT PASSED.** Provider-neutral `postgres` path returns `UNVERIFIED`; the legacy source backup is validated, but provider-native PITR/backup evidence and isolated restore for the confirmed current Production provider are absent. |
+| Supabase target schema parity | **BLOCKED** — not run/unverified; no authorized target credentials; parity not claimed. |
+| Supabase security SQL | **REVIEWED / NOT APPLIED** — no roles created, no RLS changes; target pending live catalog review. |
+| Supabase Free-plan capacity | **ASSESSED** — sized for current data (~21 MB of 500 MB); not approved for backup/PITR requirements. |
+| Live API list/detail endpoints | **HTTP 500** across parameter variants; live public IDs could not be compared; application issue to investigate separately. |
 | Production schema dry-run / D-012 production preflight | **NOT EXECUTED SUCCESSFULLY.** Failed at host validation with `127.0.0.1`; no plan or D-012 result produced. |
 | Migration apply | **NOT PERFORMED. No migration applied.** |
 | Production deployment promotion | **NOT PERFORMED.** No new Production release was promoted. |
@@ -113,8 +132,10 @@ After those items are satisfied, run the read-only Production dry-run and D-012 
 
 ## 10. Safety statement
 
-- No SQL was executed and no production actions were taken as part of the documentation and migration-preparation work.
-- No migration was applied; no backup script was run against any database.
-- The migration-preparation commit adds reviewed tooling, tests, SQL (not applied), and documentation only; no cloud configuration, secret, database, or deployment setting was changed.
-- No secret values are included in this report or in `PR_BODY.md`.
+- No SQL was applied to Production, Vercel, or Supabase as part of the documentation, migration-preparation, and backup-validation work.
+- Local backup validation used temporary local PostgreSQL 18 and portable PostgreSQL 17.8 instances only; restore rehearsals did not touch Production or the Supabase target.
+- No migration was applied; no target backup was taken.
+- No Production, Vercel, or Supabase data or configuration was changed.
+- The documentation commits add reviewed tooling, tests, SQL (not applied), and documentation only; no cloud configuration, secret, database, or deployment setting was changed.
+- No secret values or decrypted data are included in this report or in `PR_BODY.md`.
 - **PR #133 remains OPEN and DRAFT.**
