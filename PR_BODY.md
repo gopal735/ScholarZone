@@ -14,6 +14,7 @@
 - **Migration rehearsal approval package:** [`docs/operations/release/PRODUCTION_SCHEMA_MIGRATION_REHEARSAL_APPROVAL_2026-12-31.md`](docs/operations/release/PRODUCTION_SCHEMA_MIGRATION_REHEARSAL_APPROVAL_2026-12-31.md) — **REHEARSAL PASSED — PRODUCTION APPLY NOT APPROVED / NOT APPLIED**
 - **Legacy backup preservation plan:** [`docs/operations/release/LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md`](docs/operations/release/LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md) — second secure copy **NOT MADE**
 - **Production list/detail 500 diagnosis:** [`docs/operations/release/PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md`](docs/operations/release/PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md)
+- **Production secret isolation:** [`docs/operations/production/PRODUCTION_SECRET_ISOLATION_2026-12-31.md`](docs/operations/production/PRODUCTION_SECRET_ISOLATION_2026-12-31.md) — repository-level `SCHOLARZONE_DATABASE_URL` is rejected; new environment-scoped `PRODUCTION_MIGRATION_*` / `PRODUCTION_READONLY_*` secrets are required and guarded before DB work.
 
 ### Top blockers
 1. **API list/detail HTTP 500 — missing release schema columns.** `scholarships.legacy_id` and other release schema columns/indexes/feature tables are missing in Production; `select(Scholarship)` at `backend/app/repositories/scholarships.py:279` fails with SQLSTATE 42703. Deployment/schema mismatch, not an ORM bug. `stats` count 333 matches, but **ID-level parity is not proven** until list/detail work. No production change was made.

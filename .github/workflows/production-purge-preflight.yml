@@ -99,10 +99,10 @@ jobs:
       id-token: write
     # Enforce confirm_environment for production-connected gates
     env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
+      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -124,6 +124,9 @@ jobs:
         run: |
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
+
+      - name: Production DB mapping preflight
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Verify Production Identity
         id: identity
@@ -144,10 +147,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
+      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -169,6 +172,9 @@ jobs:
         run: |
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
+
+      - name: Production DB mapping preflight
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Verify Production Dependencies
         id: deps
@@ -302,10 +308,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
+      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -327,6 +333,9 @@ jobs:
         run: |
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
+
+      - name: Production DB mapping preflight
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Validate Target Classification
         id: classification
@@ -347,10 +356,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
+      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -372,6 +381,9 @@ jobs:
         run: |
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
+
+      - name: Production DB mapping preflight
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Validate Application Cycles
         id: cycle

@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Fail-closed preflight for explicit Production database mappings.
+
+This guard runs before any database connection is attempted. It refuses to
+proceed when required environment-scoped mapping variables are missing,
+disagree, resolve to a loopback address, or name the known historical Neon
+endpoint. Error messages identify the failing variable or condition only;
+secret values and full connection URLs are never printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import os
+import sys
+from typing import Mapping
+from urllib.parse import urlsplit
+
+HISTORICAL_NEON_HOST = "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech"
+ALLOWED_DATABASE_PROVIDERS = ("neon", "postgres")
+POSTGRES_SCHEMES = ("postgresql", "postgres")
+LOOPBACK_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+}
+
+
+class MappingError(RuntimeError):
+    """A required Production database mapping is missing or unsafe."""
+
+
+def _normalize_host(host: str) -> str:
+    return host.strip().strip("[]").rstrip(".").lower()
+
+
+def _is_loopback_host(host: str) -> bool:
+    normalized = _normalize_host(host)
+    if not normalized:
+        return False
+    if normalized in LOOPBACK_HOSTNAMES or normalized.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+def _require_value(environ: Mapping[str, str], variable: str) -> str:
+    value = (environ.get(variable) or "").strip()
+    if not value:
+        raise MappingError(f"{variable} is required and must be non-empty")
+    return value
+
+
+def _url_host(url_variable: str, url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        raise MappingError(f"{url_variable} is not a valid PostgreSQL URL") from None
+    if parsed.scheme.lower() not in POSTGRES_SCHEMES:
+        raise MappingError(
+            f"{url_variable} must use a PostgreSQL URL scheme (postgresql or postgres)"
+        )
+    if not parsed.hostname:
+        raise MappingError(f"{url_variable} must include a database host")
+    return parsed.hostname
+
+
+def _validate_url_and_host(
+    environ: Mapping[str, str],
+    *,
+    url_variable: str,
+    expected_host_variable: str,
+) -> None:
+    url = _require_value(environ, url_variable)
+    expected_host = _require_value(environ, expected_host_variable)
+    url_host = _url_host(url_variable, url)
+
+    if _is_loopback_host(url_host):
+        raise MappingError(
+            f"{url_variable} host must not be a loopback or unspecified address"
+        )
+    if _normalize_host(url_host) == HISTORICAL_NEON_HOST:
+        raise MappingError(
+            f"{url_variable} points to the known historical Neon host; "
+            "it cannot be used as a Production credential"
+        )
+    if _is_loopback_host(expected_host):
+        raise MappingError(
+            f"{expected_host_variable} must not be a loopback or unspecified address"
+        )
+    if _normalize_host(expected_host) == HISTORICAL_NEON_HOST:
+        raise MappingError(
+            f"{expected_host_variable} points to the known historical Neon host; "
+            "it cannot be used as a Production credential"
+        )
+    if _normalize_host(url_host) != _normalize_host(expected_host):
+        raise MappingError(
+            f"{expected_host_variable} does not match the host in {url_variable} "
+            "(case-insensitive, trailing-dot normalized)"
+        )
+
+
+def validate_mapping(kind: str, environ: Mapping[str, str] | None = None) -> None:
+    env = os.environ if environ is None else environ
+    if kind == "migration":
+        _require_value(env, "SCHOLARZONE_DATABASE_URL")
+        _require_value(env, "SCHOLARZONE_EXPECTED_DB_IDENTIFIER")
+        _require_value(env, "SCHOLARZONE_EXPECTED_DB_HOST")
+        _validate_url_and_host(
+            env,
+            url_variable="SCHOLARZONE_DATABASE_URL",
+            expected_host_variable="SCHOLARZONE_EXPECTED_DB_HOST",
+        )
+        return
+    if kind == "readonly":
+        _require_value(env, "SCHOLARZONE_DATABASE_URL_RO")
+        _require_value(env, "EXPECTED_DATABASE_NAME")
+        _require_value(env, "EXPECTED_DATABASE_HOST")
+        provider = _require_value(env, "DATABASE_PROVIDER").lower()
+        _validate_url_and_host(
+            env,
+            url_variable="SCHOLARZONE_DATABASE_URL_RO",
+            expected_host_variable="EXPECTED_DATABASE_HOST",
+        )
+        if provider not in ALLOWED_DATABASE_PROVIDERS:
+            allowed = ", ".join(ALLOWED_DATABASE_PROVIDERS)
+            raise MappingError(
+                f"DATABASE_PROVIDER must be set to one of the allowed providers: {allowed}"
+            )
+        return
+    raise MappingError("--kind must be one of: migration, readonly")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Require explicit environment-scoped Production database mapping."
+    )
+    parser.add_argument("--kind", required=True, choices=("migration", "readonly"))
+    args = parser.parse_args(argv)
+    try:
+        validate_mapping(args.kind)
+    except MappingError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(f"Production database mapping preflight passed ({args.kind}).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

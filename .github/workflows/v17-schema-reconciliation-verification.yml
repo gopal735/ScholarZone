@@ -88,11 +88,11 @@ jobs:
     permissions:
       contents: read
     env:
-      SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
+      SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
       SCHOLARZONE_ENVIRONMENT: production
-      SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.EXPECTED_DATABASE_NAME }}
-      SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
-      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
+      SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+      SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
     steps:
       - name: Checkout dispatched ref
         uses: actions/checkout@v4
@@ -109,6 +109,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
+
+      - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Run read-only schema reconciliation dry run
         working-directory: backend

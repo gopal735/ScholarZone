@@ -1,0 +1,315 @@
+"""Production database secret isolation and mapping preflight tests."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+MAPPING_GUARD = REPO / "backend" / "scripts" / "require_production_db_mapping.py"
+MIGRATION_WORKFLOW = REPO / ".github" / "workflows" / "student-dashboard-migration.yml"
+RECONCILIATION_WORKFLOW = (
+    REPO / ".github" / "workflows" / "v17-schema-reconciliation-verification.yml"
+)
+PURGE_WORKFLOW = REPO / ".github" / "workflows" / "production-purge-preflight.yml"
+HISTORICAL_BACKUP_WORKFLOW = (
+    REPO / ".github" / "workflows" / "legacy-free-db-encrypted-backup.yml"
+)
+
+HISTORICAL_NEON_HOST = "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech"
+VALID_HOST = "db.production.example.org"
+VALID_PASSWORD = "unit-test-secret-password-9f4c2a"
+
+MAPPING_VARIABLES = (
+    "SCHOLARZONE_DATABASE_URL",
+    "SCHOLARZONE_DATABASE_URL_RO",
+    "SCHOLARZONE_EXPECTED_DB_IDENTIFIER",
+    "SCHOLARZONE_EXPECTED_DB_HOST",
+    "EXPECTED_DATABASE_NAME",
+    "EXPECTED_DATABASE_HOST",
+    "DATABASE_PROVIDER",
+)
+
+
+def _base_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in MAPPING_VARIABLES:
+        env.pop(key, None)
+    return env
+
+
+def _migration_env(url: str | None, identifier: str = "prod-db-id", host: str = VALID_HOST):
+    env = _base_env()
+    if url is not None:
+        env["SCHOLARZONE_DATABASE_URL"] = url
+    if identifier is not None:
+        env["SCHOLARZONE_EXPECTED_DB_IDENTIFIER"] = identifier
+    if host is not None:
+        env["SCHOLARZONE_EXPECTED_DB_HOST"] = host
+    return env
+
+
+def _readonly_env(url: str | None, name: str = "scholarzone", host: str = VALID_HOST, provider: str = "postgres"):
+    env = _base_env()
+    if url is not None:
+        env["SCHOLARZONE_DATABASE_URL_RO"] = url
+    if name is not None:
+        env["EXPECTED_DATABASE_NAME"] = name
+    if host is not None:
+        env["EXPECTED_DATABASE_HOST"] = host
+    if provider is not None:
+        env["DATABASE_PROVIDER"] = provider
+    return env
+
+
+def _run_guard(kind: str, env: dict[str, str]):
+    return subprocess.run(
+        [sys.executable, str(MAPPING_GUARD), "--kind", kind],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _assert_no_secret_leak(result, *secrets: str):
+    combined = result.stdout + result.stderr
+    for secret in secrets:
+        assert secret not in combined, "guard output must never contain secret values or full URLs"
+
+
+def _yaml(path: Path):
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _environment_name(job) -> str | None:
+    environment = job.get("environment")
+    if isinstance(environment, dict):
+        return environment.get("name")
+    return environment
+
+
+def _step_index(steps, needle: str) -> int:
+    for index, step in enumerate(steps):
+        if isinstance(step, dict) and needle in str(step.get("run", "")):
+            return index
+    raise AssertionError(f"no step invokes {needle!r}")
+
+
+def _has_repository_level_database_secret(text: str) -> bool:
+    return re.search(r"secrets\.SCHOLARZONE_DATABASE_URL(?![A-Za-z0-9_])", text) is not None
+
+
+class TestMappingGuard:
+    @pytest.mark.parametrize(
+        "kind,env,missing_name",
+        [
+            ("migration", _migration_env(None), "SCHOLARZONE_DATABASE_URL"),
+            ("migration", _migration_env("postgresql://u:p@db.example.org/db", identifier=None), "SCHOLARZONE_EXPECTED_DB_IDENTIFIER"),
+            ("migration", _migration_env("postgresql://u:p@db.example.org/db", host=None), "SCHOLARZONE_EXPECTED_DB_HOST"),
+            ("readonly", _readonly_env(None), "SCHOLARZONE_DATABASE_URL_RO"),
+            ("readonly", _readonly_env("postgresql://u:p@db.example.org/db", name=None), "EXPECTED_DATABASE_NAME"),
+            ("readonly", _readonly_env("postgresql://u:p@db.example.org/db", host=None), "EXPECTED_DATABASE_HOST"),
+            ("readonly", _readonly_env("postgresql://u:p@db.example.org/db", provider=None), "DATABASE_PROVIDER"),
+        ],
+    )
+    def test_missing_mapping_is_rejected(self, kind, env, missing_name):
+        result = _run_guard(kind, env)
+        assert result.returncode != 0
+        assert missing_name in result.stderr
+        _assert_no_secret_leak(result, VALID_PASSWORD)
+
+    @pytest.mark.parametrize("kind", ["migration", "readonly"])
+    def test_historical_neon_host_is_rejected(self, kind):
+        url = f"postgresql://user:{VALID_PASSWORD}@{HISTORICAL_NEON_HOST}:5432/scholarzone?sslmode=require"
+        env = (
+            _migration_env(url, host=HISTORICAL_NEON_HOST)
+            if kind == "migration"
+            else _readonly_env(url, host=HISTORICAL_NEON_HOST)
+        )
+        result = _run_guard(kind, env)
+        assert result.returncode != 0
+        assert "historical Neon host" in result.stderr
+        _assert_no_secret_leak(result, VALID_PASSWORD, HISTORICAL_NEON_HOST, url)
+
+    @pytest.mark.parametrize(
+        "url,host",
+        [
+            (f"postgresql://u:{VALID_PASSWORD}@localhost:5432/db", "localhost"),
+            (f"postgresql://u:{VALID_PASSWORD}@127.0.0.1:5432/db", "127.0.0.1"),
+            (f"postgresql://u:{VALID_PASSWORD}@[::1]:5432/db", "::1"),
+        ],
+    )
+    @pytest.mark.parametrize("kind", ["migration", "readonly"])
+    def test_loopback_host_is_rejected(self, kind, url, host):
+        env = _migration_env(url, host=host) if kind == "migration" else _readonly_env(url, host=host)
+        result = _run_guard(kind, env)
+        assert result.returncode != 0
+        assert "loopback or unspecified address" in result.stderr
+        _assert_no_secret_leak(result, VALID_PASSWORD, url)
+
+    @pytest.mark.parametrize("kind", ["migration", "readonly"])
+    def test_url_and_expected_host_mismatch_is_rejected(self, kind):
+        url = f"postgresql://u:{VALID_PASSWORD}@{VALID_HOST}:5432/db"
+        env = (
+            _migration_env(url, host="other.production.example.org")
+            if kind == "migration"
+            else _readonly_env(url, host="other.production.example.org")
+        )
+        result = _run_guard(kind, env)
+        assert result.returncode != 0
+        assert "does not match" in result.stderr
+        _assert_no_secret_leak(result, VALID_PASSWORD, url)
+
+    @pytest.mark.parametrize("kind", ["migration", "readonly"])
+    def test_valid_non_historical_mapping_is_accepted(self, kind):
+        host_with_dot = "DB.Production.Example.Org."
+        url = f"postgresql://u:{VALID_PASSWORD}@{host_with_dot}:5432/scholarzone?sslmode=require"
+        env = (
+            _migration_env(url, host="db.production.example.org")
+            if kind == "migration"
+            else _readonly_env(url, host="db.production.example.org", provider="postgres")
+        )
+        result = _run_guard(kind, env)
+        assert result.returncode == 0, result.stderr
+        assert "passed" in result.stdout
+        _assert_no_secret_leak(result, VALID_PASSWORD, url)
+
+    @pytest.mark.parametrize("provider", ["", "sqlite", "mysql"])
+    def test_readonly_rejects_missing_or_unsupported_provider(self, provider):
+        url = f"postgresql://u:{VALID_PASSWORD}@{VALID_HOST}:5432/db"
+        result = _run_guard("readonly", _readonly_env(url, provider=provider))
+        assert result.returncode != 0
+        _assert_no_secret_leak(result, VALID_PASSWORD, url)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            f"mysql://u:{VALID_PASSWORD}@{VALID_HOST}:3306/db",
+            f"postgresql://u:{VALID_PASSWORD}@/db",
+        ],
+    )
+    def test_migration_rejects_invalid_postgres_url(self, url):
+        result = _run_guard("migration", _migration_env(url))
+        assert result.returncode != 0
+        _assert_no_secret_leak(result, VALID_PASSWORD, url)
+
+
+class TestWorkflowSecretIsolation:
+    def test_current_production_workflows_never_reference_repository_database_secret(self):
+        for workflow in (MIGRATION_WORKFLOW, RECONCILIATION_WORKFLOW, PURGE_WORKFLOW):
+            text = workflow.read_text(encoding="utf-8")
+            assert not _has_repository_level_database_secret(text), (
+                f"{workflow.name} must not reference repository-level secrets.SCHOLARZONE_DATABASE_URL"
+            )
+
+    def test_migration_workflow_uses_prefixed_secrets_only(self):
+        text = MIGRATION_WORKFLOW.read_text(encoding="utf-8")
+        for secret_name in (
+            "PRODUCTION_MIGRATION_DATABASE_URL",
+            "PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER",
+            "PRODUCTION_MIGRATION_EXPECTED_DB_HOST",
+        ):
+            assert f"secrets.{secret_name}" in text
+        assert "secrets.SCHOLARZONE_EXPECTED_DB_IDENTIFIER" not in text
+        assert "secrets.SCHOLARZONE_EXPECTED_DB_HOST" not in text
+
+    def test_reconciliation_workflow_uses_prefixed_readonly_secrets(self):
+        text = RECONCILIATION_WORKFLOW.read_text(encoding="utf-8")
+        for secret_name in (
+            "PRODUCTION_READONLY_DATABASE_URL",
+            "PRODUCTION_READONLY_EXPECTED_DB_NAME",
+            "PRODUCTION_READONLY_EXPECTED_DB_HOST",
+            "PRODUCTION_READONLY_DATABASE_PROVIDER",
+        ):
+            assert f"secrets.{secret_name}" in text
+        for old_secret in (
+            "secrets.SCHOLARZONE_DATABASE_URL_RO",
+            "secrets.EXPECTED_DATABASE_NAME",
+            "secrets.EXPECTED_DATABASE_HOST",
+            "secrets.DATABASE_PROVIDER",
+        ):
+            assert old_secret not in text
+
+    def test_purge_gates_2_3_5_6_use_prefixed_readonly_secrets(self):
+        data = _yaml(PURGE_WORKFLOW)
+        expected = {
+            "SCHOLARZONE_DATABASE_URL_RO": "${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}",
+            "EXPECTED_DATABASE_NAME": "${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}",
+            "EXPECTED_DATABASE_HOST": "${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}",
+            "DATABASE_PROVIDER": "${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}",
+        }
+        for job_id in ("gate2-identity", "gate3-dependencies", "gate5-classification", "gate6-cycle-validation"):
+            env = data["jobs"][job_id].get("env", {})
+            for key, value in expected.items():
+                assert env.get(key) == value, f"{job_id} must map {key} from environment-scoped secret"
+
+    def test_purge_gate4_backup_mapping_unchanged(self):
+        data = _yaml(PURGE_WORKFLOW)
+        env = data["jobs"]["gate4-backup"].get("env", {})
+        assert env.get("SCHOLARZONE_DATABASE_URL_BACKUP") == "${{ secrets.SCHOLARZONE_DATABASE_URL_BACKUP }}"
+
+    def test_historical_backup_workflow_may_keep_repository_database_secret(self):
+        text = HISTORICAL_BACKUP_WORKFLOW.read_text(encoding="utf-8")
+        assert _has_repository_level_database_secret(text)
+
+
+class TestProtectedEnvironmentAndPreflightOrdering:
+    def test_migration_job_has_protected_environment_and_preflight_before_migrate(self):
+        job = _yaml(MIGRATION_WORKFLOW)["jobs"]["migrate"]
+        assert _environment_name(job) == "production"
+        steps = job["steps"]
+        names = [str(step.get("name", "")) for step in steps if isinstance(step, dict)]
+        install_idx = names.index("Install dependencies")
+        preflight_idx = _step_index(steps, "require_production_db_mapping.py --kind migration")
+        migrate_idx = _step_index(steps, "migrate_schema.py --dry-run")
+        assert install_idx < preflight_idx < migrate_idx
+        assert "if" not in steps[preflight_idx], "mapping preflight must run for both dry-run and apply"
+
+    def test_reconciliation_job_has_protected_environment_and_readonly_preflight(self):
+        workflow = _yaml(RECONCILIATION_WORKFLOW)
+        job = workflow["jobs"]["production-readonly-dry-run"]
+        assert _environment_name(job) == "production-readonly"
+        assert job.get("permissions", {}).get("contents") == "read"
+        steps = job["steps"]
+        names = [str(step.get("name", "")) for step in steps if isinstance(step, dict)]
+        install_idx = names.index("Install backend requirements")
+        preflight_idx = _step_index(steps, "require_production_db_mapping.py --kind readonly")
+        migrate_idx = _step_index(steps, "migrate_schema.py --dry-run")
+        assert install_idx < preflight_idx < migrate_idx
+
+    @pytest.mark.parametrize(
+        "job_id,gate_script",
+        [
+            ("gate2-identity", "gate2_identity.py"),
+            ("gate3-dependencies", "gate3_dependencies.py"),
+            ("gate5-classification", "gate5_classification.py"),
+            ("gate6-cycle-validation", "gate6_cycle_validation.py"),
+        ],
+    )
+    def test_purge_gate_has_protected_environment_and_preflight_before_gate(self, job_id, gate_script):
+        job = _yaml(PURGE_WORKFLOW)["jobs"][job_id]
+        assert _environment_name(job) == "production-readonly"
+        steps = job["steps"]
+        names = [str(step.get("name", "")) for step in steps if isinstance(step, dict)]
+        assert "Verify confirm_environment" in names
+        install_idx = names.index("Install dependencies")
+        preflight_idx = _step_index(steps, "require_production_db_mapping.py --kind readonly")
+        gate_idx = _step_index(steps, gate_script)
+        assert install_idx < preflight_idx < gate_idx
+
+    def test_purge_gate4_and_gate7_do_not_run_readonly_mapping_preflight(self):
+        data = _yaml(PURGE_WORKFLOW)
+        for job_id in ("gate4-backup", "gate7-git-safety"):
+            combined = "\n".join(
+                str(step.get("run", ""))
+                for step in data["jobs"][job_id].get("steps", [])
+                if isinstance(step, dict)
+            )
+            assert "require_production_db_mapping.py" not in combined
