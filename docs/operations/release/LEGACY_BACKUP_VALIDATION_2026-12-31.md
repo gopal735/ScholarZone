@@ -19,8 +19,13 @@
 | Manifest format | `scholarzone-backup-v1` |
 | Private key | Local, **119 bytes**, ACL restricted |
 | Artifact expiration | **Not specified** in the manifest |
+| GitHub artifact ID | **18331469398** |
+| GitHub artifact size | **1,853,484 bytes** |
+| GitHub artifact created | **2026-12-31T13:09:03Z** |
+| GitHub artifact expires | **2027-03-31T13:08:20Z** |
 
 - The local encrypted copy and the private key are stored **outside the repository**; no key material or decrypted data is recorded in this document.
+- The GitHub Actions artifact (`18331469398`) is time-limited: it **expires 2027-03-31T13:08:20Z**. A **second authorized secure storage copy is required before expiry** to preserve backup durability. Until then, the local encrypted copy and private key remain the primary retained copy.
 
 ## 2. Tooling used
 

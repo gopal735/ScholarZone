@@ -7,6 +7,13 @@
 - **Release PR:** #133 — `release/v17-final-production-readiness` -> `master` — **OPEN / DRAFT / not merged**
 - **Scope:** review, documentation, tests, and commit of the Supabase migration-preparation work, plus local validation of the encrypted legacy backup and restore rehearsals on temporary local PostgreSQL instances. No Production/Vercel/Supabase data or configuration, SQL execution against any target, secret change, environment change, deployment, or merge was performed.
 
+## Top readiness blockers
+
+1. **API list/detail HTTP 500 — missing release schema columns.** Production list/detail endpoints return HTTP 500 because `scholarships.legacy_id` (and other release schema columns/indexes/feature tables) do not exist; the ORM `select(Scholarship)` at `backend/app/repositories/scholarships.py:279` fails with SQLSTATE 42703. This is a deployment/schema mismatch, not an ORM bug. The `333` stats count matches, but **ID-level parity is not proven** until list/detail work. See [`PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md`](PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md).
+2. **Supabase target validation unverified.** Target schema parity, permissions, RLS, and application integration remain **unverified**; the PG17 restore rehearsal is a local compatibility rehearsal, **not** target validation. No authorized target credentials; no SQL applied; security SQL reviewed but not applied.
+3. **Free plan has no native backup/PITR.** Manual encrypted backup and an **acceptable RPO** must be confirmed by the owner before cutover; the Free plan provides no native automatic backup or PITR.
+4. **GitHub backup artifact expires 2027-03-31.** GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`; a **second authorized secure storage copy is required before expiry**.
+
 ## Validation outcome snapshot
 
 | Area | Status |
@@ -76,7 +83,7 @@
 - **PG18 restore:** exit 0 — 31 tables, 5,127 rows, 339 scholarships, 149 indexes, 17 sequences, 2 functions, 3 triggers, `plpgsql`; 31 PK / 27 FK / 24 unique / 2 check; DB size 21,534,399 bytes (~21 MB).
 - **PG17 restore rehearsal:** exit 0, zero unsupported SQL/warnings/errors — 31 tables, 5,127 rows, 339 scholarships, 149 indexes, 17 sequences, 2 functions, 3 triggers; PG17 DB size 21,132,979 bytes (~20 MB); no collation/type/extension issues; no target upgrade performed.
 - **339 vs 333 reconciliation:** total 339; public-visible 333; archived 6; quarantined 1; closed 0; country-policy-excluded 0; excluded union 6 (5 archived-only + 1 archived+quarantined); **339 − 6 = 333**. Public statuses: 268 open, 54 upcoming, 9 closing-soon, 2 active/other. Public ID-list MD5 `adc5e54877bb982c3834c402f27298dd`.
-- **Live API:** `/api/scholarships/stats` HTTP 200, total 333. The list and detail endpoints tested returned HTTP 500 across parameter variants, so live public IDs could not be compared; a stale sitemap (316 intersection) is not authoritative and is not a pass. This is an application issue to investigate separately.
+- **Live API:** `/api/scholarships/stats` HTTP 200, total 333. The list and detail endpoints tested returned HTTP 500 across parameter variants; root cause is the missing production `scholarships.legacy_id` release column (deployment/schema mismatch), so live public IDs could not be compared and ID-level parity is not proven. A stale sitemap (316 intersection) is not authoritative and is not a pass. See [`PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md`](PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md).
 - The PowerShell tool `scripts/supabase/Invoke-ScholarZoneV17SupabaseMigration.ps1` and runbook remain available for target-side work: [`docs/operations/production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md`](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md).
 - No target backup was taken.
 
