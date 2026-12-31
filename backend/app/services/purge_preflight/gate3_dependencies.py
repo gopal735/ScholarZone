@@ -72,6 +72,10 @@ class Gate3Result:
 
     test_name: str = "gate3_dependencies"
 
+    identity_verified: bool = False
+
+    identity_errors: list[str] = None
+
     fk_metadata: list[dict] = None
 
     cascade_fk_count: int = 0
@@ -101,6 +105,10 @@ class Gate3Result:
 
 
     def __post_init__(self):
+
+        if self.identity_errors is None:
+
+            self.identity_errors = []
 
         if self.fk_metadata is None:
 
@@ -167,6 +175,44 @@ def run_gate3(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate3Result:
 
 
     try:
+
+        # 0. Verify production database identity on a read-only autocommit connection.
+
+        try:
+
+            with accessor.connect_readonly() as identity_conn:
+
+                identity = accessor.verify_identity(identity_conn)
+
+                identity_errors = accessor.validate_identity(identity)
+
+        except Exception as e:
+
+            result.identity_verified = False
+
+            result.identity_errors = [f"Identity verification failed: {e}"]
+
+            result.status = "FAIL"
+
+            result.error = "Identity verification failed: " + "; ".join(result.identity_errors)
+
+            return result
+
+        result.identity_errors = identity_errors
+
+        if identity_errors:
+
+            result.identity_verified = False
+
+            result.status = "FAIL"
+
+            result.error = "Identity verification failed: " + "; ".join(identity_errors)
+
+            return result
+
+        result.identity_verified = True
+
+
 
         with accessor.connect_readonly_snapshot() as conn:
 

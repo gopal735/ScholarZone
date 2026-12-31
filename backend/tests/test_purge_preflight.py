@@ -1273,6 +1273,7 @@ def test_regression_missing_gate_specific_config(monkeypatch):
 
     # Clear and test Gate 2
     monkeypatch.delenv('TEST_DATABASE_URL', raising=False)
+    monkeypatch.setenv('DATABASE_PROVIDER', 'neon')
     monkeypatch.setenv('SCHOLARZONE_DATABASE_URL_RO', 'postgresql://ro@localhost/db')
     monkeypatch.setenv('EXPECTED_NEON_PROJECT_ID', 'proj-123')
     monkeypatch.setenv('EXPECTED_NEON_BRANCH_ID', 'branch-456')
@@ -1287,6 +1288,7 @@ def test_regression_missing_gate_specific_config(monkeypatch):
         if key.startswith(('SCHOLARZONE_', 'EXPECTED_')):
             monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv('SCHOLARZONE_DATABASE_URL_BACKUP', 'postgresql://backup@localhost/db')
+    monkeypatch.setenv('DATABASE_PROVIDER', 'neon')
     monkeypatch.setenv('GPG_RECIPIENT', 'test@example.com')
     monkeypatch.setenv('GPG_EXPECTED_FINGERPRINT', 'A' * 40)
     monkeypatch.setenv('RESTORE_TEST_PGHOST', 'localhost')
@@ -1412,7 +1414,7 @@ def test_regression_incorrect_status_deadline_classification():
 def test_regression_unresolved_foreign_key_references():
     """Test that Gate 3 fails when foreign key references exist."""
     from app.services.purge_preflight.gate3_dependencies import run_gate3
-    from app.services.purge_preflight.database import DatabaseAccessor, ForeignKeyInfo
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseIdentity, ForeignKeyInfo
     from app.services.purge_preflight.config import DatabaseConfig
     from unittest.mock import patch, MagicMock
 
@@ -1442,17 +1444,32 @@ def test_regression_unresolved_foreign_key_references():
         is_composite=False,
     )
 
-    with patch.object(accessor, 'connect_readonly_snapshot') as mock_connect:
-        mock_conn = MagicMock()
-        mock_connect.return_value.__enter__.return_value = mock_conn
+    identity = DatabaseIdentity(
+        database_name="scholarzone",
+        server_version="PostgreSQL 16",
+        current_user="readonly",
+        server_address="10.0.0.1",
+        server_port=5432,
+        neon_project_id="proj-123",
+        neon_branch_id="branch-456",
+        neon_branch_name="main",
+        is_read_only=True,
+        in_transaction=False,
+    )
+    with patch.object(accessor, 'connect_readonly') as mock_identity_connect:
+        mock_identity_connect.return_value.__enter__.return_value = MagicMock()
+        with patch.object(accessor, 'verify_identity', return_value=identity):
+            with patch.object(accessor, 'connect_readonly_snapshot') as mock_connect:
+                mock_conn = MagicMock()
+                mock_connect.return_value.__enter__.return_value = mock_conn
 
-        with patch.object(accessor, 'get_all_foreign_keys', return_value=[fk_with_refs]):
-            with patch.object(accessor, 'count_references', return_value=5):  # 5 references exist
-                with patch.object(accessor, 'count_all_references_per_target', return_value={1: {"applications.scholarship_id": 5}}):
-                    result = run_gate3(accessor, [1, 2, 3])
+                with patch.object(accessor, 'get_all_foreign_keys', return_value=[fk_with_refs]):
+                    with patch.object(accessor, 'count_references', return_value=5):  # 5 references exist
+                        with patch.object(accessor, 'count_all_references_per_target', return_value={1: {"applications.scholarship_id": 5}}):
+                            result = run_gate3(accessor, [1, 2, 3])
 
-                    assert result.status == "FAIL"
-                    assert "references to targets" in result.error.lower()
+                            assert result.status == "FAIL"
+                            assert "references to targets" in result.error.lower()
 
 
 def test_regression_missing_gpg_keys():
@@ -2580,6 +2597,7 @@ def test_config_provider_conditional_credential_secret_s3_requires():
         if key.startswith(('SCHOLARZONE_', 'EXPECTED_', 'GPG_', 'RESTORE_TEST_', 'TEST_DATABASE_', 'ARTIFACT_', 'DURABLE_')):
             del os.environ[key]
     os.environ['SCHOLARZONE_DATABASE_URL_BACKUP'] = 'postgresql://backup@localhost/db'
+    os.environ['DATABASE_PROVIDER'] = 'neon'
     os.environ['GPG_RECIPIENT'] = 'test@example.com'
     os.environ['GPG_EXPECTED_FINGERPRINT'] = 'A' * 40
     os.environ['RESTORE_TEST_PGHOST'] = 'localhost'
@@ -2610,6 +2628,7 @@ def test_config_provider_conditional_credential_secret_gcs_not_required():
         if key.startswith(('SCHOLARZONE_', 'EXPECTED_', 'GPG_', 'RESTORE_TEST_', 'TEST_DATABASE_', 'ARTIFACT_', 'DURABLE_')):
             del os.environ[key]
     os.environ['SCHOLARZONE_DATABASE_URL_BACKUP'] = 'postgresql://backup@localhost/db'
+    os.environ['DATABASE_PROVIDER'] = 'neon'
     os.environ['GPG_RECIPIENT'] = 'test@example.com'
     os.environ['GPG_EXPECTED_FINGERPRINT'] = 'A' * 40
     os.environ['RESTORE_TEST_PGHOST'] = 'localhost'
@@ -2735,3 +2754,226 @@ def test_validate_identity_allows_missing_branch_name():
     )
     errors = accessor.validate_identity(mismatch)
     assert any("branch name mismatch" in e.lower() for e in errors), errors
+
+
+def test_connection_consistency_postgres_checks_database_and_host_without_neon_settings():
+    """Gate 2 postgres consistency checks current_database and host only."""
+    from app.services.purge_preflight.gate2_identity import _verify_connection_consistency
+    from app.services.purge_preflight.config import DatabaseConfig
+    from unittest.mock import MagicMock
+
+    cfg = DatabaseConfig(
+        provider="postgres",
+        expected_database_name="scholarzone",
+        expected_database_host="db.example.com",
+    )
+    cur = MagicMock()
+    cur.fetchone.return_value = {"db_name": "scholarzone"}
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    conn.info = MagicMock()
+    conn.info.host = "db.example.com"
+
+    details = []
+    assert _verify_connection_consistency(conn, cfg, details) is True
+    assert cur.execute.call_count == 1
+    assert "current_database" in str(cur.execute.call_args_list[0])
+    assert "neon" not in str(cur.execute.call_args_list[0]).lower()
+
+    conn.info.host = "other.example.com"
+    assert _verify_connection_consistency(conn, cfg, details) is False
+
+
+def test_gate2_postgres_identity_path_passes_without_neon_fields():
+    """Gate 2 can PASS for generic postgres with no Neon identity values."""
+    from app.services.purge_preflight.gate2_identity import run_gate2
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+    from unittest.mock import patch, MagicMock
+    from datetime import date, timedelta
+
+    config = DatabaseConfig(
+        readonly_url="postgresql://test",
+        backup_url="postgresql://test",
+        provider="postgres",
+        expected_database_name="scholarzone",
+        expected_database_host="db.example.com",
+    )
+    accessor = DatabaseAccessor(config)
+    identity = DatabaseIdentity(
+        database_name="scholarzone",
+        server_version="PostgreSQL 16",
+        current_user="readonly",
+        server_address="db.example.com",
+        server_port=5432,
+        neon_project_id=None,
+        neon_branch_id=None,
+        neon_branch_name=None,
+        is_read_only=True,
+        in_transaction=False,
+        connection_host="db.example.com",
+        provider="postgres",
+        is_in_recovery=False,
+    )
+    past = date.today() - timedelta(days=30)
+    records = [{
+        "id": 2,
+        "title": "Expired Scholarship",
+        "country": "Test",
+        "deadline_date": past,
+        "deadline_display": str(past),
+        "deadline_precision": "day",
+        "status": "closed",
+    }]
+
+    with patch.object(accessor, "connect_readonly") as mock_connect:
+        mock_conn = MagicMock()
+        mock_conn.info = MagicMock()
+        mock_conn.info.host = "db.example.com"
+        cur = MagicMock()
+        cur.fetchone.return_value = {"db_name": "scholarzone"}
+        mock_conn.cursor.return_value.__enter__.return_value = cur
+        mock_connect.return_value.__enter__.return_value = mock_conn
+        with patch.object(accessor, "verify_identity", return_value=identity):
+            with patch(
+                "app.services.purge_preflight.gate2_identity._verify_role_privileges",
+                return_value=(True, []),
+            ):
+                with patch.object(accessor, "get_target_records", return_value=records):
+                    result = run_gate2(accessor, [2])
+
+    assert result.status == "PASS", result.error
+    assert result.provider == "postgres"
+    assert result.neon_project_id is None
+    assert result.neon_branch_id is None
+    assert result.neon_branch_name is None
+    assert result.all_metadata_present is True
+    assert result.connection_consistency_verified is True
+
+
+def test_gate3_postgres_identity_path_passes():
+    """Gate 3 verifies identity before dependency inspection for postgres."""
+    from app.services.purge_preflight.gate3_dependencies import run_gate3
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+
+    cfg = DatabaseConfig(
+        provider="postgres",
+        expected_database_name="scholarzone",
+        expected_database_host="db.example.com",
+    )
+    validator = DatabaseAccessor(cfg)
+    identity = DatabaseIdentity(
+        database_name="scholarzone",
+        server_version="PostgreSQL 16",
+        current_user="readonly",
+        server_address="db.example.com",
+        server_port=5432,
+        neon_project_id=None,
+        neon_branch_id=None,
+        neon_branch_name=None,
+        is_read_only=True,
+        in_transaction=False,
+        connection_host="db.example.com",
+        provider="postgres",
+        is_in_recovery=False,
+    )
+
+    class _Conn:
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class _Accessor:
+        config = cfg
+        def connect_readonly(self):
+            return _Conn()
+        def connect_readonly_snapshot(self):
+            return _Conn()
+        def verify_identity(self, conn):
+            return identity
+        def validate_identity(self, ident):
+            return validator.validate_identity(ident)
+        def get_all_foreign_keys(self, conn):
+            return []
+        def count_references(self, conn, fk, target_ids):
+            return 0
+        def count_references_per_target(self, conn, fk, target_ids):
+            return {}
+        def count_all_references_per_target(self, conn, target_ids):
+            return {tid: {} for tid in target_ids}
+
+    result = run_gate3(_Accessor(), [1])
+    assert result.status == "PASS", result.error
+    assert result.identity_verified is True
+    assert result.identity_errors == []
+
+
+def test_gate3_identity_failure_fails_closed_before_dependency_inspection():
+    """Gate 3 fails closed without inspecting dependencies when identity fails."""
+    from app.services.purge_preflight.gate3_dependencies import run_gate3
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+
+    cfg = DatabaseConfig(
+        provider="postgres",
+        expected_database_name="scholarzone",
+        expected_database_host="db.example.com",
+    )
+    validator = DatabaseAccessor(cfg)
+    mismatched = DatabaseIdentity(
+        database_name="scholarzone",
+        server_version="PostgreSQL 16",
+        current_user="readonly",
+        server_address="other.example.com",
+        server_port=5432,
+        neon_project_id=None,
+        neon_branch_id=None,
+        neon_branch_name=None,
+        is_read_only=True,
+        in_transaction=False,
+        connection_host="other.example.com",
+        provider="postgres",
+        is_in_recovery=False,
+    )
+
+    class _Conn:
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class _Accessor:
+        config = cfg
+        inspected = False
+        def connect_readonly(self):
+            return _Conn()
+        def connect_readonly_snapshot(self):
+            return _Conn()
+        def verify_identity(self, conn):
+            return mismatched
+        def validate_identity(self, ident):
+            return validator.validate_identity(ident)
+        def get_all_foreign_keys(self, conn):
+            type(self).inspected = True
+            return []
+
+    accessor = _Accessor()
+    result = run_gate3(accessor, [1])
+    assert result.status == "FAIL"
+    assert result.identity_verified is False
+    assert result.identity_errors
+    assert "Identity verification failed" in result.error
+    assert _Accessor.inspected is False
+
+
+def test_get_pitr_status_postgres_fails_closed_without_neon_queries():
+    """Generic postgres PITR returns UNVERIFIED without touching Neon settings/API."""
+    from app.services.purge_preflight.gate4_backup import get_pitr_status
+    from unittest.mock import MagicMock
+
+    conn = MagicMock()
+    status, retention, details = get_pitr_status(conn, provider="postgres")
+    assert status == "UNVERIFIED"
+    assert retention is None
+    assert details["provider"] == "postgres"
+    assert "No provider-native PITR verifier" in details["error"]
+    conn.cursor.assert_not_called()

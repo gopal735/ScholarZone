@@ -160,7 +160,14 @@ class TestStudyPlannerDeletionPostgreSQL:
 
             # Gate 3 via accessor
             from app.services.purge_preflight.config import DatabaseConfig
-            cfg = DatabaseConfig(readonly_url=TEST_URL)
+            from urllib.parse import urlsplit
+            parsed = urlsplit(TEST_URL)
+            cfg = DatabaseConfig(
+                readonly_url=TEST_URL,
+                provider="postgres",
+                expected_database_name=parsed.path.lstrip("/") or "scholarzone_test",
+                expected_database_host=parsed.hostname or "localhost",
+            )
             accessor = create_accessor(cfg)
             g3 = run_gate3(accessor, [sid])
             assert g3.status == "PASS", g3.error

@@ -33,6 +33,13 @@ class DatabaseIdentity:
     is_read_only: bool
     in_transaction: bool
     connection_host: Optional[str] = None
+    provider: str = "neon"
+    is_in_recovery: bool = False
+
+
+def normalize_database_host(value: Optional[str]) -> str:
+    """Normalize a host name for exact identity comparison."""
+    return (value or "").strip().lower().rstrip(".")
 
 
 @dataclass(frozen=True)
@@ -165,8 +172,12 @@ class DatabaseAccessor:
 
     def verify_identity(self, conn: PgConnection) -> DatabaseIdentity:
         """Verify and return database identity information."""
+        provider = (self.config.provider or "neon").strip().lower()
+        if provider not in ("neon", "postgres"):
+            raise ValueError(f"Unsupported database provider: {self.config.provider!r}")
+
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            # Get basic identity
+            # Portable PostgreSQL identity (always queried)
             cur.execute("""
                 SELECT
                     current_database() as db_name,
@@ -174,12 +185,24 @@ class DatabaseAccessor:
                     current_user as current_user,
                     inet_server_addr() as server_addr,
                     inet_server_port() as server_port,
-                    current_setting('neon.project_id', true) as neon_project_id,
-                    current_setting('neon.branch_id', true) as neon_branch_id,
-                    current_setting('neon.branch_name', true) as neon_branch_name,
-                    pg_is_in_recovery() as is_replica
+                    pg_is_in_recovery() as is_in_recovery
             """)
             row = cur.fetchone()
+
+            neon_project_id = None
+            neon_branch_id = None
+            neon_branch_name = None
+            if provider == "neon":
+                cur.execute("""
+                    SELECT
+                        current_setting('neon.project_id', true) as neon_project_id,
+                        current_setting('neon.branch_id', true) as neon_branch_id,
+                        current_setting('neon.branch_name', true) as neon_branch_name
+                """)
+                neon_row = cur.fetchone()
+                neon_project_id = neon_row["neon_project_id"] or None
+                neon_branch_id = neon_row["neon_branch_id"] or None
+                neon_branch_name = neon_row["neon_branch_name"] or None
 
             # Check read-only status
             cur.execute("SHOW default_transaction_read_only")
@@ -199,11 +222,13 @@ class DatabaseAccessor:
                 server_address=row["server_addr"] or "unknown",
                 server_port=row["server_port"] or 5432,
                 connection_host=getattr(conn, "info", None) and getattr(conn.info, "host", None),
-                neon_project_id=row["neon_project_id"] or None,
-                neon_branch_id=row["neon_branch_id"] or None,
-                neon_branch_name=row["neon_branch_name"] or None,
+                neon_project_id=neon_project_id,
+                neon_branch_id=neon_branch_id,
+                neon_branch_name=neon_branch_name,
                 is_read_only=is_read_only,
                 in_transaction=in_transaction,
+                provider=provider,
+                is_in_recovery=bool(row["is_in_recovery"]),
             )
 
     def validate_identity(self, identity: DatabaseIdentity) -> list[str]:
@@ -214,6 +239,9 @@ class DatabaseAccessor:
             List of validation errors (empty if valid).
         """
         errors = []
+        provider = (self.config.provider or "").strip().lower()
+        if provider not in ("neon", "postgres"):
+            return [f"Unsupported database provider: {self.config.provider!r}"]
 
         if identity.database_name != self.config.expected_database_name:
             errors.append(
@@ -221,31 +249,42 @@ class DatabaseAccessor:
                 f"got '{identity.database_name}'"
             )
 
-        if identity.neon_project_id != self.config.expected_neon_project_id:
-            errors.append(
-                f"Neon project ID mismatch: expected '{self.config.expected_neon_project_id}', "
-                f"got '{identity.neon_project_id}'"
-            )
+        if provider == "neon":
+            if identity.neon_project_id != self.config.expected_neon_project_id:
+                errors.append(
+                    f"Neon project ID mismatch: expected '{self.config.expected_neon_project_id}', "
+                    f"got '{identity.neon_project_id}'"
+                )
 
-        if identity.neon_branch_id != self.config.expected_neon_branch_id:
-            errors.append(
-                f"Neon branch ID mismatch: expected '{self.config.expected_neon_branch_id}', "
-                f"got '{identity.neon_branch_id}'"
-            )
+            if identity.neon_branch_id != self.config.expected_neon_branch_id:
+                errors.append(
+                    f"Neon branch ID mismatch: expected '{self.config.expected_neon_branch_id}', "
+                    f"got '{identity.neon_branch_id}'"
+                )
 
-        if identity.neon_branch_name and identity.neon_branch_name != self.config.expected_neon_branch_name:
-            errors.append(
-                f"Neon branch name mismatch: expected '{self.config.expected_neon_branch_name}', "
-                f"got '{identity.neon_branch_name}'"
-            )
+            if identity.neon_branch_name and identity.neon_branch_name != self.config.expected_neon_branch_name:
+                errors.append(
+                    f"Neon branch name mismatch: expected '{self.config.expected_neon_branch_name}', "
+                    f"got '{identity.neon_branch_name}'"
+                )
 
         effective_host = identity.connection_host or identity.server_address
-        expected_host = (self.config.expected_database_host or "").strip().lower().rstrip(".")
-        observed_host = (effective_host or "").strip().lower().rstrip(".")
-        if expected_host and observed_host != expected_host:
+        expected_host = normalize_database_host(self.config.expected_database_host)
+        observed_host = normalize_database_host(effective_host)
+        if provider == "postgres":
+            if not expected_host:
+                errors.append("EXPECTED_DATABASE_HOST is required for postgres provider")
+            elif observed_host != expected_host:
+                errors.append(
+                    f"Database host mismatch: expected {self.config.expected_database_host}, got {effective_host}"
+                )
+        elif expected_host and observed_host != expected_host:
             errors.append(
                 f"Database host mismatch: expected {self.config.expected_database_host}, got {effective_host}"
             )
+
+        if identity.is_in_recovery:
+            errors.append("Database server is in recovery (not a primary)")
 
         if not identity.is_read_only:
             errors.append("Connection is not read-only")

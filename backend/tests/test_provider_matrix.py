@@ -3,11 +3,12 @@ import os
 
 def _clean_purge_env():
     for key in list(os.environ.keys()):
-        if key.startswith(('SCHOLARZONE_', 'EXPECTED_', 'GPG_', 'RESTORE_TEST_', 'TEST_DATABASE_', 'ARTIFACT_', 'DURABLE_', 'AZURE_')):
+        if key == 'DATABASE_PROVIDER' or key.startswith(('SCHOLARZONE_', 'EXPECTED_', 'GPG_', 'RESTORE_TEST_', 'TEST_DATABASE_', 'ARTIFACT_', 'DURABLE_', 'AZURE_')):
             del os.environ[key]
 
 
 def _base_gate4_env():
+    os.environ['DATABASE_PROVIDER'] = 'neon'
     os.environ['SCHOLARZONE_DATABASE_URL_BACKUP'] = 'postgresql://backup@localhost/db'
     os.environ['GPG_RECIPIENT'] = 'test@example.com'
     os.environ['GPG_EXPECTED_FINGERPRINT'] = 'A' * 40
@@ -224,3 +225,166 @@ def test_host_missing_observed_fails():
     )
     errors = accessor.validate_identity(identity)
     assert len(errors) > 0, errors
+
+
+def _set_gate2_common_env(provider):
+    os.environ['SCHOLARZONE_DATABASE_URL_RO'] = 'postgresql://ro@localhost/db'
+    os.environ['EXPECTED_DATABASE_NAME'] = 'scholarzone'
+    os.environ['DATABASE_PROVIDER'] = provider
+
+
+def test_database_provider_missing_rejected_for_gate2():
+    from app.services.purge_preflight.config import PreflightConfig
+    _clean_purge_env()
+    _set_gate2_common_env('neon')
+    del os.environ['DATABASE_PROVIDER']
+    try:
+        PreflightConfig.from_env(gates_to_run={'gate2'})
+        assert False, "Should require DATABASE_PROVIDER"
+    except ValueError as e:
+        assert 'DATABASE_PROVIDER' in str(e)
+
+
+def test_database_provider_invalid_rejected():
+    from app.services.purge_preflight.config import PreflightConfig
+    _clean_purge_env()
+    _set_gate2_common_env('mysql')
+    try:
+        PreflightConfig.from_env(gates_to_run={'gate2'})
+        assert False, "Should reject unknown DATABASE_PROVIDER"
+    except ValueError as e:
+        assert 'neon, postgres' in str(e)
+
+
+def test_database_provider_neon_requires_neon_vars():
+    from app.services.purge_preflight.config import PreflightConfig
+    _clean_purge_env()
+    _set_gate2_common_env('neon')
+    try:
+        PreflightConfig.from_env(gates_to_run={'gate2'})
+        assert False, "Should require Neon identity vars for provider=neon"
+    except ValueError as e:
+        message = str(e)
+        assert 'EXPECTED_NEON_PROJECT_ID' in message
+        assert 'EXPECTED_NEON_BRANCH_ID' in message
+        assert 'EXPECTED_NEON_BRANCH_NAME' in message
+
+
+def test_database_provider_neon_lowercase_normalized():
+    from app.services.purge_preflight.config import PreflightConfig
+    _clean_purge_env()
+    _set_gate2_common_env('NeOn')
+    os.environ['EXPECTED_NEON_PROJECT_ID'] = 'proj'
+    os.environ['EXPECTED_NEON_BRANCH_ID'] = 'br'
+    os.environ['EXPECTED_NEON_BRANCH_NAME'] = 'main'
+    config = PreflightConfig.from_env(gates_to_run={'gate2'})
+    assert config.database.provider == 'neon'
+
+
+def test_database_provider_postgres_requires_host_without_neon_vars():
+    from app.services.purge_preflight.config import PreflightConfig
+    _clean_purge_env()
+    _set_gate2_common_env('postgres')
+    try:
+        PreflightConfig.from_env(gates_to_run={'gate2'})
+        assert False, "Should require EXPECTED_DATABASE_HOST for provider=postgres"
+    except ValueError as e:
+        assert 'EXPECTED_DATABASE_HOST' in str(e)
+
+    os.environ['EXPECTED_DATABASE_HOST'] = 'prod.example.com'
+    config = PreflightConfig.from_env(gates_to_run={'gate2'})
+    assert config.database.provider == 'postgres'
+    assert config.database.expected_database_host == 'prod.example.com'
+
+
+def test_database_provider_postgres_gate4_without_neon_vars():
+    from app.services.purge_preflight.config import PreflightConfig
+    _clean_purge_env()
+    _base_gate4_env()
+    del os.environ['EXPECTED_NEON_PROJECT_ID']
+    del os.environ['EXPECTED_NEON_BRANCH_ID']
+    del os.environ['EXPECTED_NEON_BRANCH_NAME']
+    os.environ['DATABASE_PROVIDER'] = 'postgres'
+    os.environ['DURABLE_STORAGE_PROVIDER'] = 'gcs'
+    os.environ['DURABLE_STORAGE_BUCKET'] = 'bucket'
+    os.environ['DURABLE_STORAGE_REGION'] = 'us'
+    os.environ['DURABLE_STORAGE_CREDENTIAL'] = '/path/sa.json'
+    config = PreflightConfig.from_env(gates_to_run={'gate4'})
+    assert config.database.provider == 'postgres'
+    assert config.database.expected_neon_project_id == ''
+
+
+def test_validate_identity_postgres_exact_host_and_no_neon_fields():
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+    cfg = DatabaseConfig(
+        provider='postgres',
+        expected_database_name='scholarzone',
+        expected_database_host='DB.Example.COM.',
+    )
+    accessor = DatabaseAccessor(cfg)
+    identity = DatabaseIdentity(
+        database_name='scholarzone', server_version='v', current_user='u',
+        server_address='db.example.com', server_port=5432, connection_host=None,
+        neon_project_id=None, neon_branch_id=None, neon_branch_name=None,
+        is_read_only=True, in_transaction=False,
+        provider='postgres', is_in_recovery=False,
+    )
+    assert accessor.validate_identity(identity) == []
+
+    mismatch = DatabaseIdentity(
+        database_name='scholarzone', server_version='v', current_user='u',
+        server_address='other.example.com', server_port=5432, connection_host=None,
+        neon_project_id=None, neon_branch_id=None, neon_branch_name=None,
+        is_read_only=True, in_transaction=False,
+        provider='postgres', is_in_recovery=False,
+    )
+    errors = accessor.validate_identity(mismatch)
+    assert any('Database host mismatch' in e for e in errors), errors
+
+
+def test_validate_identity_postgres_missing_expected_host_fails_closed():
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+    cfg = DatabaseConfig(provider='postgres', expected_database_name='scholarzone')
+    accessor = DatabaseAccessor(cfg)
+    identity = DatabaseIdentity(
+        database_name='scholarzone', server_version='v', current_user='u',
+        server_address='db.example.com', server_port=5432, connection_host=None,
+        neon_project_id=None, neon_branch_id=None, neon_branch_name=None,
+        is_read_only=True, in_transaction=False,
+        provider='postgres', is_in_recovery=False,
+    )
+    errors = accessor.validate_identity(identity)
+    assert any('EXPECTED_DATABASE_HOST is required' in e for e in errors), errors
+
+
+def test_validate_identity_unknown_provider_rejected():
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+    cfg = DatabaseConfig(provider='mystery', expected_database_name='scholarzone')
+    accessor = DatabaseAccessor(cfg)
+    identity = DatabaseIdentity(
+        database_name='scholarzone', server_version='v', current_user='u',
+        server_address='db.example.com', server_port=5432, connection_host=None,
+        neon_project_id=None, neon_branch_id=None, neon_branch_name=None,
+        is_read_only=True, in_transaction=False,
+    )
+    errors = accessor.validate_identity(identity)
+    assert any('Unsupported database provider' in e for e in errors), errors
+
+
+def test_validate_identity_rejects_server_in_recovery():
+    from app.services.purge_preflight.database import DatabaseAccessor, DatabaseConfig, DatabaseIdentity
+    cfg = DatabaseConfig(
+        provider='postgres',
+        expected_database_name='scholarzone',
+        expected_database_host='db.example.com',
+    )
+    accessor = DatabaseAccessor(cfg)
+    identity = DatabaseIdentity(
+        database_name='scholarzone', server_version='v', current_user='u',
+        server_address='db.example.com', server_port=5432, connection_host=None,
+        neon_project_id=None, neon_branch_id=None, neon_branch_name=None,
+        is_read_only=True, in_transaction=False,
+        provider='postgres', is_in_recovery=True,
+    )
+    errors = accessor.validate_identity(identity)
+    assert any('recovery' in e.lower() for e in errors), errors

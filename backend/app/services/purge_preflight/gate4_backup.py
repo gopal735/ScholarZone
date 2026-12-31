@@ -169,6 +169,8 @@ class Gate4Result:
 
     test_name: str = "gate4_backup"
 
+    provider: str = "neon"
+
     backup_file: Optional[str] = None
 
     encrypted_file: Optional[str] = None
@@ -2242,33 +2244,23 @@ def test_wrong_credentials_rejected(host: str, port: int, user: str, password: s
 
 
 
-def get_pitr_status(conn) -> tuple[str, Optional[int], dict]:
+def get_pitr_status(conn, provider: str = "neon") -> tuple[str, Optional[int], dict]:
 
     """
 
-    Get Neon PITR status using authoritative verification.
+    Get PITR status using provider-dispatched authoritative verification.
 
 
 
-    Verification steps:
+    For neon: confirm this is a Neon instance via neon.project_id/branch_id,
 
-    1. Confirm this is a Neon instance by checking for Neon project configuration
+    query the Neon API or neon.pitr_* GUCs, convert seconds to days correctly,
 
-       (neon.project_id, neon.branch_id settings in pg_settings)
+    and require at least 7 days retention.
 
-    2. Query Neon API or project configuration for authoritative PITR retention
+    For postgres: no provider-native PITR verifier is configured, so fail closed
 
-       (history_retention_seconds / pitr_retention_days)
-
-    3. If API unavailable, check pg_settings for neon.pitr_* settings
-
-    4. Convert seconds to days correctly
-
-    5. Require at least 7 days retention if that's the declared backup policy
-
-    6. Missing, inaccessible, invalid or insufficient evidence returns UNVERIFIED
-
-    7. Never infer production PITR from server version string alone
+    with UNVERIFIED without querying Neon settings or the Neon API.
 
 
 
@@ -2280,7 +2272,11 @@ def get_pitr_status(conn) -> tuple[str, Optional[int], dict]:
 
     """
 
+    normalized_provider = (provider or "").strip().lower()
+
     details = {
+
+        "provider": normalized_provider,
 
         "is_neon_instance": False,
 
@@ -2312,7 +2308,23 @@ def get_pitr_status(conn) -> tuple[str, Optional[int], dict]:
 
     }
 
+    if normalized_provider == "postgres":
 
+        details["error"] = (
+
+            "No provider-native PITR verifier is configured for provider 'postgres'; "
+
+            "PITR status cannot be verified (fail closed)"
+
+        )
+
+        return "UNVERIFIED", None, details
+
+    if normalized_provider != "neon":
+
+        details["error"] = f"Unsupported database provider for PITR verification: {provider!r}"
+
+        return "UNVERIFIED", None, details
 
     try:
 
@@ -2842,6 +2854,8 @@ def run_gate4(
 
     result = Gate4Result()
 
+    result.provider = (getattr(accessor.config, "provider", "neon") or "neon").strip().lower()
+
     result.gpg_recipient = gpg_config.recipient
 
     result.timestamp = datetime.datetime.utcnow().isoformat() + "Z"
@@ -2942,9 +2956,9 @@ def run_gate4(
 
 
 
-        # === STEP 3: PITR Status (Neon-specific) - MANDATORY ===
+        # === STEP 3: PITR Status (provider-dispatched) - MANDATORY ===
 
-        print("=== NEON PITR VERIFICATION ===")
+        print("=== PROVIDER PITR VERIFICATION ===")
 
         with accessor.connect_backup() as conn:
 
@@ -3004,7 +3018,9 @@ def run_gate4(
 
             result.source_table_counts = _collect_table_counts(conn)
 
-            pitr_status, retention_days, pitr_details = get_pitr_status(conn)
+            pitr_status, retention_days, pitr_details = get_pitr_status(
+                conn, provider=accessor.config.provider
+            )
 
             result.pitr_status = pitr_status
 

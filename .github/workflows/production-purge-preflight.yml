@@ -22,7 +22,7 @@ name: Production Purge Preflight Gates
           - "gate7-git-safety"
           - "all"
       confirm_environment:
-        description: "Confirm this runs against PRODUCTION Neon database (for gates 2-6)"
+        description: "Confirm this runs against PRODUCTION database (for gates 2-6)"
         required: true
         type: boolean
 
@@ -92,7 +92,6 @@ jobs:
     if: github.event.inputs.gate == 'gate2-identity' || github.event.inputs.gate == 'all'
     environment:
       name: production-readonly
-      url: https://console.neon.tech
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -101,6 +100,7 @@ jobs:
     # Enforce confirm_environment for production-connected gates
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
+      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
       EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
       EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
@@ -147,6 +147,7 @@ jobs:
     timeout-minutes: 10
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
+      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
       EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
       EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
@@ -190,7 +191,6 @@ jobs:
     if: github.event.inputs.gate == 'gate4-backup' || github.event.inputs.gate == 'all'
     environment:
       name: production-backup
-      url: https://console.neon.tech
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -199,6 +199,7 @@ jobs:
     # Provide explicit restore test database connection parameters
     env:
       SCHOLARZONE_DATABASE_URL_BACKUP: ${{ secrets.SCHOLARZONE_DATABASE_URL_BACKUP }}
+      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
       GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
       GPG_EXPECTED_FINGERPRINT: ${{ secrets.GPG_EXPECTED_FINGERPRINT }}
       EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
@@ -281,7 +282,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r backend/requirements.txt --quiet
 
-      - name: Verify Neon PITR & Create Encrypted Backup
+      - name: Verify Database PITR & Create Encrypted Backup
         id: backup
         run: python .github/scripts/gate4_backup.py
 
@@ -310,6 +311,7 @@ jobs:
     timeout-minutes: 10
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
+      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
       EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
       EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
@@ -356,6 +358,7 @@ jobs:
     timeout-minutes: 10
     env:
       SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
+      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
       EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
       EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
