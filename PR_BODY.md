@@ -5,6 +5,7 @@
 - **Full report:** [`docs/operations/release/V17_FINAL_PRODUCTION_RELEASE_REPORT.md`](docs/operations/release/V17_FINAL_PRODUCTION_RELEASE_REPORT.md)
 - **RLS investigation:** [`docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md`](docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md)
 - **Backup/PITR evaluation:** [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md)
+- **Legacy DB discovery/source recovery:** [`docs/operations/production/LEGACY_DATABASE_DISCOVERY_AND_SOURCE_RECOVERY_2026-12-31.md`](docs/operations/production/LEGACY_DATABASE_DISCOVERY_AND_SOURCE_RECOVERY_2026-12-31.md)
 - **Supabase migration readiness:** [`docs/operations/release/SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](docs/operations/release/SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md)
   - Schema parity: [`SUPABASE_SCHEMA_PARITY_2026-12-31.md`](docs/operations/production/SUPABASE_SCHEMA_PARITY_2026-12-31.md)
   - Security plan: [`SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md`](docs/operations/production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md)
@@ -16,12 +17,15 @@
 - `/api/scholarships/stats` returns total=333, countries=45, open=268, closing_soon=9, upcoming=54, verified_active=306, fully_funded=100, with_image=313, with_official_source=328. This endpoint queries the database.
 - Vercel Production env names include `DATABASE_URL`, `SCHOLARZONE_DATABASE_URL`, and `SCHOLARZONE_ENVIRONMENT` (all sensitive); no `SUPABASE_*` env names. The database host is not readable/extractable because values are sensitive.
 - Candidate Supabase project `laibgazweqtbwfvgster` has 31 tables and 0 rows versus 333 live scholarship rows, so it is **REJECTED** as the Production runtime database. **Actual Production provider remains UNVERIFIED.**
+- Historical evidence: PR #136 (2026-12-24, Neon SSL/Vercel libpq); commit `3ebefe06`/`docs/DATABASE_BACKUP.md` (2026-10-11, Neon host audit); Actions `DB State Check` run `52805591177` (2026-12-30, Neon host/project/branch, using repository-level `SCHOLARZONE_DATABASE_URL`, not the Vercel Production secret). Current owner correction: Production is **NOT Neon**. No Supabase host in git history; no Vercel Marketplace integrations/stores; no Render/Railway/RDS/Azure/Aiven/Fly/Heroku/DO host evidence.
+- Channels exhausted: all refs/tags, Git history, docs/runbooks, workflow sanitized metadata, Vercel project/deployment/integration metadata, local/process/user env (absent/unset), live API reads. Limitations: sensitive Vercel values unreadable, owner provider console inaccessible, no DB connection. Existing public routes expose no provider identity; no diagnostic endpoint or temporary deploy.
+- Owner source recovery: retrieve Production DB setting from Vercel dashboard/provider console, move via protected local secret store or GitHub environment secret (never chat), identify provider from hostname/console, authorize a dedicated read-only role, and run the complete encrypted schema+data export using `scripts/supabase/Invoke-ScholarZoneV17SupabaseMigration.ps1` and the migration runbook; no partial API export; no Production modification. See the legacy discovery/source recovery doc linked above.
 
 ### Code and tests
 - Provider-aware Gate 2/3/4 refactor `04da21f6`; schema verification workflow `a969c47c`; implicit-Neon cleanup and GitHub environment cleanup `530072d`.
 - Provider defaults are empty/fail-closed; the production workflow no longer binds `EXPECTED_NEON_*` or `NEON_API_KEY`; Gate 4 PITR has no required Neon path for non-Neon providers and remains fail-closed for generic `postgres` (`get_pitr_status` returns `UNVERIFIED`).
 - Targeted preflight: 109 passed, 5 skipped (live-DB tests skipped).
-- Disposable PostgreSQL 16 reconciliation tests: 27 passed, 1 warning (run IDs `52923717357`, `52923722703`).
+- Disposable PostgreSQL 16 reconciliation tests: 27 passed, 1 warning (run IDs `52923717357`, `52923722703`). Disposable reconciliation matrix now validates PostgreSQL 16 and 17 (port 5434, versioned jobs/artifacts); see the latest `V17 Schema Reconciliation Verification` run.
 
 ### Dry-run blocker
 - Production and production-readonly URLs resolved to invalid/placeholder host `127.0.0.1`.

@@ -15,12 +15,18 @@ name: V17 Schema Reconciliation Verification
 
 jobs:
   disposable-reconciliation-tests:
-    name: Disposable Reconciliation Tests
+    name: Disposable Reconciliation Tests (PostgreSQL ${{ matrix.pg-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pg-version:
+          - "16"
+          - "17"
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg-version }}
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -69,7 +75,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: disposable-reconciliation-pytest-output
+          name: disposable-reconciliation-pytest-output-pg${{ matrix.pg-version }}
           path: pytest-artifacts/
           if-no-files-found: ignore
 

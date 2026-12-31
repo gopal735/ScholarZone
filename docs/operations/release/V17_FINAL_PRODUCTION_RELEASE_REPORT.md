@@ -25,6 +25,10 @@ This report records the current state of the V17 release line. The engineering w
 
 Vercel Production environment variable **names** include `DATABASE_URL`, `SCHOLARZONE_DATABASE_URL`, and `SCHOLARZONE_ENVIRONMENT` (all sensitive). No `SUPABASE_*` environment variable names are present. The database host is not readable or extractable from Vercel because the values are sensitive, so the actual Production provider remains **UNVERIFIED**.
 
+**Historical evidence (not current proof):** PR #136 (2026-12-24) referenced Neon SSL and Vercel libpq; commit `3ebefe06` and `docs/DATABASE_BACKUP.md` (2026-10-11) audited a Neon production host; and GitHub Actions `DB State Check` run `52805591177` (2026-12-30) showed a Neon host/project/branch. That run used the repository-level `SCHOLARZONE_DATABASE_URL`, not the Vercel Production secret. No Supabase host exists in git history; no Vercel Marketplace integrations/stores exist; and no host evidence exists for Render, Railway, RDS, Azure, Aiven, Fly.io, Heroku, or DigitalOcean. The current owner correction states Production is **NOT Neon**, so the final classification is **UNVERIFIED**.
+
+**Channels exhausted:** all local/remote refs and tags, Git history, docs/runbooks, workflow history and sanitized metadata (including run `52805591177`), Vercel project/deployment/integration metadata, local env files/process/user env (absent or unset), and current live API reads. **Limitations:** sensitive Vercel values are unreadable, the owner provider console was inaccessible, and no database connection was made. Existing public routes (`/api/health`, `/api/scholarships`, `/api/scholarships/stats`, `/api/scholarships/{scholarship_id}`) expose no provider identity; no diagnostic endpoint or temporary deployment was added. Owner-controlled source recovery (Vercel dashboard/provider console, protected secret store or GitHub environment secret, dedicated read-only role, complete encrypted export via `scripts/supabase/Invoke-ScholarZoneV17SupabaseMigration.ps1` and the migration runbook; no partial API export; no Production modification) is documented in [`LEGACY_DATABASE_DISCOVERY_AND_SOURCE_RECOVERY_2026-12-31.md`](../production/LEGACY_DATABASE_DISCOVERY_AND_SOURCE_RECOVERY_2026-12-31.md).
+
 Candidate Supabase project `laibgazweqtbwfvgster` has 31 tables and **zero rows**. The live Production API returns 333 scholarship rows, so the candidate is **REJECTED** as the database behind the live application. No Neon project or branch identifier is asserted as Production in this report.
 
 ## 2. Code and workflow work completed
@@ -39,6 +43,7 @@ Provider-neutral Gate 4 already remains fail-closed for `postgres`: `get_pitr_st
 
 - **Targeted preflight tests:** 109 passed, 5 skipped. The 5 skipped tests are live-database tests.
 - **Disposable PostgreSQL 16 reconciliation tests:** 27 passed, 1 warning. Run IDs: `52923717357`, `52923722703`.
+- **Disposable PostgreSQL 16/17 matrix:** added to `v17-schema-reconciliation-verification.yml` (image `postgres:${{ matrix.pg-version }}`, port 5434, versioned job/artifact names) to validate release schema migration and tests on PostgreSQL 17 without touching Supabase. Results are recorded in PR #133 and the workflow run.
 - **Release-branch verification run:** `52930722659` reached the Production read-only dry-run and failed at database host validation; no successful Production dry-run or D-012 result was produced.
 
 The earlier 303-test code baseline is superseded by the current code and this evidence; it is not presented as current verification.
