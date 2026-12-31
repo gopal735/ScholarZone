@@ -5,6 +5,10 @@
 - **Full report:** [`docs/operations/release/V17_FINAL_PRODUCTION_RELEASE_REPORT.md`](docs/operations/release/V17_FINAL_PRODUCTION_RELEASE_REPORT.md)
 - **RLS investigation:** [`docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md`](docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md)
 - **Backup/PITR evaluation:** [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md)
+- **Supabase migration readiness:** [`docs/operations/release/SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](docs/operations/release/SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md)
+  - Schema parity: [`SUPABASE_SCHEMA_PARITY_2026-12-31.md`](docs/operations/production/SUPABASE_SCHEMA_PARITY_2026-12-31.md)
+  - Security plan: [`SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md`](docs/operations/production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md)
+  - Migration runbook: [`SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md`](docs/operations/production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md)
 
 ### Current Production verification
 - Vercel project `scholarzone-fwzj`, production deployment `dpl_CikEvWP25uB2d1PcZhiwtTaC8TZp`, live site `scholarzone-fwzj.vercel.app`.
@@ -29,5 +33,11 @@
 - Candidate RLS-disabled advisory is not exploitable through the tracked app, but Supabase PostgREST exposure and grants are unverified; no SQL was applied. See the RLS investigation linked above.
 - Supabase backup/PITR for the candidate is unverified; the candidate is rejected. Gate 4 remains blocked pending a confirmed provider, isolated restore target, encrypted `pg_dump` with pinned GPG fingerprint, durable storage with independent checksum verification, restore validation, and authoritative provider-native PITR/backup evidence. See the backup/PITR evaluation linked above.
 
+### Supabase migration preparation (reviewed, not executed)
+- App compatibility prepared: generic PostgreSQL wording, SSL `verify-full` preserved, port-6543 pooler uses `NullPool` + `prepare_threshold=None`, ordinary PG pool defaults 2/1/recycle 300; no frontend DB changes; latency unverified.
+- Schema parity tool/tests/report, target-only security SQL + verify SQL + plan, and PowerShell migration tooling + runbook are committed, but **no SQL was applied, no roles/RLS were changed, and no backup/export exists**.
+- All phases remain unrun/unverified: parity not run; security not applied; source export not executed; data migration not run; Vercel Preview not prepared; Free-plan org has no native backup/PITR claimed, manual encrypted backup/restore not executed. RPO/RTO documented.
+- Validation: focused tests 204 passed / 3 skipped (live-DB skipped); Mentor/Supervisor 535 passed / 2 skipped. Full suite was attempted but stopped before completion (runtime limit); no final summary. No database connection, secret/environment change, deployment, or production change.
+
 ### Remaining blockers
-Prove the actual Production DB host/provider through owner-authorized verification; replace the invalid `127.0.0.1` URL only after verification; confirm the provider's plan/backup/PITR; provide encrypted backup and isolated restore evidence; then run the read-only Production dry-run and D-012 preflight. **PR #133 remains OPEN and DRAFT.** No release, migration, promotion, or post-deploy smoke was performed.
+Prove the actual Production DB host/provider through owner-authorized verification; replace the invalid `127.0.0.1` URL only after verification; confirm the provider's plan/backup/PITR; provide encrypted backup and isolated restore evidence; complete Supabase migration preparation phases (live parity, reviewed security application, source export, data migration, Preview preparation) with owner credentials; then run the read-only Production dry-run and D-012 preflight. **PR #133 remains OPEN and DRAFT.** No release, migration, promotion, or post-deploy smoke was performed.

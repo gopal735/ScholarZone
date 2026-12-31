@@ -11,8 +11,9 @@
 - **Current code work:** provider-aware Gate 2/3/4 refactor `04da21f6`; schema verification workflow `a969c47c`; implicit-Neon cleanup and GitHub environment cleanup `530072d`
 - **`origin/master` merge-base / live Production revision:** `1217adfd66cf57b74a94edee8990cf155cf526b1`
 - **Documentation commit:** this report update, the new Supabase backup/PITR evaluation, the RLS investigation, and the refreshed `PR_BODY.md` are documentation-only and do not change code, workflows, cloud configuration, secrets, database state, or PR readiness.
+- **Supabase migration preparation:** reviewed migration-preparation tooling, SQL, tests, and documentation are recorded in [`SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md). Preparation only — no database connection, SQL execution, backup, secret change, deployment, or migration occurred.
 
-This report records the current state of the V17 release line. The engineering work is committed, but the release remains blocked: the actual Production database provider/connection is unverified, the candidate Supabase project is rejected, the production dry-run and D-012 preflight have not succeeded, Gate 4 backup/restore evidence does not exist, no migration was applied, and no release promotion or post-deploy smoke verification occurred.
+This report records the current state of the V17 release line. The engineering work is committed, but the release remains blocked: the actual Production database provider/connection is unverified, the candidate Supabase project is rejected, the production dry-run and D-012 preflight have not succeeded, Gate 4 backup/restore evidence does not exist, no migration was applied, and no release promotion or post-deploy smoke verification occurred. The Supabase migration preparation described in §7 is reviewed and committed, but every migration phase remains unexecuted or unverified.
 
 ## 1. Production verification evidence
 
@@ -57,13 +58,33 @@ The candidate RLS-disabled advisory (31 public tables reported with RLS disabled
 
 Full investigation: [`docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md`](../production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md).
 
+**Reviewed target-only hardening SQL is prepared but NOT applied** (no roles created, no RLS enabled, PostgREST/grants live audit pending): [`docs/operations/production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md`](../production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md).
+
 ## 6. Backup and PITR evaluation
 
 Supabase backup/PITR for the candidate is unverified because its plan and features are unknown. The candidate is also rejected as the Production runtime database. Gate 4 remains blocked until the confirmed Production provider has an isolated restore target, encrypted `pg_dump` with a pinned GPG fingerprint, durable storage with independent checksum verification, restore validation, and authoritative provider-native PITR/backup evidence.
 
-Full evaluation: [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md).
+The Supabase organization reports as **Free** plan: no native automatic backup or PITR is claimed. Encrypted manual backup/restore/checksum tooling is prepared but has not been executed against any database.
 
-## 7. Remaining blockers
+Full evaluation: [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md). Tooling and RPO/RTO: [`docs/operations/production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md`](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md).
+
+## 7. Supabase migration preparation
+
+Reviewed preparation work is committed on the release branch. It is not a migration execution and does not change Production.
+
+| Phase | Status | Evidence |
+|---|---|---|
+| 1. Schema parity | **NOT RUN / UNVERIFIED** — no source/target credentials; owner-provided target: 31 tables, 0 rows, 3 migration records; no SQL applied | [Schema parity report](../production/SUPABASE_SCHEMA_PARITY_2026-12-31.md) |
+| 2. Security / RLS | SQL prepared, **NOT APPLIED** — roles not created, RLS not enabled, PostgREST/grants audit pending | [Security migration plan](../production/SUPABASE_SECURITY_MIGRATION_PLAN_2026-12-31.md) |
+| 3. App compatibility | Generic PostgreSQL wording; SSL `verify-full` preserved; port-6543 pooler uses `NullPool` + `prepare_threshold=None`; ordinary PG pool defaults 2/1/recycle 300; no frontend DB changes; latency unverified | `backend/app/database.py`, `backend/app/core/config.py`, `backend/start.sh` |
+| 4. Source export | PowerShell tooling and runbook ready; **NOT EXECUTED** — source access absent, no backup/export exists | [Migration runbook](../production/SUPABASE_MIGRATION_RUNBOOK_2026-12-31.md) |
+| 5. Data migration | **NOT RUN** — no counts/parity, no target backup taken | Readiness doc |
+| 6. Vercel Preview | **NOT PREPARED** — no Production variable changed, no deploy | Readiness doc |
+| 7. Backup / recovery | Free plan, no native backup/PITR; manual encrypted tooling prepared but not executed; RPO/RTO documented | [Backup/PITR evaluation](../production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md) |
+
+Full readiness record, validation evidence, and no-production-change confirmation: [`SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md).
+
+## 8. Remaining blockers
 
 1. Prove the actual Production database host/provider through owner-authorized verification.
 2. Replace the invalid `127.0.0.1` database URL only after that verification.
@@ -72,7 +93,7 @@ Full evaluation: [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_20
 
 After those items are satisfied, run the read-only Production dry-run and D-012 preflight, complete the remaining release gates, and only then proceed with release promotion and post-deploy verification.
 
-## 8. Gate status
+## 9. Gate status
 
 | Gate / milestone | Status |
 |---|---|
@@ -85,10 +106,10 @@ After those items are satisfied, run the read-only Production dry-run and D-012 
 | Post-deploy smoke for the new release | **NOT RUN.** |
 | PR #133 | **OPEN / DRAFT / not merged.** |
 
-## 9. Safety statement
+## 10. Safety statement
 
-- No SQL was executed and no production actions were taken as part of this documentation correction.
-- No migration was applied.
-- No code, workflow, cloud configuration, secret, database, or PR readiness state was changed by this documentation commit.
+- No SQL was executed and no production actions were taken as part of the documentation and migration-preparation work.
+- No migration was applied; no backup script was run against any database.
+- The migration-preparation commit adds reviewed tooling, tests, SQL (not applied), and documentation only; no cloud configuration, secret, database, or deployment setting was changed.
 - No secret values are included in this report or in `PR_BODY.md`.
 - **PR #133 remains OPEN and DRAFT.**

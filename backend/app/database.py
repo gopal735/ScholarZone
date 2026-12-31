@@ -1,13 +1,16 @@
 """SQLAlchemy engine and session lifecycle utilities."""
 
 import logging
+import os
 from collections.abc import Generator
 from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, inspect, text, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from .core.config import get_settings
 # Imported for its side effect: this registers the supervisor tables with
@@ -40,6 +43,35 @@ def _enforce_test_isolation(database_url: str) -> None:
             )
 
 
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        raise RuntimeError(f"Invalid {name}={raw!r}: must be a positive integer.") from None
+    if value <= 0:
+        raise RuntimeError(f"Invalid {name}={raw!r}: must be a positive integer.")
+    return value
+
+
+def _uses_shared_transaction_pooler(database_url: str) -> bool:
+    """Supabase's shared transaction pooler listens on port 6543.
+
+    Shared transaction pooling does not support prepared statements, and each
+    transaction may land on a different backend connection, so server-side
+    session state and connection pools must not be reused across requests.
+    Provider identity is deliberately not inferred from the hostname; the
+    port alone selects this safe mode.
+    """
+    try:
+        url = make_url(database_url)
+    except Exception:
+        return False
+    return url.get_backend_name() == "postgresql" and url.port == 6543
+
+
 def engine_for(database_url: str) -> Engine:
     """Build an engine for an arbitrary database URL, with the same
     normalisation the application uses.
@@ -67,7 +99,20 @@ def engine_for(database_url: str) -> Engine:
             connect_args["sslrootcert"] = root_cert
     engine_kwargs: dict = {"connect_args": connect_args, "pool_pre_ping": True}
     if database_url.startswith("postgresql"):
-        engine_kwargs["pool_timeout"] = 10
+        if _uses_shared_transaction_pooler(database_url):
+            engine_kwargs["poolclass"] = NullPool
+            connect_args["prepare_threshold"] = None
+        else:
+            engine_kwargs["pool_size"] = _positive_int_env(
+                "SCHOLARZONE_DB_POOL_SIZE", 2
+            )
+            engine_kwargs["max_overflow"] = _positive_int_env(
+                "SCHOLARZONE_DB_MAX_OVERFLOW", 1
+            )
+            engine_kwargs["pool_recycle"] = _positive_int_env(
+                "SCHOLARZONE_DB_POOL_RECYCLE", 300
+            )
+            engine_kwargs["pool_timeout"] = 10
     return create_engine(database_url, **engine_kwargs)
 
 
@@ -297,7 +342,7 @@ def _upgrade_maintenance_slot_schema(engine: Engine) -> None:
 
 
 def _upgrade_postgresql_schema(engine: Engine) -> None:
-    """Apply idempotent schema changes required by newer models on Neon.
+    """Apply idempotent schema changes required by newer models on PostgreSQL.
 
     Uses PostgreSQL-specific DDL with IF NOT EXISTS guards so this is safe
     to run on every application startup without dropping tables or modifying

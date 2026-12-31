@@ -63,7 +63,7 @@ def get_settings() -> Settings:
     """Read non-secret configuration from the process environment.
 
     In production, SCHOLARZONE_DATABASE_URL is required and must point to a
-    PostgreSQL (Neon) database. SQLite is never used as a fallback in
+    PostgreSQL database. SQLite is never used as a fallback in
     production. For development and test environments, SQLite is used when
     the variable is unset.
     """
@@ -74,11 +74,11 @@ def get_settings() -> Settings:
         if not database_url:
             raise RuntimeError(
                 "SCHOLARZONE_DATABASE_URL is required in production. "
-                "Configure a PostgreSQL (Neon) connection string before starting the application."
+                "Configure a PostgreSQL connection string before starting the application."
             )
         if database_url.startswith("sqlite"):
             raise RuntimeError(
-                "Production environment requires PostgreSQL (Neon), not SQLite. "
+                "Production environment requires PostgreSQL, not SQLite. "
                 "Set SCHOLARZONE_DATABASE_URL to a postgresql:// connection string."
             )
     else:
