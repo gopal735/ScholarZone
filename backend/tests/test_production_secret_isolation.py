@@ -490,13 +490,6 @@ class TestWorkflowSecretIsolation:
 
     @pytest.mark.parametrize("workflow", LEGACY_AUDIT_WORKFLOWS, ids=lambda p: p.name)
     def test_legacy_repository_secret_workflows_are_fail_closed(self, workflow):
-        if workflow.name == "db-state-check.yml":
-            data = _yaml(workflow)
-            condition = str(data["jobs"]["db-state"].get("if", "")).strip()
-            if condition == "${{ inputs.script == 'production_schema_admin.py' }}":
-                # TEMPORARY narrowed bridge guard for the one-off Production
-                # schema apply; reverted with the cleanup commit.
-                return
         _assert_all_jobs_fail_closed(workflow)
 
 
