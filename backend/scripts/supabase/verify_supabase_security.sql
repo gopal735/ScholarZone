@@ -125,9 +125,11 @@ SELECT count(*) FILTER (WHERE NOT c.relrowsecurity) AS tables_without_rls,
 
 -- -----------------------------------------------------------------------------
 -- 3. Policies
---    Expected: one policy per table named sz_v17_runtime_all_<table>,
+--    Expected: one runtime policy per table named sz_v17_runtime_all_<table>,
 --              role = scholarzone_v17_runtime, cmd = ALL,
---              qual = true, with_check = true.
+--              qual = true, with_check = true; and one read-only policy named
+--              sz_v17_ro_select_<table>, role = scholarzone_v17_ro,
+--              cmd = SELECT, qual = true.
 -- -----------------------------------------------------------------------------
 SELECT schemaname, tablename, policyname, roles, cmd, qual, with_check
   FROM pg_policies

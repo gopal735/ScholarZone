@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, make_url
+from sqlalchemy.pool import NullPool
 
 # Add backend to path
 BACKEND_DIR = Path(__file__).parent
@@ -302,6 +303,74 @@ def get_expected_schema(dialect: str) -> dict[str, dict]:
 # Database Engine & Identity Verification
 # ============================================================
 
+def _enforce_migration_ssl_policy(database_url: str, is_test: bool) -> str:
+    """Mirror app.database._enforce_ssl_policy for migration connections."""
+    if not database_url.startswith("postgresql"):
+        return database_url
+    lower = database_url.lower()
+    if lower.count("sslmode=") > 1:
+        raise RuntimeError("SAFETY VIOLATION: multiple sslmode parameters in database URL.")
+    if is_test:
+        if "sslmode=" not in lower:
+            database_url += ("&" if "?" in database_url else "?") + "sslmode=require"
+        return database_url
+
+    if "sslmode=" not in lower:
+        return database_url + ("&" if "?" in database_url else "?") + "sslmode=verify-full"
+
+    match = re.search(r"sslmode=([^&]+)", lower)
+    mode = (match.group(1) if match else "").strip()
+    if mode in ("require", "disable", "prefer", "allow"):
+        database_url = re.sub(
+            r"(?i)([?&]sslmode=)[^&]*",
+            r"\1verify-full",
+            database_url,
+            count=1,
+        )
+    elif mode not in ("verify-full", "verify-ca"):
+        raise RuntimeError(
+            "SAFETY VIOLATION: unsupported production database sslmode: " + mode
+        )
+    return database_url
+
+
+def _migration_root_cert(database_url: str, is_test: bool) -> str | None:
+    """Use certifi CA bundle for production PostgreSQL when unset."""
+    if not database_url.startswith("postgresql"):
+        return None
+    if is_test:
+        return None
+    lower = database_url.lower()
+    if lower.count("sslrootcert=") > 1:
+        raise RuntimeError("SAFETY VIOLATION: multiple sslrootcert parameters in database URL.")
+    if "sslrootcert=" in lower:
+        return None
+    import certifi
+
+    return certifi.where()
+
+
+def _uses_shared_transaction_pooler(database_url: str) -> bool:
+    try:
+        url = make_url(database_url)
+    except Exception:
+        return False
+    return url.get_backend_name() == "postgresql" and url.port == 6543
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        raise RuntimeError(f"Invalid {name}={raw!r}: must be a positive integer.") from None
+    if value <= 0:
+        raise RuntimeError(f"Invalid {name}={raw!r}: must be a positive integer.")
+    return value
+
+
 def get_production_engine() -> Engine:
     """Create engine for production database."""
     database_url = os.environ.get("SCHOLARZONE_DATABASE_URL")
@@ -332,16 +401,26 @@ def get_production_engine() -> Engine:
     if database_url.startswith("postgresql://"):
         database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
 
-    # Require SSL for PostgreSQL
-    if database_url.startswith("postgresql"):
-        if "sslmode=" not in database_url:
-            database_url += ("&" if "?" in database_url else "?") + "sslmode=require"
-
-    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+    connect_args: dict[str, Any] = {}
+    engine_kwargs: dict[str, Any] = {"pool_pre_ping": True}
+    if database_url.startswith("sqlite"):
+        connect_args["check_same_thread"] = False
     if database_url.startswith("postgresql"):
         connect_args["connect_timeout"] = 10
-
-    return create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
+        database_url = _enforce_migration_ssl_policy(database_url, is_test)
+        root_cert = _migration_root_cert(database_url, is_test)
+        if root_cert:
+            connect_args["sslrootcert"] = root_cert
+        if _uses_shared_transaction_pooler(database_url):
+            engine_kwargs["poolclass"] = NullPool
+            connect_args["prepare_threshold"] = None
+        else:
+            engine_kwargs["pool_size"] = _positive_int_env("SCHOLARZONE_DB_POOL_SIZE", 2)
+            engine_kwargs["max_overflow"] = _positive_int_env("SCHOLARZONE_DB_MAX_OVERFLOW", 1)
+            engine_kwargs["pool_recycle"] = _positive_int_env("SCHOLARZONE_DB_POOL_RECYCLE", 300)
+            engine_kwargs["pool_timeout"] = 10
+    engine_kwargs["connect_args"] = connect_args
+    return create_engine(database_url, **engine_kwargs)
 
 
 def _normalize_host(value: Any) -> str | None:

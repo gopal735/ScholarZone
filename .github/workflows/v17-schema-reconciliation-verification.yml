@@ -88,11 +88,7 @@ jobs:
     permissions:
       contents: read
     env:
-      SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
       SCHOLARZONE_ENVIRONMENT: production
-      SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
-      SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
-      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
     steps:
       - name: Checkout dispatched ref
         uses: actions/checkout@v4
@@ -120,11 +116,21 @@ jobs:
 
       - name: Run read-only schema reconciliation dry run
         working-directory: backend
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
         run: |
           python migrate_schema.py --dry-run --report --output ../schema_reconciliation_dry_run.json
 
       - name: Run D012 saved shortlist preflight
         working-directory: backend
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
         run: |
           python scripts/d012_saved_shortlist_preflight.py --json > ../d012_saved_shortlist_preflight.json
 

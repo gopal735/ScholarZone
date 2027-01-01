@@ -3,9 +3,10 @@
 
 This guard runs before any database connection is attempted. It refuses to
 proceed when required environment-scoped mapping variables are missing,
-disagree, resolve to a loopback address, or name the known historical Neon
-endpoint. Error messages identify the failing variable or condition only;
-secret values and full connection URLs are never printed.
+disagree, are (or resolve to) a loopback/unspecified address, or name either
+the pooler or direct known historical Neon endpoint. Error messages identify
+the failing variable or condition only; secret values and full connection URLs
+are never printed.
 """
 
 from __future__ import annotations
@@ -13,11 +14,15 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import os
+import socket
 import sys
 from typing import Mapping
 from urllib.parse import urlsplit
 
-HISTORICAL_NEON_HOST = "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech"
+HISTORICAL_NEON_HOSTS = {
+    "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech",
+    "ep-broad-block-ayrx86zn.c-5.us-east-2.aws.neon.tech",
+}
 ALLOWED_DATABASE_PROVIDERS = ("neon", "postgres")
 POSTGRES_SCHEMES = ("postgresql", "postgres")
 LOOPBACK_HOSTNAMES = {
@@ -36,6 +41,24 @@ def _normalize_host(host: str) -> str:
     return host.strip().strip("[]").rstrip(".").lower()
 
 
+def _hostname_resolves_to_loopback(host: str) -> bool:
+    try:
+        entries = socket.getaddrinfo(host, None)
+    except (socket.gaierror, OSError):
+        return False
+    for entry in entries:
+        sockaddr = entry[4]
+        if not isinstance(sockaddr, tuple) or not sockaddr:
+            continue
+        try:
+            address = ipaddress.ip_address(str(sockaddr[0]).split("%", 1)[0])
+        except ValueError:
+            continue
+        if address.is_loopback or address.is_unspecified:
+            return True
+    return False
+
+
 def _is_loopback_host(host: str) -> bool:
     normalized = _normalize_host(host)
     if not normalized:
@@ -45,7 +68,7 @@ def _is_loopback_host(host: str) -> bool:
     try:
         address = ipaddress.ip_address(normalized)
     except ValueError:
-        return False
+        return _hostname_resolves_to_loopback(normalized)
     return address.is_loopback or address.is_unspecified
 
 
@@ -84,7 +107,7 @@ def _validate_url_and_host(
         raise MappingError(
             f"{url_variable} host must not be a loopback or unspecified address"
         )
-    if _normalize_host(url_host) == HISTORICAL_NEON_HOST:
+    if _normalize_host(url_host) in HISTORICAL_NEON_HOSTS:
         raise MappingError(
             f"{url_variable} points to the known historical Neon host; "
             "it cannot be used as a Production credential"
@@ -93,7 +116,7 @@ def _validate_url_and_host(
         raise MappingError(
             f"{expected_host_variable} must not be a loopback or unspecified address"
         )
-    if _normalize_host(expected_host) == HISTORICAL_NEON_HOST:
+    if _normalize_host(expected_host) in HISTORICAL_NEON_HOSTS:
         raise MappingError(
             f"{expected_host_variable} points to the known historical Neon host; "
             "it cannot be used as a Production credential"

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +24,11 @@ HISTORICAL_BACKUP_WORKFLOW = (
     REPO / ".github" / "workflows" / "legacy-free-db-encrypted-backup.yml"
 )
 
-HISTORICAL_NEON_HOST = "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech"
+HISTORICAL_NEON_HOSTS = (
+    "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech",
+    "ep-broad-block-ayrx86zn.c-5.us-east-2.aws.neon.tech",
+)
+HISTORICAL_NEON_HOST = HISTORICAL_NEON_HOSTS[0]
 VALID_HOST = "db.production.example.org"
 VALID_PASSWORD = "unit-test-secret-password-9f4c2a"
 
@@ -125,18 +131,46 @@ class TestMappingGuard:
         assert missing_name in result.stderr
         _assert_no_secret_leak(result, VALID_PASSWORD)
 
+    @pytest.mark.parametrize("neon_host", HISTORICAL_NEON_HOSTS)
     @pytest.mark.parametrize("kind", ["migration", "readonly"])
-    def test_historical_neon_host_is_rejected(self, kind):
-        url = f"postgresql://user:{VALID_PASSWORD}@{HISTORICAL_NEON_HOST}:5432/scholarzone?sslmode=require"
+    def test_historical_neon_host_is_rejected(self, kind, neon_host):
+        url = f"postgresql://user:{VALID_PASSWORD}@{neon_host}:5432/scholarzone?sslmode=require"
         env = (
-            _migration_env(url, host=HISTORICAL_NEON_HOST)
+            _migration_env(url, host=neon_host)
             if kind == "migration"
-            else _readonly_env(url, host=HISTORICAL_NEON_HOST)
+            else _readonly_env(url, host=neon_host)
         )
         result = _run_guard(kind, env)
         assert result.returncode != 0
         assert "historical Neon host" in result.stderr
-        _assert_no_secret_leak(result, VALID_PASSWORD, HISTORICAL_NEON_HOST, url)
+        _assert_no_secret_leak(result, VALID_PASSWORD, neon_host, url)
+
+    @pytest.mark.parametrize("kind", ["migration", "readonly"])
+    @pytest.mark.parametrize("resolved_ip", ["127.0.0.1", "::1"])
+    def test_hostname_resolving_to_loopback_is_rejected(self, kind, resolved_ip, monkeypatch):
+        spec = importlib.util.spec_from_file_location(
+            "require_production_db_mapping", MAPPING_GUARD
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        family = socket.AF_INET6 if ":" in resolved_ip else socket.AF_INET
+        monkeypatch.setattr(
+            module.socket,
+            "getaddrinfo",
+            lambda *args, **kwargs: [
+                (family, socket.SOCK_STREAM, 6, "", (resolved_ip, 0))
+            ],
+        )
+        url = (
+            f"postgresql://u:{VALID_PASSWORD}@loopback-resolving.example.org:5432/db"
+        )
+        env = (
+            _migration_env(url, host="loopback-resolving.example.org")
+            if kind == "migration"
+            else _readonly_env(url, host="loopback-resolving.example.org")
+        )
+        with pytest.raises(module.MappingError, match="loopback or unspecified address"):
+            module.validate_mapping(kind, env)
 
     @pytest.mark.parametrize(
         "url,host",
@@ -245,10 +279,60 @@ class TestWorkflowSecretIsolation:
             "EXPECTED_DATABASE_HOST": "${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}",
             "DATABASE_PROVIDER": "${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}",
         }
+        mapping_vars = set(expected)
         for job_id in ("gate2-identity", "gate3-dependencies", "gate5-classification", "gate6-cycle-validation"):
-            env = data["jobs"][job_id].get("env", {})
-            for key, value in expected.items():
-                assert env.get(key) == value, f"{job_id} must map {key} from environment-scoped secret"
+            job = data["jobs"][job_id]
+            job_env = job.get("env", {})
+            assert not mapping_vars.intersection(job_env), (
+                f"{job_id} must not expose database mapping secrets at job level"
+            )
+            preflight = job["steps"][_step_index(job["steps"], "require_production_db_mapping.py")]
+            gate_script = {
+                "gate2-identity": "gate2_identity.py",
+                "gate3-dependencies": "gate3_dependencies.py",
+                "gate5-classification": "gate5_classification.py",
+                "gate6-cycle-validation": "gate6_cycle_validation.py",
+            }[job_id]
+            gate = job["steps"][_step_index(job["steps"], gate_script)]
+            for step in (preflight, gate):
+                step_env = step.get("env", {})
+                for key, value in expected.items():
+                    assert step_env.get(key) == value, (
+                        f"{job_id} step {step.get('name')!r} must map {key} "
+                        "from environment-scoped secret"
+                    )
+
+    def test_purge_gate4_shell_steps_do_not_interpolate_secrets(self):
+        data = _yaml(PURGE_WORKFLOW)
+        steps = data["jobs"]["gate4-backup"]["steps"]
+        for step in steps:
+            if isinstance(step, dict) and "run" in step:
+                assert "${{ secrets." not in str(step["run"]), (
+                    f"Gate 4 step {step.get('name')!r} must pass secrets via env, not run interpolation"
+                )
+        restore_check = steps[_step_index(steps, "RESTORE_TEST_PG* secrets not configured")]
+        step_env = restore_check.get("env", {})
+        for name in ("RESTORE_TEST_PGHOST", "RESTORE_TEST_PGPORT", "RESTORE_TEST_PGUSER", "RESTORE_TEST_PGPASSWORD"):
+            assert step_env.get(name) == f"${{{{ secrets.{name} }}}}"
+
+    def test_reconciliation_job_keeps_database_secrets_out_of_job_env(self):
+        job = _yaml(RECONCILIATION_WORKFLOW)["jobs"]["production-readonly-dry-run"]
+        job_env = job.get("env", {})
+        assert not {
+            "SCHOLARZONE_DATABASE_URL",
+            "SCHOLARZONE_EXPECTED_DB_IDENTIFIER",
+            "SCHOLARZONE_EXPECTED_DB_HOST",
+            "DATABASE_PROVIDER",
+        }.intersection(job_env)
+        assert "secrets." not in " ".join(str(v) for v in job_env.values())
+        steps = job["steps"]
+        for needle in (
+            "migrate_schema.py --dry-run",
+            "d012_saved_shortlist_preflight.py",
+            "require_production_db_mapping.py --kind readonly",
+        ):
+            step = steps[_step_index(steps, needle)]
+            assert step.get("env"), f"step {needle!r} must receive its own secret env"
 
     def test_purge_gate4_backup_mapping_unchanged(self):
         data = _yaml(PURGE_WORKFLOW)

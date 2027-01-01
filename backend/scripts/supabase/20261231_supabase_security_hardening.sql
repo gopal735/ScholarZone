@@ -23,7 +23,8 @@
 --   - Never grants anything to anon, authenticated, service_role or PUBLIC.
 --   - Creates roles WITHOUT passwords. The owner sets passwords out-of-band.
 --   - Enables RLS but deliberately does NOT use FORCE ROW LEVEL SECURITY.
---   - Adds per-table policies for scholarzone_v17_runtime only.
+--   - Adds per-table policies for scholarzone_v17_runtime and a SELECT
+--     policy for scholarzone_v17_ro.
 --   - Does not use auth.uid() (application auth is custom).
 --   - Is transactional and idempotent (safe to re-run after review).
 -- =============================================================================
@@ -246,8 +247,9 @@ $default_acl$;
 --   * revoke ALL privileges (including REFERENCES, TRIGGER, TRUNCATE) from
 --     anon, authenticated, service_role and PUBLIC
 --   * enable RLS (never FORCE - the owner must remain separate and bypass RLS)
---   * add one policy for scholarzone_v17_runtime only
---     (authorization stays at the FastAPI layer; no auth.uid() usage)
+--   * add one ALL policy for scholarzone_v17_runtime and one SELECT policy
+--     for scholarzone_v17_ro (authorization stays at the FastAPI layer;
+--     no auth.uid() usage)
 --   * grant runtime SELECT/INSERT/UPDATE/DELETE and read-only role SELECT
 -- -----------------------------------------------------------------------------
 
@@ -258,6 +260,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_approved_sources ON public.approved_sou
 CREATE POLICY sz_v17_runtime_all_approved_sources ON public.approved_sources
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_approved_sources ON public.approved_sources;
+CREATE POLICY sz_v17_ro_select_approved_sources ON public.approved_sources
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.approved_sources TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.approved_sources TO scholarzone_v17_ro;
 
@@ -268,6 +274,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_application_checklist_items ON public.a
 CREATE POLICY sz_v17_runtime_all_application_checklist_items ON public.application_checklist_items
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_application_checklist_items ON public.application_checklist_items;
+CREATE POLICY sz_v17_ro_select_application_checklist_items ON public.application_checklist_items
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.application_checklist_items TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.application_checklist_items TO scholarzone_v17_ro;
 
@@ -278,6 +288,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_application_records ON public.applicati
 CREATE POLICY sz_v17_runtime_all_application_records ON public.application_records
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_application_records ON public.application_records;
+CREATE POLICY sz_v17_ro_select_application_records ON public.application_records
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.application_records TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.application_records TO scholarzone_v17_ro;
 
@@ -288,6 +302,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_contact_templates ON public.contact_tem
 CREATE POLICY sz_v17_runtime_all_contact_templates ON public.contact_templates
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_contact_templates ON public.contact_templates;
+CREATE POLICY sz_v17_ro_select_contact_templates ON public.contact_templates
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.contact_templates TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.contact_templates TO scholarzone_v17_ro;
 
@@ -298,6 +316,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_content_fingerprints ON public.content_
 CREATE POLICY sz_v17_runtime_all_content_fingerprints ON public.content_fingerprints
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_content_fingerprints ON public.content_fingerprints;
+CREATE POLICY sz_v17_ro_select_content_fingerprints ON public.content_fingerprints
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.content_fingerprints TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.content_fingerprints TO scholarzone_v17_ro;
 
@@ -308,6 +330,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_deleted_closed_scholarships ON public.d
 CREATE POLICY sz_v17_runtime_all_deleted_closed_scholarships ON public.deleted_closed_scholarships
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_deleted_closed_scholarships ON public.deleted_closed_scholarships;
+CREATE POLICY sz_v17_ro_select_deleted_closed_scholarships ON public.deleted_closed_scholarships
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.deleted_closed_scholarships TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.deleted_closed_scholarships TO scholarzone_v17_ro;
 
@@ -318,6 +344,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_discovery_candidates ON public.discover
 CREATE POLICY sz_v17_runtime_all_discovery_candidates ON public.discovery_candidates
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_discovery_candidates ON public.discovery_candidates;
+CREATE POLICY sz_v17_ro_select_discovery_candidates ON public.discovery_candidates
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.discovery_candidates TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.discovery_candidates TO scholarzone_v17_ro;
 
@@ -328,6 +358,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_image_reviews ON public.image_reviews;
 CREATE POLICY sz_v17_runtime_all_image_reviews ON public.image_reviews
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_image_reviews ON public.image_reviews;
+CREATE POLICY sz_v17_ro_select_image_reviews ON public.image_reviews
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.image_reviews TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.image_reviews TO scholarzone_v17_ro;
 
@@ -338,6 +372,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_knowledge_edges ON public.knowledge_edg
 CREATE POLICY sz_v17_runtime_all_knowledge_edges ON public.knowledge_edges
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_knowledge_edges ON public.knowledge_edges;
+CREATE POLICY sz_v17_ro_select_knowledge_edges ON public.knowledge_edges
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.knowledge_edges TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.knowledge_edges TO scholarzone_v17_ro;
 
@@ -348,6 +386,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_knowledge_nodes ON public.knowledge_nod
 CREATE POLICY sz_v17_runtime_all_knowledge_nodes ON public.knowledge_nodes
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_knowledge_nodes ON public.knowledge_nodes;
+CREATE POLICY sz_v17_ro_select_knowledge_nodes ON public.knowledge_nodes
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.knowledge_nodes TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.knowledge_nodes TO scholarzone_v17_ro;
 
@@ -358,6 +400,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_maintenance_cursors ON public.maintenan
 CREATE POLICY sz_v17_runtime_all_maintenance_cursors ON public.maintenance_cursors
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_maintenance_cursors ON public.maintenance_cursors;
+CREATE POLICY sz_v17_ro_select_maintenance_cursors ON public.maintenance_cursors
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.maintenance_cursors TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.maintenance_cursors TO scholarzone_v17_ro;
 
@@ -368,6 +414,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_maintenance_runs ON public.maintenance_
 CREATE POLICY sz_v17_runtime_all_maintenance_runs ON public.maintenance_runs
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_maintenance_runs ON public.maintenance_runs;
+CREATE POLICY sz_v17_ro_select_maintenance_runs ON public.maintenance_runs
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.maintenance_runs TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.maintenance_runs TO scholarzone_v17_ro;
 
@@ -378,6 +428,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_maintenance_slots ON public.maintenance
 CREATE POLICY sz_v17_runtime_all_maintenance_slots ON public.maintenance_slots
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_maintenance_slots ON public.maintenance_slots;
+CREATE POLICY sz_v17_ro_select_maintenance_slots ON public.maintenance_slots
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.maintenance_slots TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.maintenance_slots TO scholarzone_v17_ro;
 
@@ -388,6 +442,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_professor_availability ON public.profes
 CREATE POLICY sz_v17_runtime_all_professor_availability ON public.professor_availability
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_professor_availability ON public.professor_availability;
+CREATE POLICY sz_v17_ro_select_professor_availability ON public.professor_availability
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.professor_availability TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.professor_availability TO scholarzone_v17_ro;
 
@@ -398,6 +456,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_professor_outreach_records ON public.pr
 CREATE POLICY sz_v17_runtime_all_professor_outreach_records ON public.professor_outreach_records
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_professor_outreach_records ON public.professor_outreach_records;
+CREATE POLICY sz_v17_ro_select_professor_outreach_records ON public.professor_outreach_records
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.professor_outreach_records TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.professor_outreach_records TO scholarzone_v17_ro;
 
@@ -408,6 +470,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_professor_profiles ON public.professor_
 CREATE POLICY sz_v17_runtime_all_professor_profiles ON public.professor_profiles
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_professor_profiles ON public.professor_profiles;
+CREATE POLICY sz_v17_ro_select_professor_profiles ON public.professor_profiles
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.professor_profiles TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.professor_profiles TO scholarzone_v17_ro;
 
@@ -418,6 +484,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_purge_execution_ledger ON public.purge_
 CREATE POLICY sz_v17_runtime_all_purge_execution_ledger ON public.purge_execution_ledger
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_purge_execution_ledger ON public.purge_execution_ledger;
+CREATE POLICY sz_v17_ro_select_purge_execution_ledger ON public.purge_execution_ledger
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.purge_execution_ledger TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.purge_execution_ledger TO scholarzone_v17_ro;
 
@@ -428,6 +498,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_saved_scholarships ON public.saved_scho
 CREATE POLICY sz_v17_runtime_all_saved_scholarships ON public.saved_scholarships
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_saved_scholarships ON public.saved_scholarships;
+CREATE POLICY sz_v17_ro_select_saved_scholarships ON public.saved_scholarships
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.saved_scholarships TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.saved_scholarships TO scholarzone_v17_ro;
 
@@ -438,6 +512,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarship_fetch_attempts ON public.sc
 CREATE POLICY sz_v17_runtime_all_scholarship_fetch_attempts ON public.scholarship_fetch_attempts
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarship_fetch_attempts ON public.scholarship_fetch_attempts;
+CREATE POLICY sz_v17_ro_select_scholarship_fetch_attempts ON public.scholarship_fetch_attempts
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarship_fetch_attempts TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarship_fetch_attempts TO scholarzone_v17_ro;
 
@@ -448,6 +526,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarship_professor_links ON public.s
 CREATE POLICY sz_v17_runtime_all_scholarship_professor_links ON public.scholarship_professor_links
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarship_professor_links ON public.scholarship_professor_links;
+CREATE POLICY sz_v17_ro_select_scholarship_professor_links ON public.scholarship_professor_links
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarship_professor_links TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarship_professor_links TO scholarzone_v17_ro;
 
@@ -458,6 +540,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarship_restore_records ON public.s
 CREATE POLICY sz_v17_runtime_all_scholarship_restore_records ON public.scholarship_restore_records
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarship_restore_records ON public.scholarship_restore_records;
+CREATE POLICY sz_v17_ro_select_scholarship_restore_records ON public.scholarship_restore_records
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarship_restore_records TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarship_restore_records TO scholarzone_v17_ro;
 
@@ -468,6 +554,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarship_reviews ON public.scholarsh
 CREATE POLICY sz_v17_runtime_all_scholarship_reviews ON public.scholarship_reviews
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarship_reviews ON public.scholarship_reviews;
+CREATE POLICY sz_v17_ro_select_scholarship_reviews ON public.scholarship_reviews
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarship_reviews TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarship_reviews TO scholarzone_v17_ro;
 
@@ -478,6 +568,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarship_snapshots ON public.scholar
 CREATE POLICY sz_v17_runtime_all_scholarship_snapshots ON public.scholarship_snapshots
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarship_snapshots ON public.scholarship_snapshots;
+CREATE POLICY sz_v17_ro_select_scholarship_snapshots ON public.scholarship_snapshots
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarship_snapshots TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarship_snapshots TO scholarzone_v17_ro;
 
@@ -488,6 +582,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarship_supervisor_coverage ON publ
 CREATE POLICY sz_v17_runtime_all_scholarship_supervisor_coverage ON public.scholarship_supervisor_coverage
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarship_supervisor_coverage ON public.scholarship_supervisor_coverage;
+CREATE POLICY sz_v17_ro_select_scholarship_supervisor_coverage ON public.scholarship_supervisor_coverage
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarship_supervisor_coverage TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarship_supervisor_coverage TO scholarzone_v17_ro;
 
@@ -498,6 +596,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarship_verification_history ON pub
 CREATE POLICY sz_v17_runtime_all_scholarship_verification_history ON public.scholarship_verification_history
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarship_verification_history ON public.scholarship_verification_history;
+CREATE POLICY sz_v17_ro_select_scholarship_verification_history ON public.scholarship_verification_history
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarship_verification_history TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarship_verification_history TO scholarzone_v17_ro;
 
@@ -508,6 +610,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_scholarships ON public.scholarships;
 CREATE POLICY sz_v17_runtime_all_scholarships ON public.scholarships
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_scholarships ON public.scholarships;
+CREATE POLICY sz_v17_ro_select_scholarships ON public.scholarships
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scholarships TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.scholarships TO scholarzone_v17_ro;
 
@@ -518,6 +624,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_source_health ON public.source_health;
 CREATE POLICY sz_v17_runtime_all_source_health ON public.source_health
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_source_health ON public.source_health;
+CREATE POLICY sz_v17_ro_select_source_health ON public.source_health
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.source_health TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.source_health TO scholarzone_v17_ro;
 
@@ -528,6 +638,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_student_profiles ON public.student_prof
 CREATE POLICY sz_v17_runtime_all_student_profiles ON public.student_profiles
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_student_profiles ON public.student_profiles;
+CREATE POLICY sz_v17_ro_select_student_profiles ON public.student_profiles
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.student_profiles TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.student_profiles TO scholarzone_v17_ro;
 
@@ -538,6 +652,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_supervisor_source_evidence ON public.su
 CREATE POLICY sz_v17_runtime_all_supervisor_source_evidence ON public.supervisor_source_evidence
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_supervisor_source_evidence ON public.supervisor_source_evidence;
+CREATE POLICY sz_v17_ro_select_supervisor_source_evidence ON public.supervisor_source_evidence
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.supervisor_source_evidence TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.supervisor_source_evidence TO scholarzone_v17_ro;
 
@@ -548,6 +666,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_user_sessions ON public.user_sessions;
 CREATE POLICY sz_v17_runtime_all_user_sessions ON public.user_sessions
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_user_sessions ON public.user_sessions;
+CREATE POLICY sz_v17_ro_select_user_sessions ON public.user_sessions
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_sessions TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.user_sessions TO scholarzone_v17_ro;
 
@@ -558,6 +680,10 @@ DROP POLICY IF EXISTS sz_v17_runtime_all_users ON public.users;
 CREATE POLICY sz_v17_runtime_all_users ON public.users
     FOR ALL TO scholarzone_v17_runtime
     USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS sz_v17_ro_select_users ON public.users;
+CREATE POLICY sz_v17_ro_select_users ON public.users
+    FOR SELECT TO scholarzone_v17_ro
+    USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.users TO scholarzone_v17_runtime;
 GRANT SELECT ON TABLE public.users TO scholarzone_v17_ro;
 

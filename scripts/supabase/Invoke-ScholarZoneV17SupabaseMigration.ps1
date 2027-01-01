@@ -451,11 +451,18 @@ function Get-VerifiedManifest {
         throw "$Label GPG recipient fingerprint does not match the supplied fingerprint."
     }
     $cipherName = [string](Get-RequiredProperty -Object $manifest -Name 'ciphertext_file' -Label $Label)
-    if ([string]::IsNullOrWhiteSpace($cipherName) -or ($cipherName -match '[\\/]') -or ($cipherName -eq '.') -or ($cipherName -eq '..')) {
+    if ([string]::IsNullOrWhiteSpace($cipherName) -or ($cipherName -match '[\\/:]') -or ($cipherName -eq '.') -or ($cipherName -eq '..')) {
         throw "$Label has an invalid ciphertext_file value."
     }
     $directory = [System.IO.Path]::GetDirectoryName($full)
-    $cipherPath = [System.IO.Path]::Combine($directory, $cipherName)
+    $cipherPath = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($directory, $cipherName))
+    $directoryFull = [System.IO.Path]::GetFullPath($directory)
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $alternate = [System.IO.Path]::AltDirectorySeparatorChar
+    $directoryPrefix = $directoryFull.TrimEnd([char[]]@($separator, $alternate)) + $separator
+    if (-not $cipherPath.StartsWith($directoryPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "$Label has an invalid ciphertext_file value."
+    }
     if (-not [System.IO.File]::Exists($cipherPath)) {
         throw "$Label ciphertext file was not found."
     }

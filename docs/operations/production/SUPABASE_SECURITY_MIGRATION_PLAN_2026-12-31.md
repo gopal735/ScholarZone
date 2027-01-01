@@ -75,7 +75,9 @@ No DDL privileges are granted to the runtime role. Note: PostgreSQL default `USA
 ### 4.3 RLS and policies
 
 - `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` on all 31 allowlisted tables. **No** `FORCE ROW LEVEL SECURITY`.
-- One table-specific policy per table: `sz_v17_runtime_all_<table>`, `FOR ALL TO scholarzone_v17_runtime USING (true) WITH CHECK (true)`.
+- Two table-specific policies per table:
+  - `sz_v17_runtime_all_<table>`: `FOR ALL TO scholarzone_v17_runtime USING (true) WITH CHECK (true)`.
+  - `sz_v17_ro_select_<table>`: `FOR SELECT TO scholarzone_v17_ro USING (true)` (without it, the read-only role's SELECT grant would be blocked by RLS).
 - No policy is created for `anon`, `authenticated`, `service_role`, or `PUBLIC`.
 - No `auth.uid()` or Supabase Auth assumptions: ScholarZone uses custom application auth (`users` + opaque `user_sessions`), so authorization remains at the FastAPI layer. RLS here is a Supabase exposure boundary, not the app authorization layer.
 - Existing policies for client roles cause the preflight to abort rather than being silently removed.
@@ -92,7 +94,7 @@ Run `verify_supabase_security.sql` after applying. It covers:
 
 1. Table set vs. allowlist.
 2. RLS enabled / `relforcerowsecurity=false` / owner is not an app role.
-3. All policies, zero client-role policies, one runtime policy per table.
+3. All policies, zero client-role policies, one runtime policy and one read-only SELECT policy per table.
 4. Direct and effective table grants (including TRUNCATE/REFERENCES/TRIGGER flags), column-level grants.
 5. Sequence ACLs and effective sequence privileges.
 6. Role attributes, role memberships, and object ownership for the two app roles.
@@ -121,8 +123,8 @@ Expected results are documented next to each query.
 
 ## 8. Validation performed in this task
 
-- Static SQL parsed with `pglast` (PostgreSQL parser): both files parsed OK (migration: 200 statements; verification: 24 statements). All four `DO` block PL/pgSQL bodies also parsed OK with `pglast.parse_plpgsql`.
-- Statement audit: 31 table revokes, 31 RLS enables, 31 runtime policies (unique names, max length 51), 31 runtime DML grants, 31 read-only SELECT grants; allowlists match across blocks; verification contains SELECT statements only.
+- Static SQL parsed with `pglast` (PostgreSQL parser): both files parsed OK (migration: 262 statements; verification: 24 statements). All four `DO` block PL/pgSQL bodies also parsed OK with `pglast.parse_plpgsql`.
+- Statement audit: 31 table revokes, 31 RLS enables, 31 runtime policies, 31 read-only SELECT policies (unique names, max length 51), 31 runtime DML grants, 31 read-only SELECT grants; allowlists match across blocks; verification contains SELECT statements only.
 - No local PostgreSQL server/binary (`psql`, `docker`, `initdb`) was available on this machine and `pgserver` had no compatible distribution, so the scripts were **not executed against a live PostgreSQL instance**. They must be reviewed and executed only by the owner against the audited target.
 - No Supabase connection, no SQL execution, no cloud/secret changes, no commit.
 

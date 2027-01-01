@@ -579,6 +579,70 @@ class TestIdentityVerification:
         assert result["host_match_method"] == "none"
 
 
+class TestProductionEnginePolicy:
+    """Tests for production migration engine SSL, CA bundle and pool selection."""
+
+    def _capture_engine(self, url: str, *, environment: str = "production"):
+        env = {
+            "SCHOLARZONE_DATABASE_URL": url,
+            "SCHOLARZONE_ENVIRONMENT": environment,
+            "SCHOLARZONE_EXPECTED_DB_IDENTIFIER": "prod-db",
+            "SCHOLARZONE_EXPECTED_DB_HOST": "db.production.example.org",
+        }
+        with patch.dict(os.environ, env, clear=True), patch(
+            "migrate_schema.create_engine"
+        ) as mock_create_engine:
+            mock_create_engine.return_value = MagicMock()
+            get_production_engine()
+            called_args, called_kwargs = mock_create_engine.call_args
+        return called_args[0], called_kwargs
+
+    def test_production_engine_enforces_verify_full_and_certifi(self):
+        url, kwargs = self._capture_engine(
+            "postgresql://u:p@db.production.example.org:5432/scholarzone"
+        )
+        assert "sslmode=verify-full" in url
+        assert "postgresql+psycopg://" in url
+        assert kwargs["connect_args"]["sslrootcert"].endswith("cacert.pem")
+        assert kwargs["pool_size"] == 2
+        assert kwargs["max_overflow"] == 1
+        assert kwargs["pool_recycle"] == 300
+        assert kwargs["pool_timeout"] == 10
+
+    @pytest.mark.parametrize("mode", ["require", "prefer", "allow", "disable"])
+    def test_production_engine_upgrades_weak_sslmode(self, mode):
+        url, kwargs = self._capture_engine(
+            f"postgresql://u:p@db.production.example.org:5432/scholarzone?sslmode={mode}"
+        )
+        assert "sslmode=verify-full" in url
+        assert "sslrootcert=" not in url
+        assert kwargs["connect_args"]["sslrootcert"].endswith("cacert.pem")
+
+    def test_production_engine_rejects_unsupported_sslmode(self):
+        with pytest.raises(RuntimeError, match="unsupported production database sslmode"):
+            self._capture_engine(
+                "postgresql://u:p@db.production.example.org:5432/scholarzone?sslmode=bogus"
+            )
+
+    def test_production_engine_port_6543_uses_null_pool_and_no_prepared_statements(self):
+        url, kwargs = self._capture_engine(
+            "postgresql://u:p@db.production.example.org:6543/scholarzone"
+        )
+        assert "sslmode=verify-full" in url
+        assert kwargs["poolclass"].__name__ == "NullPool"
+        assert kwargs["connect_args"]["prepare_threshold"] is None
+        assert "pool_size" not in kwargs
+        assert "max_overflow" not in kwargs
+
+    def test_test_environment_keeps_current_ssl_behavior(self):
+        url, kwargs = self._capture_engine(
+            "postgresql://u:p@db.production.example.org:5432/scholarzone",
+            environment="test",
+        )
+        assert "sslmode=require" in url
+        assert "sslrootcert" not in kwargs["connect_args"]
+
+
 # ============================================================
 # Backup/PITR Gate Tests
 # ============================================================

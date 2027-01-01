@@ -98,11 +98,6 @@ jobs:
       contents: read
       id-token: write
     # Enforce confirm_environment for production-connected gates
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
-      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -126,10 +121,20 @@ jobs:
           pip install -r backend/requirements.txt --quiet
 
       - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Verify Production Identity
         id: identity
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate2_identity.py
 
       - name: Upload Gate 2 Results
@@ -146,11 +151,6 @@ jobs:
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
-      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -174,10 +174,20 @@ jobs:
           pip install -r backend/requirements.txt --quiet
 
       - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Verify Production Dependencies
         id: deps
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate3_dependencies.py
 
       - name: Upload Gate 3 Results
@@ -226,8 +236,13 @@ jobs:
           exit 1
 
       - name: Verify restore test environment variables
+        env:
+          RESTORE_TEST_PGHOST: ${{ secrets.RESTORE_TEST_PGHOST }}
+          RESTORE_TEST_PGPORT: ${{ secrets.RESTORE_TEST_PGPORT }}
+          RESTORE_TEST_PGUSER: ${{ secrets.RESTORE_TEST_PGUSER }}
+          RESTORE_TEST_PGPASSWORD: ${{ secrets.RESTORE_TEST_PGPASSWORD }}
         run: |
-          if [ -z "${{ secrets.RESTORE_TEST_PGHOST }}" ] || [ -z "${{ secrets.RESTORE_TEST_PGPORT }}" ] || [ -z "${{ secrets.RESTORE_TEST_PGUSER }}" ] || [ -z "${{ secrets.RESTORE_TEST_PGPASSWORD }}" ]; then
+          if [ -z "${RESTORE_TEST_PGHOST:-}" ] || [ -z "${RESTORE_TEST_PGPORT:-}" ] || [ -z "${RESTORE_TEST_PGUSER:-}" ] || [ -z "${RESTORE_TEST_PGPASSWORD:-}" ]; then
             echo "ERROR: RESTORE_TEST_PG* secrets not configured"
             exit 1
           fi
@@ -307,11 +322,6 @@ jobs:
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
-      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -335,10 +345,20 @@ jobs:
           pip install -r backend/requirements.txt --quiet
 
       - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Validate Target Classification
         id: classification
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate5_classification.py
 
       - name: Upload Gate 5 Results
@@ -355,11 +375,6 @@ jobs:
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
-      DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -383,10 +398,20 @@ jobs:
           pip install -r backend/requirements.txt --quiet
 
       - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python backend/scripts/require_production_db_mapping.py --kind readonly
 
       - name: Validate Application Cycles
         id: cycle
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate6_cycle_validation.py
 
       - name: Upload Gate 6 Results
