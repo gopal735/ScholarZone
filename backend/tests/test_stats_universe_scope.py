@@ -64,6 +64,7 @@ def _add(session, sid: int, **kw) -> int:
             country=kw.get("country", "Testland"),
             degree=kw.get("degree", "Master"),
             funding=kw.get("funding", "Fully Funded"),
+            fully_funded=kw.get("fully_funded"),
             status=kw.get("status", "open"),
             is_verified=kw.get("is_verified", True),
             is_archived=kw.get("is_archived", False),
@@ -376,3 +377,71 @@ def test_no_hardcoded_review_constant_in_the_counting_layer():
     source = inspect.getsource(cat)
     for constant in ("= 22", "== 22", "= 25", "== 25"):
         assert constant not in source, constant
+
+
+# ---------------------------------------------------------------------------
+# fully_funded uses the canonical tri-state boolean, never funding text
+# ---------------------------------------------------------------------------
+
+
+def test_stats_fully_funded_matches_the_list_filter(factory):
+    """The stats aggregate and ``?fully_funded=true`` count the same rows."""
+    from app.repositories.scholarships import list_scholarships
+    from app.schemas import FullyFundedFilter, ScholarshipQuery
+
+    session = factory()
+    # Boolean true is authoritative regardless of funding wording.
+    _add(session, 1, fully_funded=True, funding="Partial funding")
+    _add(session, 2, fully_funded=True, funding="")
+    # Legacy text saying "Fully Funded" must not override the boolean.
+    _add(session, 3, fully_funded=False, funding="Fully Funded")
+    _add(session, 4, fully_funded=None, funding="Fully Funded")
+    _add(session, 5, fully_funded=None, funding="fully funded tuition")
+    _add(session, 6, fully_funded=False, funding="Fully Funded (legacy)")
+    # Hidden rows that are boolean true must stay excluded from both surfaces.
+    _add(session, 7, fully_funded=True, is_archived=True)
+    _add(session, 8, fully_funded=True, verification_status="quarantined")
+    _add(session, 9, fully_funded=True, status="closed")
+    session.commit()
+
+    _, total = list_scholarships(
+        session, ScholarshipQuery(fully_funded=FullyFundedFilter.TRUE)
+    )
+    counts = cat.catalogue_counts(session)
+
+    assert total == 2
+    assert counts["fully_funded"] == total
+    assert cat.catalogue_summary(counts)["fully_funded"] == total
+
+
+def test_stats_fully_funded_endpoint_matches_list_endpoint(factory):
+    """End-to-end: ``/scholarships/stats`` agrees with the directory filter."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.database import get_db
+    from app.routers.scholarships import router
+
+    session = factory()
+    _add(session, 1, fully_funded=True, funding="Partial funding")
+    _add(session, 2, fully_funded=False, funding="Fully Funded")
+    _add(session, 3, fully_funded=None, funding="Fully Funded")
+    _add(session, 4, fully_funded=True, is_archived=True)
+    session.commit()
+
+    def override_get_db():
+        yield session
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            stats = client.get("/api/scholarships/stats").json()
+            listing = client.get(
+                "/api/scholarships", params={"fully_funded": "true"}
+            ).json()
+    finally:
+        app.dependency_overrides.clear()
+
+    assert listing["pagination"]["total"] == 1
+    assert stats["fully_funded"] == listing["pagination"]["total"]
