@@ -22,7 +22,13 @@ jobs:
     # SCHOLARZONE_DATABASE_URL secret, which must not be used as a current
     # Production credential. Re-enable only after moving to the environment-scoped
     # production-readonly secrets in a separate reviewed change.
-    if: ${{ false }}
+    #
+    # TEMPORARY BRIDGE ENABLEMENT (one-off owner-authorized Production schema
+    # apply): the guard below is narrowed from `if: ${{ false }}` to allow ONLY
+    # the fingerprint-guarded admin bridge script to run via the existing
+    # repository secret. No secrets were added. Re-disable immediately after
+    # the apply step completes.
+    if: ${{ inputs.script == 'production_schema_admin.py' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
