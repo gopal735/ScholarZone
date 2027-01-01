@@ -1,6 +1,6 @@
 # Production Schema Migration Rehearsal Approval Package — 2026-12-31
 
-**STATUS: REHEARSAL PASSED — PRODUCTION APPLY NOT APPROVED / NOT APPLIED**
+**STATUS: REHEARSAL PASSED — PRODUCTION APPLY EXECUTED 2027-01-01 (run `53135593145`, head `eef9d6c0`)**
 
 - **Local path:** `C:\Users\GopaL\Desktop\Projects folder\ScholarZone-v17-final-release`
 - **Remote repository:** `gopal735/ScholarZone`
@@ -13,7 +13,7 @@
 - **Evidence location (outside repo, sanitized):** `C:\Users\GopaL\.scholarzone\validation-reports\` — summary `2026-12-31-migration-rehearsal-summary.json`, plus baseline/post metadata, contract-check, dry-run plan, ORM, post-verify, and cleanup JSON records.
 - **Related:** [`LEGACY_BACKUP_VALIDATION_2026-12-31.md`](LEGACY_BACKUP_VALIDATION_2026-12-31.md), [`LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md`](LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md), [`SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md), [`V17_FINAL_PRODUCTION_RELEASE_REPORT.md`](V17_FINAL_PRODUCTION_RELEASE_REPORT.md), [`PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md`](PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md)
 
-This package is the **approval request** for a future Production schema migration. The isolated rehearsal passed, but **Production apply has not been approved and was not applied**. Production drift, roles, extensions, and target parity remain unverified.
+This package was the **approval request** for the Production schema migration. The isolated rehearsal passed, and the Production schema migration was **executed on 2027-01-01** via workflow run `53135593145` (head `eef9d6c0`) using the exact rehearsed migration SQL. See the execution record in §11. Supabase target parity remains unverified/unexecuted.
 
 ## 1. Backup verification background
 
@@ -206,7 +206,7 @@ Original 29 sequence values were verified unchanged.
 - **Preserve the backup** (and its encryption key) until independent target verification is complete.
 - No rollback rehearsal was performed in the isolated rehearsal; the restore path is the reviewed fallback.
 
-## 7. Approval checklist (Production apply — NOT YET APPROVED)
+## 7. Approval checklist (historical — Production apply executed 2027-01-01)
 
 - [ ] **Owner sign-off** for Production schema apply (explicit approval, not implied by this package).
 - [ ] **Maintenance window** scheduled and communicated; application write freeze plan agreed.
@@ -215,7 +215,7 @@ Original 29 sequence values were verified unchanged.
 - [ ] **Target and rollback plan** confirmed (owner, runbook, reverse-migration decision if any).
 - [ ] **Final dry-run** on the verified Production copy: `migrate_schema.py --dry-run` exit 0; planned statement count and D-012 pre-state reviewed.
 - [ ] **Gate status** reviewed — no Production schema apply until Production provider/connection is verified, Production backup/restore gate is passed, and remaining blockers are cleared (see release report).
-- [ ] **No Production apply yet** — this rehearsal does not authorize or perform a Production write.
+- [x] **Production apply executed 2027-01-01** via workflow run `53135593145` (head `eef9d6c0`) using the exact rehearsed migration SQL — see §11.
 
 ## 8. Limitations
 
@@ -228,15 +228,24 @@ Original 29 sequence values were verified unchanged.
 
 ## 9. Safety confirmation
 
-- **Production apply: NOT APPROVED / NOT APPLIED.**
-- No Production, Vercel, or Supabase data or configuration was changed.
-- No SQL was applied to any live or external target.
-- The rehearsal repository worktree remained clean before and after; only this documentation commit records the result.
+- **Production apply: EXECUTED 2027-01-01** via workflow run `53135593145` (head `eef9d6c0`) using the exact rehearsed migration SQL; no ad hoc/manual SQL was applied.
+- No SQL was applied to the Supabase target.
+- The rehearsal repository worktree remained clean before and after; the rehearsal evidence was recorded in a documentation commit.
 - **PR #133 remains OPEN, DRAFT, and unmerged.**
 
-## 10. Latest verification pass — 2027-01-01 (head `3b36ef40`)
+## 10. Earlier verification pass — 2027-01-01 (head `3b36ef40`; historical)
 
-- No Production backup, backup restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable.
-- The isolated PG17.8 rehearsal remains historical/isolated evidence; it is not current Production verification. **Production apply is NOT APPROVED / NOT APPLIED.**
+- At the time of that pass, no Production backup, backup restore, dry-run, migration apply, or live API smoke test had been performed because the verified Production database credential was unavailable.
 - Historical encrypted backup intact; local copy and private key outside the repository; GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`; second approved secure copy **NOT MADE**; no external upload.
-- **PR #133 remains OPEN, DRAFT, and unmerged.**
+- Superseded by the Production migration execution recorded in §11.
+
+## 11. Production migration execution record — 2027-01-01
+
+- **Production database:** Neon project `noisy-voice-39538737`, database `neondb`, host `ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech`; owner accepted as current Production.
+- **Fresh Production backup:** run `52970259605` attempt 2; ciphertext SHA-256 `5fe52f1d0c305a24a2ce4f492565d667a09080c71d8f9515b8c703d7b0bae109`; plaintext SHA-256 `977fe43414ad4a78101ba1be8a39b35d5676e3abe39ee7eba90cd00880e05b62`; 31 tables, 5,127 rows, 339 scholarships; isolated PG18 restore succeeded.
+- **Apply:** workflow run `53135593145` (head `eef9d6c0`) on 2027-01-01 using the exact rehearsed migration SQL (`backend/migrations/20261229_schema_reconciliation_production.sql`, SHA-256 `dcc1d348635497b0693b5bdc906611b49d6174afdfb62d3c49e7637ee9bcb97d`).
+- **Result:** before 31 tables / 5,127 rows / 339 scholarships; after 37 tables / 5,127 rows / 339 scholarships; `post_migration_verify.py` exit 0; all release objects verified.
+- **Post-migration live API:** `/api/health` 200; `/api/scholarships/stats` 200 total 333; list 200; detail 200 for id `533`; missing id returns 404; filters, search, and pagination tested; unauthenticated applications endpoint 401. Authenticated user journeys not fully exercised without an account.
+- **Role finding:** current runtime connects as `neondb_owner` with broad role attributes (`createrole`, `createdb`, `bypassrls`, `neon_superuser` membership); no role change was made; separate restricted runtime role recommended as a follow-up.
+- **Release state:** PR #133 remains **OPEN / DRAFT**; deployment pending.
+- The temporary Production admin bridge was re-disabled (`db-state-check.yml` remains fail-closed `if: ${{ false }}`) and the temporary admin script and test were removed after completion.
