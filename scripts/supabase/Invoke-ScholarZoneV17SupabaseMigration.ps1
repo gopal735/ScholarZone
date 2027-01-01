@@ -52,6 +52,46 @@ function Assert-EnvVarName {
     }
 }
 
+function Resolve-CanonicalFilesystemPath {
+    param([string]$Path)
+    $full = [System.IO.Path]::GetFullPath($Path)
+    $root = [System.IO.Path]::GetPathRoot($full)
+    if ([string]::IsNullOrEmpty($root)) {
+        return $full
+    }
+    $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $remaining = $full.Substring($root.Length)
+    $parts = $remaining.Split($separators, [System.StringSplitOptions]::RemoveEmptyEntries)
+    $current = $root
+    foreach ($part in $parts) {
+        $next = [System.IO.Path]::Combine($current, $part)
+        for ($depth = 0; $depth -lt 16; $depth++) {
+            if (-not ([System.IO.File]::Exists($next) -or [System.IO.Directory]::Exists($next))) {
+                break
+            }
+            try {
+                $item = Get-Item -LiteralPath $next -Force -ErrorAction Stop
+                if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    $target = @($item.Target)[0]
+                    if (-not [string]::IsNullOrWhiteSpace([string]$target)) {
+                        $targetPath = [string]$target
+                        if (-not [System.IO.Path]::IsPathRooted($targetPath)) {
+                            $targetPath = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($next), $targetPath)
+                        }
+                        $next = [System.IO.Path]::GetFullPath($targetPath)
+                        continue
+                    }
+                }
+            } catch {
+                break
+            }
+            break
+        }
+        $current = $next
+    }
+    return $current
+}
+
 function Assert-PathOutsideRepository {
     param([string]$Path, [string]$Label)
     if ([string]::IsNullOrWhiteSpace($Path)) {
@@ -59,12 +99,18 @@ function Assert-PathOutsideRepository {
     }
     $full = [System.IO.Path]::GetFullPath($Path)
     $repo = [System.IO.Path]::GetFullPath($script:RepoRoot)
+    $canonicalFull = Resolve-CanonicalFilesystemPath -Path $full
+    $canonicalRepo = Resolve-CanonicalFilesystemPath -Path $repo
     $separator = [System.IO.Path]::DirectorySeparatorChar
     $alternate = [System.IO.Path]::AltDirectorySeparatorChar
-    $repoPrefix = $repo.TrimEnd([char[]]@($separator, $alternate)) + $separator
-    if ($full.Equals($repo, [System.StringComparison]::OrdinalIgnoreCase) -or
-        $full.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "$Label must not be inside the repository."
+    foreach ($candidate in @($full, $canonicalFull)) {
+        foreach ($repoRoot in @($repo, $canonicalRepo)) {
+            $repoPrefix = $repoRoot.TrimEnd([char[]]@($separator, $alternate)) + $separator
+            if ($candidate.Equals($repoRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+                $candidate.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "$Label must not be inside the repository."
+            }
+        }
     }
     return $full
 }
