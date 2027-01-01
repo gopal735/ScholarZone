@@ -22,6 +22,16 @@ Blocking owner-controlled items remain pending:
 
 > Release note: the `ProfessorProfile.entity_type` fix is committed in `c7c24ff1` on the `release/v17-final-production-readiness` branch and pushed to PR #133. These final documentation files are committed on the same release branch before the release line is final.
 
+### Latest verification pass — 2027-01-01 (head `3b36ef40`)
+
+- **Production database identity remains UNVERIFIED.** Vercel Production env values are marked sensitive; authorized API/CLI reads return empty. The deployed backend at revision `1217adfd` reads only `SCHOLARZONE_DATABASE_URL` (not `DATABASE_URL`). No Production credential was available; no historical Neon credential was used as a fallback. New environment-scoped secret names and guardrails are in place per commit `3b36ef40`.
+- **No Production verification was performed** (no Production backup, restore, dry-run, migration apply, or live API smoke test) because the verified Production database credential was unavailable. Historical backup, rehearsal pass, and isolated PG17 evidence are separate and are not current Production verification.
+- **Current application CI on head `3b36ef40`:** 84 checks total = 79 pass, 5 skipped, 0 pending, 0 failing (workflow run IDs `53018158594`, `53018165558`); backend full suite (`backend-tests`) passed; frontend 43 test files / 714 tests passed, 0 skipped/failed; `npm run build` succeeded (vite 8.3.3, 172 modules; `INEFFECTIVE_DYNAMIC_IMPORT` warning; no env vars required); `npm audit` 14 advisories (4 moderate, 8 high, 2 critical) — dependency maintenance item, not a build failure; disposable PostgreSQL 16/17 schema reconciliation jobs passed (27 each; 1 warning). No Production test was simulated.
+- **Live Production API:** `/api/health` 200 revision `1217adfd`; `/api/scholarships/stats` 200 total=333; list/detail remain 500 due to missing `scholarships.legacy_id` and release columns; migration not applied; ID-level parity unproven.
+- **Preview deployment:** NOT performed/authorized; Vercel Git integration connected to `master`, current Production alias CLI-created, auto-deploy-on-merge unexercised.
+- **Backup preservation:** historical encrypted backup intact; local copy and private key outside repo; GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`; second approved secure copy not made; no external upload.
+- **Owner actions remain:** identify actual Production provider/host and configure all new environment-scoped secrets; authorize/perform Production identity verification; provide/approve current Production backup; after backup authorize read-only dry-run and schema diff; approve migration separately; only then run migration and live smoke; Supabase target remains unverified and requires separate authorization/credentials; approve second backup copy destination/custodian and Free-plan RPO acceptance.
+
 ## 2. Completed engineering deliverables
 
 | Deliverable | Paths | Status |

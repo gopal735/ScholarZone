@@ -9,6 +9,15 @@
 - **Migration rehearsal record:** [`PRODUCTION_SCHEMA_MIGRATION_REHEARSAL_APPROVAL_2026-12-31.md`](PRODUCTION_SCHEMA_MIGRATION_REHEARSAL_APPROVAL_2026-12-31.md) — **REHEARSAL PASSED — PRODUCTION APPLY NOT APPROVED / NOT APPLIED**.
 - **Backup preservation plan:** [`LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md`](LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md) — second secure copy **NOT MADE** (destination/access not approved).
 
+## Latest verification pass — 2027-01-01 (head `3b36ef40`)
+
+- **Production database identity remains UNVERIFIED.** Vercel Production environment values are marked sensitive; authorized API/CLI reads return empty. The deployed backend at revision `1217adfd` reads only `SCHOLARZONE_DATABASE_URL` (not `DATABASE_URL`). No Production credential was available; no historical Neon credential was used as a fallback. New environment-scoped secret names and guardrails are in place per commit `3b36ef40`.
+- **No Production verification was performed.** No Production backup, backup restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable. Historical backup, rehearsal pass, and isolated PG17 evidence are separate and must not be presented as current Production verification.
+- **Current application CI on head `3b36ef40`:** 84 checks total = 79 pass, 5 skipped, 0 pending, 0 failing (workflow run IDs `53018158594`, `53018165558`); backend full suite (`backend-tests`) passed; frontend 43 test files / 714 tests passed, 0 skipped/failed; `npm run build` succeeded (vite 8.3.3, 172 modules; `INEFFECTIVE_DYNAMIC_IMPORT` warning; no env vars required); `npm audit` 14 advisories (4 moderate, 8 high, 2 critical) — dependency maintenance item, not a build failure; disposable PostgreSQL 16/17 schema reconciliation jobs passed (27 each; 1 warning); existing targeted suites and static workflow tests passed; no Production test was simulated.
+- **Current live Production API:** `/api/health` HTTP 200 at revision `1217adfd`; `/api/scholarships/stats` HTTP 200 total=333; list/detail remain HTTP 500 due to missing `scholarships.legacy_id` and release columns. Migration not applied; ID-level parity unproven.
+- **Preview deployment:** NOT performed/authorized. Vercel Git integration is connected to `master`, but the current Production alias is CLI-created; auto-deploy-on-merge is unexercised.
+- **Backup preservation:** historical encrypted backup intact; local copy and private key outside repo; GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`; second approved secure copy not made; no external upload.
+
 ## Top readiness blockers
 
 1. **API list/detail HTTP 500 — missing release schema columns.** Production list/detail endpoints return HTTP 500 because `scholarships.legacy_id` (and other release schema columns/indexes/feature tables) do not exist; the ORM `select(Scholarship)` at `backend/app/repositories/scholarships.py:279` fails with SQLSTATE 42703. This is a deployment/schema mismatch, not an ORM bug. The `333` stats count matches, but **ID-level parity is not proven** until list/detail work. See [`PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md`](PRODUCTION_LIST_DETAIL_500_DIAGNOSIS_2026-12-31.md).
@@ -42,7 +51,7 @@
 | 3 | Application compatibility | **PARTIAL** |
 | 4 | Source export | **BACKUP VALIDATED** |
 | 5 | Data migration | **NOT RUN** |
-| 6 | Vercel Preview | **NOT PREPARED** |
+| 6 | Vercel Preview | **NOT PERFORMED / NOT AUTHORIZED** |
 | 7 | Backup / recovery | **CAPACITY ASSESSED** |
 
 ## Phase 1 — Target schema parity
@@ -105,9 +114,10 @@
 
 ## Phase 6 — Vercel Preview
 
-**Status: NOT PREPARED.**
+**Status: NOT PERFORMED / NOT AUTHORIZED.**
 
-- No Preview environment was prepared or tested.
+- No Preview environment was prepared, authorized, or tested.
+- Vercel Git integration is connected to `master`, but the current Production alias is CLI-created; auto-deploy-on-merge is unexercised.
 - **No Production variable was changed.**
 - No deployment was performed.
 

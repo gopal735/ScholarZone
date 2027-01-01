@@ -233,3 +233,10 @@ Original 29 sequence values were verified unchanged.
 - No SQL was applied to any live or external target.
 - The rehearsal repository worktree remained clean before and after; only this documentation commit records the result.
 - **PR #133 remains OPEN, DRAFT, and unmerged.**
+
+## 10. Latest verification pass — 2027-01-01 (head `3b36ef40`)
+
+- No Production backup, backup restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable.
+- The isolated PG17.8 rehearsal remains historical/isolated evidence; it is not current Production verification. **Production apply is NOT APPROVED / NOT APPLIED.**
+- Historical encrypted backup intact; local copy and private key outside the repository; GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`; second approved secure copy **NOT MADE**; no external upload.
+- **PR #133 remains OPEN, DRAFT, and unmerged.**

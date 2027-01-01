@@ -37,3 +37,11 @@ Backup attestation secrets (`SCHOLARZONE_BACKUP_VERIFIED`, `SCHOLARZONE_RESTORE_
 ## Historical storage separation
 
 The historical Neon project, its repository-level `SCHOLARZONE_DATABASE_URL`, and historical encrypted-backup/probe workflows remain separate historical storage. They are not current Production and are not modified by this isolation. No Production configuration, secret values, or databases were changed by this change.
+
+## Verification pass — 2027-01-01 (head `3b36ef40`)
+
+- **Production database identity remains UNVERIFIED.** Vercel Production environment values are marked sensitive; authorized API/CLI reads return empty. The deployed backend at revision `1217adfd` reads only `SCHOLARZONE_DATABASE_URL` (not `DATABASE_URL`).
+- No Production credential was available; no historical Neon credential was used as a fallback.
+- New environment-scoped secret names and guardrails are in place per commit `3b36ef40` (`backend/scripts/require_production_db_mapping.py` and the workflow updates).
+- No Production backup, backup restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable. Historical backup, rehearsal pass, and isolated PG17 evidence are separate and are not current Production verification.
+- **PR #133 remains OPEN, DRAFT, and unmerged.** No code, secret, cloud, or database change was made in this pass.

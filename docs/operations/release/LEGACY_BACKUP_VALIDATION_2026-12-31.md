@@ -172,3 +172,9 @@ Restore completed with **exit 0** and **zero unsupported SQL, warnings, or error
 - Restore validation was performed only against temporary local PostgreSQL instances from the encrypted local backup.
 - No keys or decrypted data are recorded in this document.
 - **PR #133 remains OPEN and DRAFT.**
+
+## 13. Latest verification pass — 2027-01-01 (head `3b36ef40`)
+
+- The historical encrypted backup remains intact; the local copy and private key remain outside the repository; GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`; the second approved secure copy is **NOT MADE**; no external upload occurred.
+- No Production backup, backup restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable. The backup, restore, and rehearsal evidence in this document is historical and separate; it is not current Production verification.
+- No Production, Vercel, or Supabase data or configuration was changed. **PR #133 remains OPEN and DRAFT.**

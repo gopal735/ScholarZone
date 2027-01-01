@@ -76,3 +76,11 @@ Steps:
 - No Production, Vercel, or Supabase data or configuration is to be changed during preservation work.
 - Backup preservation is **pending owner approval**; this plan performs no copy and contains no secret material.
 - **PR #133 remains OPEN, DRAFT, and unmerged.**
+
+## 5. Latest verification pass — 2027-01-01 (head `3b36ef40`)
+
+- Historical encrypted backup remains intact; local copy and private key remain outside the repository.
+- GitHub artifact `18331469398` expires `2027-03-31T13:08:20Z`.
+- Second approved secure copy: **NOT MADE**. No external upload occurred.
+- No Production backup, restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable.
+- **PR #133 remains OPEN, DRAFT, and unmerged.**

@@ -44,3 +44,10 @@ This is a **deployment/schema mismatch** between the deployed application revisi
 
 - The `333` count from `/api/scholarships/stats` matches the reconciled public count.
 - **ID-level parity remains UNPROVEN** until the list/detail endpoints return successfully and live public IDs can be compared against the restored backup ID list.
+
+## 6. Latest verification pass — 2027-01-01 (head `3b36ef40`)
+
+- Current live API state reconfirmed: `/api/health` HTTP 200 at revision `1217adfd`; `/api/scholarships/stats` HTTP 200 total=333; list and detail remain **HTTP 500** due to missing `scholarships.legacy_id` and release columns.
+- The migration has **not** been applied; ID-level parity remains **UNPROVEN**.
+- No Production backup, backup restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable. Historical backup, rehearsal pass, and isolated PG17 evidence are separate and are not current Production verification.
+- No code, database, secret, or cloud change was made in this pass. **PR #133 remains OPEN, DRAFT, and unmerged.**
