@@ -32,37 +32,11 @@ class PurgeSafetyError(RuntimeError):
 def _classify_lifecycle(records: list[dict[str, Any]]) -> dict[int, str]:
     if not records:
         return {}
+    if str(BACKEND_ROOT) not in sys.path:
+        sys.path.insert(0, str(BACKEND_ROOT))
+    from app.services.lifecycle_classification import compute_lifecycle
 
-    classifier = """
-import { classifyLifecycle } from './frontend/src/utils/lifecycle.js';
-let input = '';
-for await (const chunk of process.stdin) input += chunk;
-const rows = JSON.parse(input);
-process.stdout.write(JSON.stringify(rows.map((row) => ({
-  id: row.id,
-  status: classifyLifecycle(row).status,
-}))));
-"""
-    completed = subprocess.run(
-        ["node", "--input-type=module", "-e", classifier],
-        cwd=REPO_ROOT,
-        input=json.dumps(records, default=str),
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-    if completed.returncode:
-        raise PurgeSafetyError(
-            "Frontend lifecycle classification failed: "
-            f"{completed.stderr.strip() or completed.returncode}"
-        )
-    try:
-        classified = json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise PurgeSafetyError("Frontend lifecycle classifier returned invalid JSON.") from error
-    if not isinstance(classified, list) or len(classified) != len(records):
-        raise PurgeSafetyError("Frontend lifecycle classifier returned an incomplete result.")
-    return {int(item["id"]): str(item["status"]) for item in classified}
+    return {int(row["id"]): compute_lifecycle(row) for row in records}
 
 
 def _row_key(table, row: dict[str, Any]) -> tuple[Any, ...]:

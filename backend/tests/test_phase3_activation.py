@@ -149,17 +149,17 @@ class TestTheScheduledPathReachesBothStages:
 
 # ---------------------------------------------------------------- 6
 class TestDeletingStageOnlySeesPolicyOutput:
-    def test_6_deleting_stage_takes_its_ids_from_the_collector(self):
+    def test_6_deleting_stage_uses_the_canonical_service(self):
         source = nested_function_code("do_purge_closed")
-        assert "collect(" in source
-        assert "delete_exact(" in source
-        # And it passes only what the policy marked eligible.
-        assert "summary[\"eligible\"]" in source or "eligible_ids" in source
+        assert "build_deletion_manifest(" in source
+        assert "execute_deletion(" in source
+        assert "delete_exact(" not in source
+        assert "collect(" not in source
         # No stage-local selection of its own.
         for forbidden in ("CLOSED_STATUSES", "status ==", "is_archived ="):
             assert forbidden not in source, (
                 f"do_purge_closed selects records itself ({forbidden!r}); it must "
-                "consume the policy's output only"
+                "consume the canonical service only"
             )
 
 
@@ -417,7 +417,7 @@ class TestImmediateDeletionStillRequiresThePolicy:
             assert "NO SAFE DELETE TARGETS" in second["note"]
 
             doc = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
-            ids = [r["id"] for b in doc["batches"] for r in b["records"]]
+            ids = [sid for b in doc["batches"] for sid in b["ids"]]
             assert ids == [1], "the same id was recorded as deleted twice"
         finally:
             session.close()

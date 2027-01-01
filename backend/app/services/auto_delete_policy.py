@@ -146,6 +146,7 @@ class RecordFacts:
     deadline_date: date | None = None
     updated_at: datetime | None = None
     deletion_protected: bool = False
+    lifecycle_status: str = "closed"
     dependencies: DependencySummary = field(default_factory=DependencySummary)
 
 
@@ -214,6 +215,7 @@ def evaluate(
 
     checks: dict[str, bool] = {
         "closed_status": status == "closed",
+        "canonical_lifecycle_closed": (facts.lifecycle_status or "").lower() == "closed",
         "archived": bool(facts.is_archived),
         "not_public": not facts.is_public,
         "verification_not_active": verification != "active",

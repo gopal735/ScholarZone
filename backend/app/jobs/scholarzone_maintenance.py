@@ -114,43 +114,12 @@ CLOSED_STATUSES = frozenset(
 
 
 def _classify_lifecycle(records: list[dict]) -> dict[int, str]:
-    """Use the frontend lifecycle contract for maintenance decisions."""
+    """Use the canonical backend lifecycle contract for maintenance decisions."""
     if not records:
         return {}
+    from app.services.lifecycle_classification import compute_lifecycle
 
-    classifier = """
-import { classifyLifecycle } from './frontend/src/utils/lifecycle.js';
-let input = '';
-for await (const chunk of process.stdin) input += chunk;
-const rows = JSON.parse(input);
-process.stdout.write(JSON.stringify(rows.map((row) => ({
-  id: row.id,
-  status: classifyLifecycle(row).status,
-}))));
-"""
-    repo_root = Path(__file__).resolve().parents[3]
-    completed = subprocess.run(
-        ["node", "--input-type=module", "-e", classifier],
-        cwd=repo_root,
-        input=json.dumps(records, default=str),
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-    if completed.returncode:
-        raise RuntimeError(
-            "Frontend lifecycle classification failed: "
-            f"{completed.stderr.strip() or completed.returncode}"
-        )
-
-    try:
-        classified = json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise RuntimeError("Frontend lifecycle classifier returned invalid JSON.") from error
-
-    if not isinstance(classified, list) or len(classified) != len(records):
-        raise RuntimeError("Frontend lifecycle classifier returned an incomplete result.")
-    return {int(item["id"]): str(item["status"]) for item in classified}
+    return {int(row["id"]): compute_lifecycle(row) for row in records}
 
 
 # Tables that reference scholarships and must go with the parent row.
@@ -1730,32 +1699,31 @@ choices=["verify", "worklist", "inventory", "enrich", "programme_details", "imag
             session.close()
 
     def do_auto_delete_candidate() -> dict:
-        """Stage one of the closed-record collector: arm, never delete.
+        """Read-only canonical CLOSED-candidate audit.
 
-        A record that holds every SAFE_DELETE condition gets its candidate
-        timestamp. The deletion stage runs immediately afterwards, with no
-        retention or grace wait, and rechecks every condition before deleting.
-        If a record is reopened, re-verified, reviewed or referenced between
-        stages, the candidate is cleared or the final deletion is refused.
-
-        This stage writes only that timestamp. It deletes nothing, so it is safe
-        to run on every cycle, and it is the read-only audit the deletion stage
-        depends on: a dry run here reports exactly what the next stage would
-        consider.
+        The canonical permanent-deletion service owns both eligibility and
+        deletion. This stage only reports the canonical manifest so the next
+        stage can be observed separately; it never arms, mutates or deletes a
+        record, and there is no second policy classifier in the worker.
         """
-        from app.services.auto_delete_collector import arm, collect
-        from app.services.auto_delete_policy import summarise
+        from app.services.closed_deletion import build_deletion_manifest
+        from app.services.lifecycle_classification import compute_lifecycle
 
         session = factory()
         try:
-            decisions = collect(session)
-            summary = summarise(decisions)
-            outcome = arm(session, decisions, dry_run=args.dry_run)
+            reference_date = datetime.now(timezone.utc).date()
+            manifest = build_deletion_manifest(session, reference_date=reference_date)
+            ids = [m.scholarship_id for m in manifest]
             return {
                 "error": None,
                 "as_of": datetime.now(timezone.utc).isoformat(),
-                **summary,
-                **outcome,
+                "eligible": ids,
+                "eligible_count": len(ids),
+                "protected_override_count": sum(1 for m in manifest if m.deletion_protected),
+                "protected_override_ids": [m.scholarship_id for m in manifest if m.deletion_protected],
+                "reference_date": reference_date.isoformat(),
+                "classifier": "app.services.lifecycle_classification.compute_lifecycle",
+                "note": "read-only canonical manifest audit; no deletion is performed by this stage",
             }
         except Exception as exc:
             session.rollback()
@@ -1764,79 +1732,64 @@ choices=["verify", "worklist", "inventory", "enrich", "programme_details", "imag
             session.close()
 
     def do_purge_closed() -> dict:
-        """Stage two of the closed-record collector: delete exactly what is safe.
+        """Permanent deletion through the single canonical closed-deletion service.
 
-        ``status == "closed"`` is not a deletion condition, and this stage used
-        to treat it as one: it selected on the status being closed *or* the
-        record being archived *or* the deadline merely having passed, with no
-        retention period, no grace period, no dependency blocking and no
-        revalidation between choosing a row and deleting it. A programme that
-        closed the previous day was eligible for permanent deletion. It now
-        deletes immediately when all of the following checks pass:
-
-        * selection comes from :func:`app.services.auto_delete_collector.collect`,
-          which is the SAFE_DELETE policy, so a record is only a candidate after
-          holding every condition - closed, archived, non-public, not active or
-          needing review, no dependency that must survive;
-        * retention and grace periods are zero; ``auto_delete_candidate`` arms
-          the row immediately before this stage;
-        * every id is re-decided inside the transaction under a row lock, and one
-          that no longer qualifies is aborted on its own rather than deleted on
-          a stale decision;
-        * nothing is deleted by id pattern, and the manifest of what disappeared
-          is written before it disappears.
-
-        A cycle that finds nothing prints NO SAFE DELETE TARGETS. That is the
-        expected result, not a failure: the policy is built to prefer keeping a
-        record over deleting it, so a quiet day is the system working.
+        Eligibility, row locks, dependency handling, student-owned row
+        preservation and tombstone writes all happen inside
+        ``app.services.closed_deletion.build_deletion_manifest`` and
+        ``execute_deletion``. No archive/content snapshot is written; protected
+        CLOSED rows are deleted under the owner's explicit, reported override.
         """
-        from pathlib import Path
-
-        from app.services.auto_delete_collector import (
-    CONTRACT_VERSION,
-    collect,
-    delete_exact,
-)
-        from app.services.auto_delete_policy import summarise
+        from app.services.closed_deletion import (
+            build_deletion_manifest,
+            execute_deletion,
+        )
 
         session = factory()
         try:
-            decisions = collect(session)
-            summary = summarise(decisions)
-            eligible_ids = summary["eligible"]
-
-            public_before = summary["counts"].get("PROTECTED", 0)
-            archive_path = (
-                Path(__file__).resolve().parents[2]
-                / "config"
-                / "purged_records_archive.json"
-            )
-
-            if not eligible_ids:
+            reference_date = datetime.now(timezone.utc).date()
+            manifest = build_deletion_manifest(session, reference_date=reference_date)
+            if not manifest:
                 if not args.dry_run:
                     session.rollback()
                 return {
                     "error": None,
                     "as_of": datetime.now(timezone.utc).isoformat(),
-                    "contract_version": CONTRACT_VERSION,
-                    **summary,
+                    "eligible_count": 0,
                     "deleted": [],
-                    "note": "NO SAFE DELETE TARGETS",
+                    "note": "NO CLOSED TARGETS",
                 }
 
-            outcome = delete_exact(
-                session,
-                eligible_ids,
-                dry_run=args.dry_run,
-                archive_path=archive_path,
+            report = execute_deletion(
+                session, manifest, dry_run=args.dry_run, reference_date=reference_date
             )
+            if report.errors or report.skipped_scholarship_ids:
+                session.rollback()
+                return {
+                    "error": "; ".join(report.errors)
+                    or f"skipped rows: {report.skipped_scholarship_ids}",
+                    "as_of": datetime.now(timezone.utc).isoformat(),
+                    "eligible_count": len(manifest),
+                    "deleted": [],
+                    "skipped_scholarship_ids": report.skipped_scholarship_ids,
+                    "errors": report.errors,
+                }
+            if args.dry_run:
+                session.rollback()
+            else:
+                session.commit()
             return {
-                "error": outcome.get("error"),
+                "error": None,
                 "as_of": datetime.now(timezone.utc).isoformat(),
-                "contract_version": CONTRACT_VERSION,
-                **summary,
-                **outcome,
-                "protected_before": public_before,
+                "eligible_count": len(manifest),
+                "deleted": [m.scholarship_id for m in manifest] if report.deleted_scholarships else [],
+                "deleted_count": report.deleted_scholarships,
+                "protection_overridden": report.protection_overridden,
+                "protection_overridden_ids": report.protection_overridden_ids,
+                "skipped_scholarship_ids": report.skipped_scholarship_ids,
+                "tombstones_created": report.tombstones_created,
+                "preserved_application_records": report.preserved_application_records,
+                "note": "canonical direct permanent deletion",
             }
         except Exception as exc:
             session.rollback()

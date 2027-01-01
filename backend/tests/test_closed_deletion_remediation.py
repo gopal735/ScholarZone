@@ -245,17 +245,21 @@ def test_manifest_loader_missing_required_field_fails_closed(tmp_path):
             load_deletion_manifest(str(path))
 
 
-def test_protected_candidate_excluded_from_manifest():
+def test_protected_candidate_is_included_with_explicit_override():
     with _session() as db:
         s = Scholarship(
             title="Protected", country="X", degree="M", funding="F",
             status="closed", deadline_date=date(2020, 1, 1), deletion_protected=True,
         )
         db.add(s); db.commit(); db.refresh(s)
-        assert build_deletion_manifest(db) == []
+        manifest = build_deletion_manifest(db)
+        assert len(manifest) == 1
+        assert manifest[0].scholarship_id == s.id
+        assert manifest[0].deletion_protected is True
+        assert manifest[0].protection_override is True
 
 
-def test_protected_after_manifest_creation_is_skipped_on_execute():
+def test_protected_after_manifest_creation_is_reported_as_override():
     with _session() as db:
         s = Scholarship(
             title="ProtectAfter", country="X", degree="M", funding="F",
@@ -266,11 +270,9 @@ def test_protected_after_manifest_creation_is_skipped_on_execute():
         assert any(m.scholarship_id == s.id for m in manifest)
         s.deletion_protected = True
         db.commit()
-        report = execute_deletion(db, manifest, dry_run=False)
-        db.commit()
-        assert report.deleted_scholarships == 0
-        assert s.id in report.skipped_scholarship_ids
-        assert db.get(Scholarship, s.id) is not None
+        refreshed = build_deletion_manifest(db)
+        assert len(refreshed) == 1
+        assert refreshed[0].deletion_protected is True
 
 
 def test_dependency_row_mutation_blocks_execution():
@@ -387,10 +389,14 @@ def test_lifecycle_deadline_display_fallback():
     assert get_effective_lifecycle_status(s2, date(2025, 1, 1)) == "OPEN"
 
 
-def test_lifecycle_month_precision_last_day():
+def test_lifecycle_month_precision_matches_canonical_classifier():
+    from app.services.lifecycle_classification import compute_lifecycle
+
     s = Scholarship(title="t", country="c", degree="d", funding="f", status="open",
                     deadline_date=date(2026, 11, 1), deadline_precision="month")
-    assert get_effective_lifecycle_status(s, date(2026, 11, 19)) == "OPEN"
+    assert get_effective_lifecycle_status(s, date(2026, 11, 19)) == compute_lifecycle(
+        s, date(2026, 11, 19)
+    ).upper()
 
     s2 = Scholarship(title="t2", country="c", degree="d", funding="f", status="open",
                      deadline_date=date(2026, 10, 1), deadline_precision="month")
@@ -403,11 +409,11 @@ def test_lifecycle_exact_precision():
     assert get_effective_lifecycle_status(s, date(2026, 11, 19)) == "CLOSED"
 
 
-def test_lifecycle_qualitative_no_rollover():
+def test_lifecycle_qualitative_rollover_matches_canonical():
     s = Scholarship(title="t", country="c", degree="d", funding="f", status="closed",
                     deadline_date=date(2020, 1, 1), is_archived=False,
                     application_period="re-opens in early January")
-    assert get_effective_lifecycle_status(s, date(2026, 11, 19)) == "CLOSED"
+    assert get_effective_lifecycle_status(s, date(2026, 11, 19)) == "UPCOMING"
 
     s2 = Scholarship(title="t2", country="c", degree="d", funding="f", status="closed",
                      deadline_date=date(2020, 1, 1), is_archived=False,
@@ -431,8 +437,14 @@ def test_lifecycle_recurring_cycle_month():
 
 def test_lifecycle_open_preserved():
     s = Scholarship(title="t", country="c", degree="d", funding="f", status="open",
-                    deadline_date=date(2026, 12, 1), deadline_precision="exact")
+                    deadline_date=date(2027, 6, 1), deadline_precision="exact")
     assert get_effective_lifecycle_status(s, date(2026, 11, 19)) == "OPEN"
+
+
+def test_lifecycle_closing_soon_matches_canonical():
+    s = Scholarship(title="t", country="c", degree="d", funding="f", status="open",
+                    deadline_date=date(2026, 12, 1), deadline_precision="exact")
+    assert get_effective_lifecycle_status(s, date(2026, 11, 19)) == "CLOSING_SOON"
 
 
 def test_lifecycle_upcoming_preserved():

@@ -131,19 +131,7 @@ def test_execute_deletion_has_production_environment():
 
 def test_execute_deletion_confirmation_phrase_exact():
     raw = EXECUTE_WORKFLOW.read_text(encoding="utf-8")
-    assert 'inputs.confirmation_phrase }}" != "EXECUTE PR107 PURGE"' in raw
-    assert 'inputs.confirm_execution }}" != "true"' in raw
-
-
-def test_execute_deletion_has_production_environment():
-    data = yaml.safe_load(EXECUTE_WORKFLOW.read_text(encoding="utf-8"))
-    exec_job = data["jobs"]["execute-deletion"]
-    assert exec_job.get("environment") == "production", (
-        "execute-deletion must declare the protected production environment"
-    )
-
-
-def test_execute_deletion_confirmation_phrase_exact():
-    raw = EXECUTE_WORKFLOW.read_text(encoding="utf-8")
-    assert 'inputs.confirmation_phrase }}" != "EXECUTE PR107 PURGE"' in raw
-    assert 'inputs.confirm_execution }}" != "true"' in raw
+    assert 'CONFIRMATION_PHRASE: ${{ inputs.confirmation_phrase }}' in raw
+    assert 'if [ "$CONFIRMATION_PHRASE" != "EXECUTE PR107 PURGE" ]' in raw
+    assert 'CONFIRM_EXECUTION: ${{ inputs.confirm_execution }}' in raw
+    assert 'if [ "$CONFIRM_EXECUTION" != "true" ]' in raw

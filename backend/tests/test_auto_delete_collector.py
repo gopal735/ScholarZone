@@ -338,7 +338,7 @@ class TestDryRunAndIdempotency:
             import json
 
             archive_doc = json.loads(archive.read_text(encoding="utf-8"))
-            ids = [r["id"] for batch in archive_doc["batches"] for r in batch["records"]]
+            ids = [sid for batch in archive_doc["batches"] for sid in batch["ids"]]
             assert ids == [1], "the same id was recorded as deleted twice"
         finally:
             session.close()
@@ -367,20 +367,18 @@ class TestManifest:
             session.commit()
 
             delete_exact(session, [1], now=NOW, archive_path=archive)
-            batch = json.loads(archive.read_text(encoding="utf-8"))["batches"][-1]
+            raw = archive.read_text(encoding="utf-8")
+            batch = json.loads(raw)["batches"][-1]
             assert batch["ids"] == [1]
             assert batch["deleted"] == 1
             assert batch["contract_version"] == CONTRACT_VERSION
-            assert batch["policy"]["auto_delete_after_days"] == AUTO_DELETE_AFTER_DAYS
-            assert batch["policy"]["delete_grace_days"] == DELETE_GRACE_DAYS
             assert batch["system"]
             assert batch["deleted_at"]
-            parent = batch["parents"][0]
-            assert parent["id"] == 1
-            assert parent["archived_at"]
-            record = batch["records"][0]
-            for field in ("id", "reason", "retention_days", "archived_since", "dependency_summary"):
-                assert field in record
+            assert "parents" not in batch
+            assert "children" not in batch
+            assert "records" not in batch
+            assert "Closed programme 1" not in raw
+            assert "title" not in batch
         finally:
             session.close()
 

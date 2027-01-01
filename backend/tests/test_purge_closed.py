@@ -97,7 +97,10 @@ class TestSelectionContract:
         # open-ended set, because that is how a status vocabulary growing by one
         # value silently starts deleting live programmes.
         assert "CLOSED_STATUSES" not in purge
-        assert "collect" in purge and "delete_exact" in purge
+        assert "build_deletion_manifest(" in purge
+        assert "execute_deletion(" in purge
+        assert "delete_exact(" not in purge
+        assert "purged_records_archive" not in purge
 
     def test_stage_records_every_reason_it_deleted_a_row(self):
         # The selection and the reasoning moved into the policy and the
@@ -111,7 +114,10 @@ class TestSelectionContract:
 
         collector = inspect.getsource(auto_delete_collector.delete_exact)
         assert "reason" in collector
-        assert "purged_records_archive.json" in inspect.getsource(worker)
+        worker_source = inspect.getsource(worker)
+        assert "purged_records_archive.json" not in worker_source
+        assert "purged_records_archive" not in worker_source
+        assert "delete_exact" not in worker_source
 
 
 class TestSafetyInterlock:
