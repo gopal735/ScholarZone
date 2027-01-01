@@ -111,16 +111,11 @@ def catalogue_counts(session: Session) -> dict[str, int]:
         count(and_(listed, Scholarship.verification_status == "active")).label(
             "verification_status_active"
         ),
-        # Also preserved verbatim: "fully funded" and not "partial funding". This is
-        # a text test on the published funding string, not the normalised funding
-        # state the Match engine resolves, and the two do not always agree.
-        count(
-            and_(
-                listed,
-                Scholarship.funding.ilike("%fully funded%"),
-                Scholarship.funding.not_ilike("%partial%"),
-            )
-        ).label("fully_funded"),
+        # The normalised tri-state boolean, matching the directory's
+        # `fully_funded=true` filter and the public snapshot. Free-text funding
+        # labels are not authoritative: legacy rows can say "Fully Funded" while
+        # the confirmed boolean is false or unknown.
+        count(and_(listed, Scholarship.fully_funded.is_(True))).label("fully_funded"),
         # Evidence measures over the public set. These were previously counted over
         # every stored row while their "without" partners counted the public set, so
         # a public aggregate could exceed the public total it was describing.
