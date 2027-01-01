@@ -15,6 +15,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 MAPPING_GUARD = REPO / "backend" / "scripts" / "require_production_db_mapping.py"
+PROBE_SCRIPT = REPO / "backend" / "scripts" / "probe_production_db.py"
 MIGRATION_WORKFLOW = REPO / ".github" / "workflows" / "student-dashboard-migration.yml"
 RECONCILIATION_WORKFLOW = (
     REPO / ".github" / "workflows" / "v17-schema-reconciliation-verification.yml"
@@ -35,11 +36,14 @@ LEGACY_AUDIT_WORKFLOWS = (
     REPO / ".github" / "workflows" / "db-state-check.yml",
 )
 
-HISTORICAL_NEON_HOSTS = (
+VERIFIED_PRODUCTION_NEON_HOSTS = (
     "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech",
     "ep-broad-block-ayrx86zn.c-5.us-east-2.aws.neon.tech",
 )
-HISTORICAL_NEON_HOST = HISTORICAL_NEON_HOSTS[0]
+VERIFIED_PRODUCTION_DATABASE = "neondb"
+UNVERIFIED_NEON_HOST = (
+    "ep-other-project-123456-pooler.c-5.us-east-2.aws.neon.tech"
+)
 VALID_HOST = "db.production.example.org"
 VALID_PASSWORD = "unit-test-secret-password-9f4c2a"
 
@@ -160,19 +164,68 @@ class TestMappingGuard:
         assert missing_name in result.stderr
         _assert_no_secret_leak(result, VALID_PASSWORD)
 
-    @pytest.mark.parametrize("neon_host", HISTORICAL_NEON_HOSTS)
+    @pytest.mark.parametrize("neon_host", VERIFIED_PRODUCTION_NEON_HOSTS)
     @pytest.mark.parametrize("kind", ["migration", "readonly"])
-    def test_historical_neon_host_is_rejected(self, kind, neon_host):
-        url = f"postgresql://user:{VALID_PASSWORD}@{neon_host}:5432/scholarzone?sslmode=require"
+    def test_verified_production_neon_fingerprint_is_accepted(self, kind, neon_host):
+        url = (
+            f"postgresql://user:{VALID_PASSWORD}@{neon_host}:5432/"
+            f"{VERIFIED_PRODUCTION_DATABASE}?sslmode=require"
+        )
         env = (
             _migration_env(url, host=neon_host)
             if kind == "migration"
-            else _readonly_env(url, host=neon_host)
+            else _readonly_env(
+                url,
+                name=VERIFIED_PRODUCTION_DATABASE,
+                host=neon_host,
+                provider="neon",
+            )
+        )
+        result = _run_guard(kind, env)
+        assert result.returncode == 0, result.stderr
+        assert "passed" in result.stdout
+        _assert_no_secret_leak(result, VALID_PASSWORD, neon_host, url)
+
+    @pytest.mark.parametrize("neon_host", VERIFIED_PRODUCTION_NEON_HOSTS)
+    @pytest.mark.parametrize("kind", ["migration", "readonly"])
+    @pytest.mark.parametrize("database", ["scholarzone", "neondb_dev", "NEO ndb"])
+    def test_verified_neon_host_with_wrong_database_is_rejected(
+        self, kind, neon_host, database
+    ):
+        url = (
+            f"postgresql://user:{VALID_PASSWORD}@{neon_host}:5432/"
+            f"{database.replace(' ', '%20')}?sslmode=require"
+        )
+        env = (
+            _migration_env(url, host=neon_host)
+            if kind == "migration"
+            else _readonly_env(url, name=database, host=neon_host, provider="neon")
         )
         result = _run_guard(kind, env)
         assert result.returncode != 0
-        assert "historical Neon host" in result.stderr
+        assert "verified Production database" in result.stderr
         _assert_no_secret_leak(result, VALID_PASSWORD, neon_host, url)
+
+    @pytest.mark.parametrize("kind", ["migration", "readonly"])
+    def test_unverified_neon_host_is_rejected(self, kind):
+        url = (
+            f"postgresql://user:{VALID_PASSWORD}@{UNVERIFIED_NEON_HOST}:5432/"
+            f"{VERIFIED_PRODUCTION_DATABASE}?sslmode=require"
+        )
+        env = (
+            _migration_env(url, host=UNVERIFIED_NEON_HOST)
+            if kind == "migration"
+            else _readonly_env(
+                url,
+                name=VERIFIED_PRODUCTION_DATABASE,
+                host=UNVERIFIED_NEON_HOST,
+                provider="neon",
+            )
+        )
+        result = _run_guard(kind, env)
+        assert result.returncode != 0
+        assert "unverified Neon host" in result.stderr
+        _assert_no_secret_leak(result, VALID_PASSWORD, UNVERIFIED_NEON_HOST, url)
 
     @pytest.mark.parametrize("kind", ["migration", "readonly"])
     @pytest.mark.parametrize("resolved_ip", ["127.0.0.1", "::1"])
@@ -262,6 +315,65 @@ class TestMappingGuard:
         result = _run_guard("migration", _migration_env(url))
         assert result.returncode != 0
         _assert_no_secret_leak(result, VALID_PASSWORD, url)
+
+
+class TestProductionProbeGuard:
+    @staticmethod
+    def _load_probe():
+        spec = importlib.util.spec_from_file_location("probe_production_db", PROBE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    @pytest.mark.parametrize("neon_host", VERIFIED_PRODUCTION_NEON_HOSTS)
+    def test_verified_production_neon_fingerprint_is_allowed(self, neon_host):
+        module = self._load_probe()
+        assert module._disallowed_host_reason(neon_host, VERIFIED_PRODUCTION_DATABASE) is None
+
+    @pytest.mark.parametrize("neon_host", VERIFIED_PRODUCTION_NEON_HOSTS)
+    @pytest.mark.parametrize("database", [None, "", "scholarzone", "neondb_dev"])
+    def test_verified_neon_host_without_verified_database_is_denied(
+        self, neon_host, database
+    ):
+        module = self._load_probe()
+        assert (
+            module._disallowed_host_reason(neon_host, database)
+            == "unverified-neon-database"
+        )
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            UNVERIFIED_NEON_HOST,
+            "ep-broad-block-ayrx86zn-pooler.c-1.us-east-2.aws.neon.tech",
+            "console.neon.tech",
+            "neon.tech",
+        ],
+    )
+    def test_unverified_neon_host_is_denied(self, host):
+        module = self._load_probe()
+        assert (
+            module._disallowed_host_reason(host, VERIFIED_PRODUCTION_DATABASE)
+            == "unverified-neon-host"
+        )
+
+    @pytest.mark.parametrize(
+        "host,expected_reason",
+        [
+            ("localhost", "loopback-host"),
+            ("db.localhost", "loopback-host"),
+            ("127.0.0.1", "loopback-or-private-ip"),
+            ("::1", "loopback-or-private-ip"),
+            ("10.0.0.5", "loopback-or-private-ip"),
+            ("", "missing-host"),
+            ("internal-db", "unexpected-host"),
+        ],
+    )
+    def test_loopback_private_and_unknown_hosts_are_denied(
+        self, host, expected_reason
+    ):
+        module = self._load_probe()
+        assert module._disallowed_host_reason(host, VERIFIED_PRODUCTION_DATABASE) == expected_reason
 
 
 class TestWorkflowSecretIsolation:

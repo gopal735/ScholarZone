@@ -7,9 +7,10 @@ backend/scripts/probe_production_db.py`` or any environment that provides
 
 The probe reads only ``SCHOLARZONE_DATABASE_URL``, opens a single read-only
 transaction with a short statement timeout, and prints sanitized identity and
-count facts. It fails closed before connecting when the DSN targets the known
-historical free Neon database, a loopback/private/unexpected host, or a
-non-PostgreSQL URL.
+count facts. It fails closed before connecting when the DSN does not target
+the exact verified Production Neon fingerprint (pooler or direct endpoint with
+database ``neondb``), an unverified Neon project, a loopback/private/unexpected
+host, or a non-PostgreSQL URL.
 
 Never printed: the DSN, username, password, or query parameters. Only the
 sanitized host, port, database name, server version, Neon project setting,
@@ -28,13 +29,14 @@ from urllib.parse import unquote, urlsplit
 STATEMENT_TIMEOUT_MS = 5000
 CONNECT_TIMEOUT_SECONDS = 10
 
-FORBIDDEN_HOSTS = frozenset(
+VERIFIED_PRODUCTION_NEON_PROJECT = "noisy-voice-39538737"
+VERIFIED_PRODUCTION_DATABASE = "neondb"
+VERIFIED_PRODUCTION_NEON_HOSTS = frozenset(
     {
         "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech",
         "ep-broad-block-ayrx86zn.c-5.us-east-2.aws.neon.tech",
     }
 )
-FORBIDDEN_NEON_PROJECTS = frozenset({"noisy-voice-39538737"})
 ALLOWED_SCHEMES = frozenset({"postgres", "postgresql"})
 
 
@@ -69,12 +71,10 @@ def _normalize_dsn(raw_dsn: str) -> str:
     return raw_dsn
 
 
-def _disallowed_host_reason(host: str) -> str | None:
+def _disallowed_host_reason(host: str, database: str | None = None) -> str | None:
     lowered = host.strip().rstrip(".").lower()
     if not lowered:
         return "missing-host"
-    if lowered in FORBIDDEN_HOSTS:
-        return "historical-free-database-host"
     if lowered == "localhost" or lowered.endswith((".localhost", ".local")):
         return "loopback-host"
     try:
@@ -92,6 +92,11 @@ def _disallowed_host_reason(host: str) -> str | None:
         return "loopback-or-private-ip"
     if "." not in lowered:
         return "unexpected-host"
+    if lowered == "neon.tech" or lowered.endswith(".neon.tech"):
+        if lowered not in VERIFIED_PRODUCTION_NEON_HOSTS:
+            return "unverified-neon-host"
+        if database != VERIFIED_PRODUCTION_DATABASE:
+            return "unverified-neon-database"
     return None
 
 
@@ -164,7 +169,7 @@ def main() -> int:
         print("connection: failed")
         return 2
 
-    host_reason = _disallowed_host_reason(host)
+    host_reason = _disallowed_host_reason(host, database)
     if host_reason:
         print(f"FAIL_CLOSED: refusing {host_reason}")
         print("connection: failed")
@@ -280,8 +285,8 @@ def main() -> int:
 
     print("readonly_transaction: rolled back; no writes performed")
 
-    if neon_project and neon_project in FORBIDDEN_NEON_PROJECTS:
-        print("FAIL_CLOSED: connected to historical free Neon project")
+    if neon_project and neon_project != VERIFIED_PRODUCTION_NEON_PROJECT:
+        print("FAIL_CLOSED: connected to unverified Neon project")
         print("probe_result: failed")
         return 2
 

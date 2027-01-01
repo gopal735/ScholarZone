@@ -3,10 +3,11 @@
 
 This guard runs before any database connection is attempted. It refuses to
 proceed when required environment-scoped mapping variables are missing,
-disagree, are (or resolve to) a loopback/unspecified address, or name either
-the pooler or direct known historical Neon endpoint. Error messages identify
-the failing variable or condition only; secret values and full connection URLs
-are never printed.
+disagree, are (or resolve to) a loopback/unspecified address, or name an
+unverified Neon host. Only the exact verified Production Neon fingerprint
+(pooler or direct endpoint with database ``neondb``) is permitted. Error
+messages identify the failing variable or condition only; secret values and
+full connection URLs are never printed.
 """
 
 from __future__ import annotations
@@ -17,9 +18,10 @@ import os
 import socket
 import sys
 from typing import Mapping
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-HISTORICAL_NEON_HOSTS = {
+VERIFIED_PRODUCTION_DATABASE = "neondb"
+VERIFIED_PRODUCTION_NEON_HOSTS = {
     "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech",
     "ep-broad-block-ayrx86zn.c-5.us-east-2.aws.neon.tech",
 }
@@ -79,7 +81,12 @@ def _require_value(environ: Mapping[str, str], variable: str) -> str:
     return value
 
 
-def _url_host(url_variable: str, url: str) -> str:
+def _is_neon_host(host: str) -> bool:
+    normalized = _normalize_host(host)
+    return normalized == "neon.tech" or normalized.endswith(".neon.tech")
+
+
+def _url_identity(url_variable: str, url: str) -> tuple[str, str]:
     try:
         parsed = urlsplit(url)
     except ValueError:
@@ -90,7 +97,30 @@ def _url_host(url_variable: str, url: str) -> str:
         )
     if not parsed.hostname:
         raise MappingError(f"{url_variable} must include a database host")
-    return parsed.hostname
+    database = unquote(parsed.path.lstrip("/"))
+    return parsed.hostname, database
+
+
+def _validate_neon_identity(
+    host: str,
+    database: str,
+    *,
+    host_variable: str,
+    database_variable: str,
+) -> None:
+    normalized = _normalize_host(host)
+    if normalized in VERIFIED_PRODUCTION_NEON_HOSTS:
+        if database != VERIFIED_PRODUCTION_DATABASE:
+            raise MappingError(
+                f"{database_variable} must target the verified Production database "
+                f"'{VERIFIED_PRODUCTION_DATABASE}' for the verified Neon host in {host_variable}"
+            )
+        return
+    if _is_neon_host(normalized):
+        raise MappingError(
+            f"{host_variable} points to an unverified Neon host; "
+            "only the verified Production Neon endpoint pair is allowed"
+        )
 
 
 def _validate_url_and_host(
@@ -101,26 +131,28 @@ def _validate_url_and_host(
 ) -> None:
     url = _require_value(environ, url_variable)
     expected_host = _require_value(environ, expected_host_variable)
-    url_host = _url_host(url_variable, url)
+    url_host, url_database = _url_identity(url_variable, url)
 
     if _is_loopback_host(url_host):
         raise MappingError(
             f"{url_variable} host must not be a loopback or unspecified address"
         )
-    if _normalize_host(url_host) in HISTORICAL_NEON_HOSTS:
-        raise MappingError(
-            f"{url_variable} points to the known historical Neon host; "
-            "it cannot be used as a Production credential"
-        )
+    _validate_neon_identity(
+        url_host,
+        url_database,
+        host_variable=url_variable,
+        database_variable=url_variable,
+    )
     if _is_loopback_host(expected_host):
         raise MappingError(
             f"{expected_host_variable} must not be a loopback or unspecified address"
         )
-    if _normalize_host(expected_host) in HISTORICAL_NEON_HOSTS:
-        raise MappingError(
-            f"{expected_host_variable} points to the known historical Neon host; "
-            "it cannot be used as a Production credential"
-        )
+    _validate_neon_identity(
+        expected_host,
+        url_database,
+        host_variable=expected_host_variable,
+        database_variable=expected_host_variable,
+    )
     if _normalize_host(url_host) != _normalize_host(expected_host):
         raise MappingError(
             f"{expected_host_variable} does not match the host in {url_variable} "
