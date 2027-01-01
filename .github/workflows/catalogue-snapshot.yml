@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: catalogue-snapshot-${{ github.ref }}
@@ -186,17 +187,125 @@ jobs:
           VITE_API_BASE_URL: https://scholarzone-fwzj.vercel.app/api
         run: npm run build
 
-      - name: Commit snapshot if changed
-        if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+      # Publish generated public outputs through a PR to master. The workflow
+      # never pushes to master directly; master is protected and requires CI.
+      #
+      # Loop prevention:
+      # - The push trigger below only includes master and
+      #   release/v17-final-production-readiness, so pushes to
+      #   automation/snapshot-sync never re-trigger this workflow.
+      # - Only frontend/public/scholarships-snapshot.json and
+      #   frontend/public/sitemap.xml are committed. No backend or workflow
+      #   files are changed, so the path filters cannot match.
+      # - The automation commit includes [skip ci].
+      # - The resulting PR to master contains no backend or workflow changes,
+      #   so it does not trigger this workflow again.
+      - name: Publish snapshot via automation PR
+        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
+          SNAPSHOT=frontend/public/scholarships-snapshot.json
+          SITEMAP=frontend/public/sitemap.xml
+          AUTOMATION_BRANCH=automation/snapshot-sync
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          
-          if ! git diff --quiet frontend/public/scholarships-snapshot.json frontend/public/sitemap.xml; then
-            git add frontend/public/scholarships-snapshot.json frontend/public/sitemap.xml
-            git commit -m "chore(catalogue): regenerate public snapshot and sitemap [skip ci]"
-            git push
-            echo "Snapshot and sitemap committed"
+
+          # Save the freshly generated outputs before switching branches.
+          mkdir -p "$RUNNER_TEMP/generated"
+          cp "$SNAPSHOT" "$RUNNER_TEMP/generated/scholarships-snapshot.json"
+          cp "$SITEMAP" "$RUNNER_TEMP/generated/sitemap.xml"
+
+          # Compare against the current automation branch if it exists,
+          # otherwise against master HEAD.
+          if git ls-remote --exit-code --heads origin "$AUTOMATION_BRANCH" >/dev/null 2>&1; then
+            BASE_REF="origin/$AUTOMATION_BRANCH"
+            git fetch origin "$AUTOMATION_BRANCH:refs/remotes/origin/$AUTOMATION_BRANCH"
+            echo "Comparing generated outputs against existing $AUTOMATION_BRANCH"
           else
-            echo "No changes to snapshot"
+            BASE_REF="origin/master"
+            echo "Comparing generated outputs against $BASE_REF (automation branch does not exist yet)"
+          fi
+
+          git show "$BASE_REF:$SNAPSHOT" > "$RUNNER_TEMP/base-snapshot.json"
+          git show "$BASE_REF:$SITEMAP" > "$RUNNER_TEMP/base-sitemap.xml"
+
+          # Ignore ONLY meta.generated_at when comparing snapshots, since the
+          # generator stamps it on every run. Compare sitemap text exactly.
+          SNAPSHOT_CHANGED=0
+          if ! python3 - "$RUNNER_TEMP/generated/scholarships-snapshot.json" "$RUNNER_TEMP/base-snapshot.json" <<'PY'
+          import json
+          import sys
+
+          def load_without_generated_at(path):
+              with open(path, encoding="utf-8") as handle:
+                  data = json.load(handle)
+              meta = data.get("meta")
+              if isinstance(meta, dict):
+                  meta.pop("generated_at", None)
+              return data
+
+          generated = load_without_generated_at(sys.argv[1])
+          baseline = load_without_generated_at(sys.argv[2])
+          sys.exit(0 if generated == baseline else 1)
+          PY
+          then
+            SNAPSHOT_CHANGED=1
+          fi
+
+          SITEMAP_CHANGED=0
+          if ! cmp -s "$RUNNER_TEMP/generated/sitemap.xml" "$RUNNER_TEMP/base-sitemap.xml"; then
+            SITEMAP_CHANGED=1
+          fi
+
+          if [ "$SNAPSHOT_CHANGED" -eq 0 ] && [ "$SITEMAP_CHANGED" -eq 0 ]; then
+            echo "No substantive changes relative to $BASE_REF; nothing to publish."
+            exit 0
+          fi
+
+          echo "Substantive changes detected (snapshot=$SNAPSHOT_CHANGED, sitemap=$SITEMAP_CHANGED)"
+
+          # Move to the automation branch, or create it from the current HEAD.
+          if [ "$BASE_REF" = "origin/$AUTOMATION_BRANCH" ]; then
+            git switch -C "$AUTOMATION_BRANCH" "origin/$AUTOMATION_BRANCH"
+          else
+            git switch -c "$AUTOMATION_BRANCH"
+          fi
+
+          # Install only the generated public outputs on the automation branch.
+          cp "$RUNNER_TEMP/generated/scholarships-snapshot.json" "$SNAPSHOT"
+          cp "$RUNNER_TEMP/generated/sitemap.xml" "$SITEMAP"
+          git add -- "$SNAPSHOT" "$SITEMAP"
+
+          if git diff --cached --quiet -- "$SNAPSHOT" "$SITEMAP"; then
+            echo "No staged changes to publish."
+            exit 0
+          fi
+
+          git commit -m "chore(catalogue): sync public snapshot and sitemap [skip ci]"
+          git push origin "HEAD:refs/heads/$AUTOMATION_BRANCH"
+
+          # Reuse an existing open PR; only create one when none exists.
+          EXISTING_PR=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --head "$AUTOMATION_BRANCH" \
+            --base master \
+            --limit 100 \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING_PR" ]; then
+            echo "Reusing existing pull request #$EXISTING_PR"
+          else
+            gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base master \
+              --head "$AUTOMATION_BRANCH" \
+              --title "chore(catalogue): sync public snapshot and sitemap" \
+              --body "Automated update of the generated public catalogue snapshot and sitemap. Only frontend/public/scholarships-snapshot.json and frontend/public/sitemap.xml are included; master remains protected and requires CI to pass."
+            echo "Created pull request from $AUTOMATION_BRANCH to master"
           fi
