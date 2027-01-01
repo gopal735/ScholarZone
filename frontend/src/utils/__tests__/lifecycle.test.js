@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { 
   classifyLifecycle, 
   parseDate, 
@@ -10,8 +10,19 @@ import {
   LIFECYCLE
 } from '../lifecycle'
 
+const FIXED_NOW = new Date('2026-06-15T12:00:00.000Z')
+
 describe('Lifecycle Classification', () => {
-  const today = new Date()
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(FIXED_NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const today = new Date(FIXED_NOW)
   today.setHours(0, 0, 0, 0)
   const todayUTC = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()))
   
@@ -62,6 +73,7 @@ describe('Lifecycle Classification', () => {
 
   // Helper to format as YYYY-MM-DD for date fields
   const fmt = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`
+  const futureCyclePeriod = `${nextYearUTC.getUTCFullYear()} cycle opens ${fmt(nextYearUTC)}`
 
   describe('parseDate', () => {
     it('parses deadline_date ISO string', () => {
@@ -183,7 +195,7 @@ describe('Lifecycle Classification', () => {
 
   describe('hasVerifiedFutureCycle', () => {
     it('detects future year in application_period with "opens"', () => {
-      const scholarship = { application_period: '2027 cycle opens 2027-01-01' }
+      const scholarship = { application_period: futureCyclePeriod }
       const result = hasVerifiedFutureCycle(scholarship)
       expect(result).toBe(true)
     })
@@ -243,7 +255,7 @@ describe('Lifecycle Classification', () => {
       const scholarship = { 
         is_archived: true, 
         deadline_date: fmt(lastMonthUTC),
-        application_period: '2027 cycle opens 2027-01-01'
+        application_period: futureCyclePeriod
       }
       const result = classifyLifecycle(scholarship)
       expect(result.status).not.toBe(LIFECYCLE.CLOSED)
