@@ -89,7 +89,7 @@ class TestEvaluateLifecycle:
             deadline_date=LIFECYCLE_TODAY + timedelta(days=60),
             is_verified=True,
         )
-        evaluation = evaluate_lifecycle(s)
+        evaluation = evaluate_lifecycle(s, today=LIFECYCLE_TODAY)
         assert evaluation.proposed_state == "open"
         assert not evaluation.should_transition
 
@@ -99,7 +99,7 @@ class TestEvaluateLifecycle:
             deadline_date=LIFECYCLE_TODAY - timedelta(days=1),
             is_verified=True,
         )
-        evaluation = evaluate_lifecycle(s)
+        evaluation = evaluate_lifecycle(s, today=LIFECYCLE_TODAY)
         assert evaluation.proposed_state == "closed"
         assert evaluation.should_transition
         assert evaluation.reason == "deadline_passed"
@@ -110,7 +110,7 @@ class TestEvaluateLifecycle:
             deadline_date=LIFECYCLE_TODAY + timedelta(days=10),
             is_verified=True,
         )
-        evaluation = evaluate_lifecycle(s)
+        evaluation = evaluate_lifecycle(s, today=LIFECYCLE_TODAY)
         assert evaluation.proposed_state == "closing-soon"
         assert evaluation.should_transition
         assert evaluation.reason == "deadline_within_14_days"
@@ -121,7 +121,7 @@ class TestEvaluateLifecycle:
             is_verified=True,
             notes="Applications open for 2027-2028",
         )
-        evaluation = evaluate_lifecycle(s)
+        evaluation = evaluate_lifecycle(s, today=LIFECYCLE_TODAY)
         assert evaluation.proposed_state == "upcoming"
         assert evaluation.should_transition
         assert evaluation.reason == "next_cycle_announced"
@@ -134,6 +134,7 @@ class TestEvaluateLifecycle:
         evaluation = evaluate_lifecycle(
             s,
             verification_result={"fetch_status": "failed"},
+            today=LIFECYCLE_TODAY,
         )
         assert evaluation.proposed_state == "open"
         assert not evaluation.should_transition
@@ -145,7 +146,7 @@ class TestEvaluateLifecycle:
             is_verified=True,
             application_period="Applications open now",
         )
-        evaluation = evaluate_lifecycle(s)
+        evaluation = evaluate_lifecycle(s, today=LIFECYCLE_TODAY)
         assert evaluation.proposed_state == "open"
         assert evaluation.should_transition
         assert "application_open" in evaluation.reason
@@ -158,6 +159,7 @@ class TestEvaluateLifecycle:
         evaluation = evaluate_lifecycle(
             s,
             verification_result={"fetch_status": "failed"},
+            today=LIFECYCLE_TODAY,
         )
         assert evaluation.proposed_state == "open"
         assert not evaluation.should_transition
@@ -171,7 +173,7 @@ class TestApplyLifecycleTransition:
             deadline_date=LIFECYCLE_TODAY - timedelta(days=1),
             is_verified=True,
         )
-        evaluation = evaluate_lifecycle(s)
+        evaluation = evaluate_lifecycle(s, today=LIFECYCLE_TODAY)
         transition = apply_lifecycle_transition(session, s, evaluation)
         session.commit()
 
@@ -210,7 +212,7 @@ class TestApplyLifecycleTransition:
             deadline_date=LIFECYCLE_TODAY + timedelta(days=60),
             is_verified=True,
         )
-        evaluation = evaluate_lifecycle(s)
+        evaluation = evaluate_lifecycle(s, today=LIFECYCLE_TODAY)
         assert not evaluation.should_transition
 
 
@@ -220,7 +222,7 @@ class TestBatchEvaluateLifecycle:
         s2 = scholarship_factory(status="open", deadline_date=LIFECYCLE_TODAY - timedelta(days=1), is_verified=True)
         s3 = scholarship_factory(status="closed", is_verified=True, notes="Next cycle 2027")
 
-        results = batch_evaluate_lifecycle(session, [s1, s2, s3])
+        results = batch_evaluate_lifecycle(session, [s1, s2, s3], today=LIFECYCLE_TODAY)
         assert len(results) == 3
         assert not results[0].should_transition
         assert results[1].should_transition

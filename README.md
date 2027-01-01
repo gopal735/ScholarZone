@@ -9,29 +9,29 @@
 
 ## 🎯 Project Purpose
 
-ScholarZone is a global scholarship discovery platform that helps students find official-source-informed scholarship opportunities worldwide. Built with a **static-first architecture**, the public catalogue operates entirely without a live database or API connection — serving **770 public scholarship records** from a version-controlled JSON snapshot.
+ScholarZone is a global scholarship discovery platform that helps students find official-source-informed scholarship opportunities worldwide. The public catalogue is served by the live backend API (`/api/scholarships`, `/api/scholarships/stats`, `/api/scholarships/{id}`) backed by the authoritative database. There is no static-snapshot runtime mode and no silent snapshot fallback: when the API cannot answer, the frontend surfaces an unavailable state (`ScholarshipApiError`). A version-controlled JSON snapshot (`frontend/public/scholarships-snapshot.json`; snapshot artifact metadata: generated 2026-11-27, 771 public records) is used for Vercel-edge SEO routing/real-404 handling and sitemap/CI validation — not the browser catalogue data source.
 
 ### Key Differentiators
 
 | Aspect | Approach |
 |--------|----------|
-| **Architecture** | Static-first: public browsing does not require a live database or API connection |
+| **Architecture** | Live API-backed catalogue: public browsing reads authoritative backend API; no silent static snapshot fallback; unavailable state on API failure |
 | **Data Integrity** | Reproducible CI pipeline regenerates snapshot from canonical sources |
 | **Verification** | Records link to official source URLs; `last_verified_at` tracked where available |
-| **Cost Model** | Zero-paid dependencies for public browsing (Vercel + GitHub Actions) |
+| **Cost Model** | Provider/cost limits are deployment-specific; see ZERO_PAID_LIMITS.md (reference) |
 | **Match Engine** | Deterministic, arithmetic-only fit scoring — no ML, no LLMs |
 
 ---
 
 ## ✨ Implemented Features
 
-### Public Catalogue (Static-First, Zero Database)
-- **Scholarship Directory** — Filter by country, degree, funding, deadline month, status; full-text search; sortable; paginated (12/page)
-- **Scholarship Detail Pages** — Rich editorial layout with hero image, quick facts, funding breakdown, eligibility, requirements, documents, English requirements, application method, official sources, verification record
+### Public Catalogue (Live API-backed)
+- **Scholarship Directory** — Filter by country, degree, funding, deadline month, status; full-text search; sortable; paginated (12/page); list/detail load from the live API
+- **Scholarship Detail Pages** — Rich editorial layout with hero image, quick facts, funding breakdown, eligibility, requirements, documents, English requirements, application method, official sources, verification record (loaded from live API)
 - **Country Explorer** — Browse scholarships by country (65 countries)
 - **Compare** — Side-by-side comparison of up to 4 scholarships (localStorage)
 - **Saved Scholarships** — Personal bookmarking (localStorage)
-- **Sitemap & SEO** — Auto-generated `sitemap.xml` (772 URLs: 770 scholarship + 2 static), JSON-LD structured data, canonical URLs, meta tags
+- **Sitemap & SEO** — `sitemap.xml` is generated from the snapshot by `frontend/scripts/build-sitemap.mjs` during prebuild/CI; Vercel edge `frontend/middleware.js` uses the snapshot for SEO head/canonical and real 404 for unknown detail IDs (not catalogue data to the app), JSON-LD structured data, canonical URLs, meta tags
 
 ### Match Engine (API-Backed, Deterministic)
 - **POST `/api/scholarships/match`** — Scores a student profile against all scholarships
@@ -88,18 +88,19 @@ ScholarZone is a global scholarship discovery platform that helps students find 
 ### Infrastructure & CI/CD
 | Service | Purpose | Status |
 |---------|---------|--------|
-| **Vercel** | Frontend hosting (static, automatic deployments) | Configured, not deployed |
+| **Vercel** | Frontend hosting (static, automatic deployments) | Configured (deployment/health owner-side verification) |
 | **GitHub Actions** | CI/CD, scheduled maintenance, snapshot generation | Active |
-| **SnapDeploy** | Backend API hosting (container, sleeps after 30min idle) | Configured, sleeping |
-| **Neon PostgreSQL** | Database (0.5 GB free, 190 compute hrs/mo) | Active |
-| **Resend** | Email verification (3,000/mo free) | Active |
-| **Cloudflare Pages** | Evaluated alternative for frontend (configured, not active) | Configured, not deployed |
+| **SnapDeploy** | Backend API hosting (container) | Configured (deployment/health owner-side verification) |
+| **Neon PostgreSQL** | Database (0.5 GB free, 190 compute hrs/mo reference tier) | Active |
+| **Resend** | Email verification (3,000/mo free reference tier) | Active |
+| **Cloudflare Pages** | Evaluated alternative for frontend | Configured (deployment/health owner-side verification) |
 
 ### Data Pipeline
 - **Canonical Source**: `backend/app/data/verified_scholarships.py` (ingestion records with official_source_url)
-- **Snapshot Generation**: `backend/scripts/build_public_snapshot.py` → `frontend/public/scholarships-snapshot.json`
-- **CI Workflow**: `.github/workflows/catalogue-snapshot.yml` (triggers on backend changes, validates, commits snapshot)
-- **Zero-Paid Guard**: `.github/workflows/zero-paid-guard.yml` (scans for paid-only dependencies, secrets in frontend)
+- **Runtime Catalogue**: public browsing reads the live backend API backed by the authoritative database
+- **Snapshot Artifact (SEO/sitemap/CI)**: `backend/scripts/build_public_snapshot.py` → `frontend/public/scholarships-snapshot.json`; used for Vercel edge SEO routing/real-404 handling and sitemap/CI validation (not browser catalogue data source)
+- **CI Workflow**: `.github/workflows/catalogue-snapshot.yml` (triggers on backend changes, validates, commits snapshot artifact)
+- **Zero-Paid Guard**: `.github/workflows/zero-paid-guard.yml` (scans for paid-dep/secret patterns, validates snapshot artifact)
 
 ---
 
@@ -109,80 +110,57 @@ ScholarZone is a global scholarship discovery platform that helps students find 
 ┌─────────────────────────────────────────────────────────────────┐
 │                          VERCEL                                 │
 │  ┌─────────────────────────────────────────────────────────┐   │
-│  │  frontend/dist (static build) — NOT DEPLOYED            │   │
+│  │  frontend/dist (static build)                           │   │
 │  │  ├── index.html                                         │   │
 │  │  ├── assets/ (JS, CSS, immutable cache)                 │   │
-│  │  ├── scholarships-snapshot.json  ← 770 records, 2.1 MB  │   │
-│  │  └── sitemap.xml                                         │   │
+│  │  ├── scholarships-snapshot.json  ← SEO/sitemap artifact │   │
+│  │  └── sitemap.xml                                        │   │
 │  └─────────────────────────────────────────────────────────┘   │
-│                            │                                    │
-│                            ▼                                    │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │  Static-First Service (staticScholarshipService.js)     │   │
-│  │  • fetchScholarshipsFromSnapshot()  — filter, sort, page │   │
-│  │  • fetchScholarshipStatsFromSnapshot()                   │   │
-│  │  • fetchScholarshipByIdFromSnapshot()                    │   │
-│  └─────────────────────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
-                             │
-               ┌─────────────┴─────────────┐
-               ▼                           ▼
-┌─────────────────────────┐   ┌─────────────────────────┐
-│   GITHUB ACTIONS        │   │   SNAPDEPLOY (API)      │
-│   (CI/CD + CRON)        │   │   FastAPI + PostgreSQL  │
-│                         │   │                         │
-│ • catalogue-snapshot.yml│   │ • POST /scholarships/   │
-│ • zero-paid-guard.yml   │   │   match                 │
-│ • verification-cron.yml │   │ • /dashboard/*          │
-│                         │   │ • /applications/*       │
-│                         │   │ • /mentor/*             │
-│                         │   │ • /admin/*              │
-└─────────────────────────┘   └─────────────────────────┘
-              │                           │
-              ▼                           ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      NEON POSTGRESQL                            │
-│  • scholarships (770 public + research tables)                  │
-│  • supervisors, supervisor_reviews, supervisor_candidates       │
-│  • professors, applications, users, sessions                    │
-└─────────────────────────────────────────────────────────────────┘
+│         │ (browser SPA)                 │ (edge request)        │
+│         ▼                               ▼                       │
+│  ┌────────────────────────────┐  ┌───────────────────────────┐  │
+│  │ scholarshipService.js      │  │ middleware.js             │  │
+│  │ (live API only)            │  │ uses snapshot for SEO     │  │
+│  │ on failure: unavailable    │  │ head/canonical + real 404 │  │
+│  │ (ScholarshipApiError)      │  │ (not catalogue data)      │  │
+│  └─────────────┬──────────────┘  └─────────────┬─────────────┘  │
+└────────────────┼───────────────────────────────┼────────────────┘
+                 │                               │ reads artifact
+                 ▼                               │
+┌─────────────────────────────────┐              │
+│   BACKEND API (FastAPI)         │   ┌──────────┴──────────────┐
+│   /api/scholarships*            │   │  scholarships-snapshot  │
+│   /api/scholarships/match       │   │  (version-controlled    │
+│   /dashboard/* /admin/*         │   │   artifact)             │
+└────────────────┬────────────────┘   └──────────▲──────────────┘
+                 │                               │
+                 ▼                               │
+┌─────────────────────────────────┐   ┌──────────┴──────────────┐
+│   NEON POSTGRESQL (authoritative│   │ build_public_snapshot.py│
+│   scholarships, users, apps...) │   │ + build-sitemap.mjs/CI  │
+└─────────────────────────────────┘   └─────────────────────────┘
 ```
 
-> **Note**: The above architecture represents the **intended** design. Currently:
-> - Frontend is **not deployed** to Vercel (DEPLOYMENT_NOT_FOUND at scholarzone.vercel.app)
-> - SnapDeploy backend is **sleeping** (returns wake page, not API)
-> - Vercel backend deployment is **stale** (revision f085b718 from Oct 6, not current master)
-> - The live production frontend is **not deployed** to any provider
+> **Deployment/health verification:** owner-side. Confirm current frontend/backend deployment, revision, and API health via release/deployment evidence before claiming production status.
 
 ### Data Flow
 
 1. **Ingestion** → `verified_scholarships.py` (manual curation with official_source_url)
-2. **Seed** → `scripts/seed_real_scholarships.py` → Neon PostgreSQL
-3. **Snapshot** → `scripts/build_public_snapshot.py` → `scholarships-snapshot.json` (CI)
-4. **Deploy** → Vercel serves snapshot + static build (configured, not deployed)
-5. **Browse** → Frontend reads snapshot directly (no API call)
+2. **Seed** → `scripts/seed_real_scholarships.py` → Neon PostgreSQL (authoritative)
+3. **Snapshot artifact** → `scripts/build_public_snapshot.py` → `scholarships-snapshot.json` (CI; used for SEO middleware/sitemap/CI validation)
+4. **Deploy** → Deploy frontend and backend per release process (confirm targets/health via owner-side verification)
+5. **Browse** → Frontend reads live backend API (`/api/scholarships*`); on failure shows unavailable state (no silent snapshot fallback)
 6. **Match** → API queries Neon, runs pure engine, returns scored results
 
 ---
 
-## 🔒 Zero-Paid Architecture (Public Browsing)
+## 🔒 Runtime / Cost Notes
 
-The public catalogue requires **zero paid services**:
-
-| Component | Provider | Cost |
-|-----------|----------|------|
-| Frontend Hosting | Vercel | Free (static, personal hobby tier) |
-| CI/CD | GitHub Actions | Free (unlimited public) |
-| Snapshot Storage | Git repo (LFS not needed) | Free |
-| CDN | Vercel edge | Free |
-| SSL/TLS | Automatic | Free |
-
-**Backend API** (match, dashboard, admin) uses paid-tier services but is **not required for public browsing**:
-- Neon PostgreSQL: 0.5 GB / 190 compute hrs free tier
-- SnapDeploy: 1 container free, sleeps after 30 min
-- Resend: 3,000 emails/mo free
-
-See [ZERO_PAID_ARCHITECTURE_REPORT.md](ZERO_PAID_ARCHITECTURE_REPORT.md) and [ZERO_PAID_LIMITS.md](ZERO_PAID_LIMITS.md) for full analysis.
+- Public catalogue browsing requires a reachable frontend, a reachable backend API, and the authoritative database (not a no-API static mode).
+- On API failure the frontend surfaces an unavailable state (`ScholarshipApiError`); there is no silent snapshot fallback.
+- The version-controlled JSON snapshot is a generated artifact used for Vercel edge SEO routing/real-404 handling and sitemap/CI validation — not a silent runtime catalogue fallback.
+- `staticScholarshipService.js` exists as a snapshot utility but has no runtime imports outside tests.
+- Provider/cost limits are deployment-specific; see [ZERO_PAID_ARCHITECTURE_REPORT.md](ZERO_PAID_ARCHITECTURE_REPORT.md) and [ZERO_PAID_LIMITS.md](ZERO_PAID_LIMITS.md) as reference material.
 
 ---
 
@@ -215,10 +193,7 @@ See [ZERO_PAID_ARCHITECTURE_REPORT.md](ZERO_PAID_ARCHITECTURE_REPORT.md) and [ZE
 
 ### Internal Endpoints (Cron/Workers)
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/internal/verify/trigger` | POST | Trigger verification worker |
-| `/internal/purge/trigger` | POST | Trigger expired cycle purge |
+No public/internal HTTP maintenance-dispatch endpoint is exposed. The former `/internal/maintenance/dispatch` Vercel cron target was removed (returns 404 by design). Maintenance runs via the direct worker (`python -m app.jobs.scholarzone_maintenance ...`) in controlled GitHub Actions/operator contexts; do not add an unauthenticated HTTP trigger.
 
 ---
 
@@ -256,7 +231,6 @@ pytest                     # Run tests
 ```env
 VITE_API_BASE_URL=/api                    # Dev proxy
 VITE_API_BASE_URL=https://api.example.com # Production
-VITE_STATIC_CATALOGUE=true                # Enable static-first mode
 VITE_CANONICAL_ORIGIN=https://scholarzone.example.com
 ```
 
@@ -287,12 +261,11 @@ SECRET_KEY=...
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `ci.yml` | Push/PR | Lint, test, build (frontend + backend) |
-| `catalogue-snapshot.yml` | Push to master (backend/) | Regenerate & validate snapshot |
-| `zero-paid-guard.yml` | Push/PR | Scan for paid deps, secrets in frontend |
-| `verification-cron.yml` | Schedule (daily) | Run verification worker |
+| `catalogue-snapshot.yml` | Push to master (backend/) | Regenerate & validate snapshot artifact + sitemap |
+| `zero-paid-guard.yml` | Push/PR | Scan frontend for paid-dep/secret patterns; validate snapshot artifact |
 | `production-purge-preflight.yml` | Manual dispatch | Safe expired-cycle purge (7 gates; preflight, production validation pending) |
 | `frontend.yml` | Push/PR (frontend/) | Frontend-specific checks |
-| `deploy.yml` | Push to master | Deploy to Vercel + SnapDeploy |
+| `deploy.yml` | Push to master | Deployment workflow (confirm targets/health via owner-side verification) |
 
 > **Note**: Test counts above reflect local verification. Remote GitHub Actions status should be checked via the Actions tab for the latest run results.
 
@@ -309,7 +282,7 @@ cd backend && pytest -v
 
 ## 📸 Screenshots
 
-> *Screenshots to be added. Frontend not deployed; Vercel backend at https://scholarzone-fwzj.vercel.app (stale, revision f085b718). SnapDeploy backend sleeping.*
+> *Screenshots to be added. Confirm deployment/health via owner-side release evidence before citing live status.*
 
 | View | Description |
 |------|-------------|
@@ -349,8 +322,8 @@ cd backend && pytest -v
 | Document | Description |
 |----------|-------------|
 | [COPYRIGHT.md](COPYRIGHT.md) | Ownership & proprietary notice |
-| [ZERO_PAID_ARCHITECTURE_REPORT.md](ZERO_PAID_ARCHITECTURE_REPORT.md) | Static-first architecture & provider limits |
-| [ZERO_PAID_LIMITS.md](ZERO_PAID_LIMITS.md) | Provider free-tier limits table |
+| [ZERO_PAID_ARCHITECTURE_REPORT.md](ZERO_PAID_ARCHITECTURE_REPORT.md) | Architecture overview / deployment reference |
+| [ZERO_PAID_LIMITS.md](ZERO_PAID_LIMITS.md) | Provider limits / cost reference |
 | [CLOUDFLARE_PAGES_EVALUATION.md](CLOUDFLARE_PAGES_EVALUATION.md) | Cloudflare Pages config & analysis |
 | [backend/docs/scholarzone-match-engine.md](backend/docs/scholarzone-match-engine.md) | Match engine specification (696 lines) |
 | [backend/docs/SCHOLARSHIP_INGESTION.md](backend/docs/SCHOLARSHIP_INGESTION.md) | Data ingestion process |

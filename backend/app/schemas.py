@@ -533,7 +533,7 @@ class OutreachUpdateRequest(BaseModel):
 
 class OutreachResponse(BaseModel):
     id: int
-    scholarship_id: int
+    scholarship_id: int | None
     professor_id: int
     application_id: int | None = None
     status: str

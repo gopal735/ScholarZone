@@ -165,7 +165,7 @@
 2. **Alternative**: Cloudflare Pages — configure via `wrangler.toml`, switch DNS when ready
 3. **Backend**: Keep SnapDeploy (current) — only serves `/match`, `/dashboard`, `/applications`, `/mentor`, `/admin`, `/api/internal/*`
 4. **Database**: Keep Neon — only used by backend API and maintenance worker
-5. **Maintenance**: GitHub Actions cron (`verification-cron.yml` on master) — runs worker directly against Neon
+5. **Maintenance**: manual/operator-controlled GitHub Actions execution of `backend/app/jobs/scholarzone_maintenance.py` (no HTTP trigger) — runs worker directly against Neon with explicit secrets/guards
 
 **No production deployment performed.** This PR is for review only.
 

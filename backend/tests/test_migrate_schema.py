@@ -29,7 +29,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 # Add backend to path
@@ -48,6 +48,7 @@ from migrate_schema import (
     defaults_match,
     normalize_on_delete,
     get_production_engine,
+    evaluate_host_identity,
     verify_database_identity,
     verify_production_database,
     check_existing_supervisor_tables,
@@ -535,6 +536,112 @@ class TestIdentityVerification:
             finally:
                 engine.dispose()
 
+    def test_host_identity_direct_match_passes(self):
+        result = evaluate_host_identity(
+            "ep-example.us-east-2.aws.neon.tech",
+            "203.0.113.10",
+            "ep-example.us-east-2.aws.neon.tech",
+            resolved_addresses={"203.0.113.10", "203.0.113.11"},
+        )
+        assert result["host_match"] is True
+        assert result["host_match_method"] == "resolved_address"
+        assert result["warning"] is None
+
+    def test_host_identity_loopback_accepts_exact_connection_host(self):
+        result = evaluate_host_identity(
+            "EP-Example.US-East-2.aws.neon.tech.",
+            "127.0.0.1",
+            "ep-example.us-east-2.aws.neon.tech",
+            resolved_addresses={"203.0.113.10"},
+        )
+        assert result["host_match"] is True
+        assert result["host_match_method"] == "pooler_proxy_connection_host"
+        assert "loopback" in result["warning"].lower()
+
+    def test_host_identity_loopback_rejects_connection_host_mismatch(self):
+        result = evaluate_host_identity(
+            "ep-example.us-east-2.aws.neon.tech",
+            "127.0.0.1",
+            "different-host.example.net",
+            resolved_addresses={"203.0.113.10"},
+        )
+        assert result["host_match"] is False
+        assert result["host_match_method"] == "none"
+
+    def test_host_identity_non_loopback_mismatch_rejected(self):
+        result = evaluate_host_identity(
+            "ep-example.us-east-2.aws.neon.tech",
+            "203.0.113.99",
+            "ep-example.us-east-2.aws.neon.tech",
+            resolved_addresses={"203.0.113.10"},
+        )
+        assert result["host_match"] is False
+        assert result["host_match_method"] == "none"
+
+
+class TestProductionEnginePolicy:
+    """Tests for production migration engine SSL, CA bundle and pool selection."""
+
+    def _capture_engine(self, url: str, *, environment: str = "production"):
+        env = {
+            "SCHOLARZONE_DATABASE_URL": url,
+            "SCHOLARZONE_ENVIRONMENT": environment,
+            "SCHOLARZONE_EXPECTED_DB_IDENTIFIER": "prod-db",
+            "SCHOLARZONE_EXPECTED_DB_HOST": "db.production.example.org",
+        }
+        with patch.dict(os.environ, env, clear=True), patch(
+            "migrate_schema.create_engine"
+        ) as mock_create_engine:
+            mock_create_engine.return_value = MagicMock()
+            get_production_engine()
+            called_args, called_kwargs = mock_create_engine.call_args
+        return called_args[0], called_kwargs
+
+    def test_production_engine_enforces_verify_full_and_certifi(self):
+        url, kwargs = self._capture_engine(
+            "postgresql://u:p@db.production.example.org:5432/scholarzone"
+        )
+        assert "sslmode=verify-full" in url
+        assert "postgresql+psycopg://" in url
+        assert kwargs["connect_args"]["sslrootcert"].endswith("cacert.pem")
+        assert kwargs["pool_size"] == 2
+        assert kwargs["max_overflow"] == 1
+        assert kwargs["pool_recycle"] == 300
+        assert kwargs["pool_timeout"] == 10
+
+    @pytest.mark.parametrize("mode", ["require", "prefer", "allow", "disable"])
+    def test_production_engine_upgrades_weak_sslmode(self, mode):
+        url, kwargs = self._capture_engine(
+            f"postgresql://u:p@db.production.example.org:5432/scholarzone?sslmode={mode}"
+        )
+        assert "sslmode=verify-full" in url
+        assert "sslrootcert=" not in url
+        assert kwargs["connect_args"]["sslrootcert"].endswith("cacert.pem")
+
+    def test_production_engine_rejects_unsupported_sslmode(self):
+        with pytest.raises(RuntimeError, match="unsupported production database sslmode"):
+            self._capture_engine(
+                "postgresql://u:p@db.production.example.org:5432/scholarzone?sslmode=bogus"
+            )
+
+    def test_production_engine_port_6543_uses_null_pool_and_no_prepared_statements(self):
+        url, kwargs = self._capture_engine(
+            "postgresql://u:p@db.production.example.org:6543/scholarzone"
+        )
+        assert "sslmode=verify-full" in url
+        assert kwargs["poolclass"].__name__ == "NullPool"
+        assert kwargs["connect_args"]["prepare_threshold"] is None
+        assert "pool_size" not in kwargs
+        assert "max_overflow" not in kwargs
+
+    def test_test_environment_keeps_current_ssl_behavior(self):
+        url, kwargs = self._capture_engine(
+            "postgresql://u:p@db.production.example.org:5432/scholarzone",
+            environment="test",
+        )
+        assert "sslmode=require" in url
+        assert "sslrootcert" not in kwargs["connect_args"]
+
 
 # ============================================================
 # Backup/PITR Gate Tests
@@ -829,6 +936,81 @@ class TestPostgreSQLIntegration:
 
         result2 = apply_migration(pg_engine, report2)
         assert len(result2["applied"]["tables_created"]) == 0
+
+    def test_postgresql_nullable_relaxation_idempotent(self, pg_engine):
+        """Allowlisted scholarship_id NOT NULL columns are relaxed on PG and stay idempotent."""
+        from app.supervisor_ddl import NEW_TABLE_DDL
+        from migrate_schema import (
+            dry_run,
+            apply_migration,
+            check_nullable_relaxation_mismatches,
+        )
+
+        with pg_engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE application_records (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    scholarship_id INTEGER NOT NULL
+                )
+            """))
+            # professor_outreach_records is a supervisor-required table, so create
+            # its FK dependencies and the table itself in canonical PG shape, then
+            # reintroduce the legacy NOT NULL drift on scholarship_id under test.
+            for dep in ("contact_templates", "professor_profiles"):
+                conn.execute(
+                    text(f"CREATE TABLE {dep} ({NEW_TABLE_DDL[dep]['postgresql']})")
+                )
+            conn.execute(
+                text(
+                    "CREATE TABLE professor_outreach_records ("
+                    f"{NEW_TABLE_DDL['professor_outreach_records']['postgresql']})"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE professor_outreach_records "
+                    "ALTER COLUMN scholarship_id SET NOT NULL"
+                )
+            )
+            conn.execute(text("""
+                CREATE TABLE saved_scholarships (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    scholarship_id INTEGER NOT NULL
+                )
+            """))
+
+        report = dry_run(pg_engine)
+        mismatch_pairs = {
+            (m["table"], m["column"]) for m in report["nullable_relaxation_mismatches"]
+        }
+        assert mismatch_pairs == {
+            ("application_records", "scholarship_id"),
+            ("professor_outreach_records", "scholarship_id"),
+            ("saved_scholarships", "scholarship_id"),
+        }
+        assert len(report["nullable_relaxation_statements"]) == 3
+        assert all("DROP NOT NULL" in stmt for stmt in report["nullable_relaxation_statements"])
+
+        result = apply_migration(pg_engine, report)
+        assert result["applied"]["errors"] == []
+        assert len(result["applied"]["nullable_relaxed"]) == 3
+
+        inspector = inspect(pg_engine)
+        for table_name in ("application_records", "professor_outreach_records", "saved_scholarships"):
+            columns = {col["name"]: col for col in inspector.get_columns(table_name)}
+            assert columns["scholarship_id"]["nullable"] is True
+
+        assert check_nullable_relaxation_mismatches(pg_engine) == []
+
+        report2 = dry_run(pg_engine)
+        assert report2["nullable_relaxation_mismatches"] == []
+        assert report2["nullable_relaxation_statements"] == []
+
+        result2 = apply_migration(pg_engine, report2)
+        assert result2["applied"]["nullable_relaxed"] == []
+        assert result2["applied"]["errors"] == []
 
 
 # ============================================================
@@ -1214,6 +1396,128 @@ def test_composite_unique_unrestricted_then_partial_ordering(sqlite_engine_with_
         assert result["valid"] is True, f"Validation failed: {result}"
         comp = result["composite_unique_validation"]["official_contacts"]["results"]
         assert any(r.get("found") is True for r in comp), "Unrestricted unique index should be found"
+
+
+def test_professor_entity_type_plan_applies_validation_and_preserves_rows(
+    sqlite_engine_with_supervisor,
+):
+    from app.supervisor_ddl import NEW_TABLE_DDL
+    from migrate_schema import apply_migration, dry_run, validate_schema
+
+    engine = sqlite_engine_with_supervisor
+    legacy_ddl = "\n".join(
+        line
+        for line in NEW_TABLE_DDL["professor_profiles"]["sqlite"].splitlines()
+        if "entity_type" not in line
+    )
+    assert "entity_type" not in legacy_ddl
+
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE professor_profiles"))
+        conn.execute(text(f"CREATE TABLE professor_profiles ({legacy_ddl})"))
+        conn.execute(text(
+            "INSERT INTO professor_profiles "
+            "(canonical_name, institution_name, official_profile_url) "
+            "VALUES ('Dr Legacy', 'Legacy University', 'https://legacy.edu/people/one')"
+        ))
+
+    validation_before = validate_schema(engine)
+    assert validation_before["valid"] is False
+    entity_before = validation_before["professor_entity_type_validation"]
+    assert entity_before["status"] == "MISSING"
+    assert entity_before["present"] is False
+    assert entity_before["all_ok"] is False
+
+    report = dry_run(engine)
+    planned = report["professor_entity_type_statements"]
+    expected_alter = (
+        "ALTER TABLE professor_profiles ADD COLUMN "
+        "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+    )
+    assert planned == [expected_alter]
+    assert all(
+        token not in stmt.upper()
+        for stmt in planned
+        for token in ("DROP ", "DELETE ", "TRUNCATE ", "UPDATE ")
+    )
+
+    with patch.dict(os.environ, {
+        "SCHOLARZONE_BACKUP_VERIFIED": "true",
+        "SCHOLARZONE_RESTORE_TEST_DATE": datetime.now(timezone.utc).date().isoformat(),
+        "SCHOLARZONE_BACKUP_EVIDENCE_REF": "test-backup",
+    }):
+        result = apply_migration(engine, report)
+
+    assert result["applied"]["professor_entity_type_statements"] == [expected_alter]
+    validation_after = validate_schema(engine)
+    assert validation_after["valid"] is True
+    entity_after = validation_after["professor_entity_type_validation"]
+    assert entity_after["status"] == "OK"
+    assert entity_after["all_ok"] is True
+
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT entity_type FROM professor_profiles "
+            "WHERE canonical_name = 'Dr Legacy'"
+        )).scalar_one()
+    assert row == "REAL_PERSON_FACULTY"
+
+    report_second = dry_run(engine)
+    assert report_second["professor_entity_type_statements"] == []
+
+
+def test_validate_professor_entity_type_reports_wrong_shape(
+    sqlite_engine_with_supervisor,
+):
+    from app.supervisor_ddl import NEW_TABLE_DDL
+    from migrate_schema import validate_schema
+
+    engine = sqlite_engine_with_supervisor
+    wrong_ddl = "\n".join(
+        line
+        for line in NEW_TABLE_DDL["professor_profiles"]["sqlite"].splitlines()
+        if "entity_type" not in line
+    )
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE professor_profiles"))
+        conn.execute(text(f"CREATE TABLE professor_profiles ({wrong_ddl})"))
+        conn.execute(text(
+            "ALTER TABLE professor_profiles ADD COLUMN "
+            "entity_type VARCHAR(16) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+        ))
+
+    validation = validate_schema(engine)
+    assert validation["valid"] is False
+    entity = validation["professor_entity_type_validation"]
+    assert entity["status"] == "MISMATCH"
+    assert entity["checks"]["present"] is True
+    assert entity["checks"]["type"] is False
+    assert entity["all_ok"] is False
+
+
+def test_plan_professor_entity_type_statements_is_additive_and_dialect_aware():
+    from migrate_schema import generate_professor_entity_type_statements
+
+    sqlite_stmts = generate_professor_entity_type_statements(
+        "sqlite", table_exists=True, column_exists=False
+    )
+    postgres_stmts = generate_professor_entity_type_statements(
+        "postgresql", table_exists=True, column_exists=False
+    )
+    assert sqlite_stmts == [
+        "ALTER TABLE professor_profiles ADD COLUMN "
+        "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+    ]
+    assert postgres_stmts == [
+        "ALTER TABLE professor_profiles ADD COLUMN IF NOT EXISTS "
+        "entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY'"
+    ]
+    assert generate_professor_entity_type_statements(
+        "postgresql", table_exists=False, column_exists=False
+    ) == []
+    assert generate_professor_entity_type_statements(
+        "postgresql", table_exists=True, column_exists=True
+    ) == []
 
 
 def test_composite_unique_only_partial_rejected():

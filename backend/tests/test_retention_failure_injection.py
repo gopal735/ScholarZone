@@ -30,9 +30,19 @@ from app.models import (
     ScholarshipRestoreRecord,
     ScholarshipSnapshot,
     ScholarshipVerificationHistory,
+    StudyPlan,
+    StudyPlanTask,
+    User,
+)
+from app.models_supervisor import (
+    OfficialContact,
+    ProfessorOutreachRecord,
+    ProfessorProfile,
+    ScholarshipSupervisorApplicability,
 )
 from app.services.retention_contract import RetentionPolicy
 from app.services.retention_engine import CleanupAborted, delete_bounded
+import app.services.retention_engine as retention_engine_module
 
 AS_OF = datetime(2026, 10, 5, 12, 0, tzinfo=timezone.utc)
 ANCIENT = datetime(2019, 1, 1, tzinfo=timezone.utc)
@@ -132,6 +142,60 @@ def attach_disposable_children(session, sid: int) -> None:
             source_url=f"https://o.test/{sid}", normalized_url=f"https://o.test/{sid}",
             discovery_hash=f"h{sid}", status="resolved", match_status="rejected",
             matched_scholarship_id=sid, resolved_at=ANCIENT,
+        )
+    )
+    session.commit()
+
+
+def attach_all_children(session, sid: int, *, user_id: int, professor_id: int) -> None:
+    """Children covering every cleanup/detach path the batch mutates."""
+    session.add(
+        ScholarshipFetchAttempt(
+            scholarship_id=sid, source_url=f"https://o.test/{sid}",
+            status="resolved", terminal=True, resolved_at=ANCIENT,
+        )
+    )
+    session.add(
+        DiscoveryCandidate(
+            source_url=f"https://o.test/{sid}", normalized_url=f"https://o.test/{sid}",
+            discovery_hash=f"all-{sid}", status="resolved", match_status="rejected",
+            matched_scholarship_id=sid, resolved_at=ANCIENT,
+        )
+    )
+    session.add(
+        OfficialContact(
+            scholarship_id=sid,
+            institution_name=f"University {sid}",
+            official_contact_url=f"https://o.test/{sid}/contact",
+            evidence_source_url=f"https://o.test/{sid}/contact",
+            evidence_source_type="official_website",
+            retrieved_at=ANCIENT,
+        )
+    )
+    session.add(
+        ScholarshipSupervisorApplicability(
+            scholarship_id=sid,
+            applicability_status="APPLICABILITY_UNKNOWN",
+            source_url=f"https://o.test/{sid}/policy",
+            policy_evidence="No explicit supervisor policy found.",
+        )
+    )
+    session.add(
+        ProfessorOutreachRecord(
+            user_id=user_id,
+            scholarship_id=sid,
+            professor_id=professor_id,
+        )
+    )
+    plan = StudyPlan(user_id=user_id, title=f"Plan {sid}", scholarship_id=sid)
+    session.add(plan)
+    session.flush()
+    session.add(
+        StudyPlanTask(
+            plan_id=plan.id,
+            title=f"Task {sid}",
+            related_scholarship_id=sid,
+            position=0,
         )
     )
     session.commit()
@@ -457,3 +521,124 @@ class TestEveryFailureLeavesTheCatalogueConsistent:
         )
         assert sorted(second["deleted"]) == sorted(ids)
         assert survivors(session) == set()
+
+
+class TestConditionalDeleteNoMatchKeepsItsChildren:
+    """A kept record's children must survive even when another parent deletes."""
+
+    def test_kept_candidate_children_are_untouched(self, session, monkeypatch, tmp_path):
+        deleted_id = candidate(session, "kept-deleted")
+        kept_id = candidate(session, "kept-kept")
+
+        user = User(email="retention@example.test", password_hash="x")
+        professor = ProfessorProfile(
+            canonical_name="Prof Test",
+            institution_name="Test University",
+            official_profile_url="https://o.test/prof",
+        )
+        session.add_all([user, professor])
+        session.commit()
+        for sid in (deleted_id, kept_id):
+            attach_all_children(session, sid, user_id=user.id, professor_id=professor.id)
+
+        original = retention_engine_module.conditional_delete
+
+        def conditional_delete(session, scholarship_id, **kwargs):
+            if scholarship_id == kept_id:
+                kwargs["archived_at"] = ANCIENT + timedelta(seconds=1)
+            return original(session, scholarship_id, **kwargs)
+
+        monkeypatch.setattr(retention_engine_module, "conditional_delete", conditional_delete)
+
+        report = delete_bounded(
+            session,
+            [deleted_id, kept_id],
+            as_of=AS_OF,
+            policy=POLICY,
+            ledger=tmp_path / "l.json",
+            run_id="conditional-no-match",
+        )
+
+        assert report["deleted"] == [deleted_id]
+        assert any(a.get("id") == kept_id for a in report["aborted"])
+        assert survivors(session) == {kept_id}
+
+        session.expire_all()
+
+        assert session.scalars(
+            select(DiscoveryCandidate).where(
+                DiscoveryCandidate.matched_scholarship_id == deleted_id
+            )
+        ).all() == []
+        deleted_candidate = session.scalars(
+            select(DiscoveryCandidate).where(
+                DiscoveryCandidate.discovery_hash == f"all-{deleted_id}"
+            )
+        ).one()
+        assert deleted_candidate.matched_scholarship_id is None
+        assert deleted_candidate.match_status == "unmatched"
+        assert session.scalars(
+            select(ScholarshipFetchAttempt).where(
+                ScholarshipFetchAttempt.scholarship_id == deleted_id
+            )
+        ).all() == []
+        assert session.scalars(
+            select(OfficialContact).where(OfficialContact.scholarship_id == deleted_id)
+        ).all() == []
+        assert session.scalars(
+            select(ScholarshipSupervisorApplicability).where(
+                ScholarshipSupervisorApplicability.scholarship_id == deleted_id
+            )
+        ).all() == []
+        deleted_outreach = session.scalars(
+            select(ProfessorOutreachRecord).where(
+                ProfessorOutreachRecord.professor_id == professor.id,
+                ProfessorOutreachRecord.user_id == user.id,
+            )
+        ).all()
+        deleted_plans = session.scalars(
+            select(StudyPlan).where(StudyPlan.user_id == user.id)
+        ).all()
+        deleted_tasks = session.scalars(
+            select(StudyPlanTask).where(StudyPlanTask.plan_id.in_([p.id for p in deleted_plans]))
+        ).all()
+
+        kept_outreach = [
+            r for r in deleted_outreach if r.scholarship_id == kept_id
+        ]
+        assert len(kept_outreach) == 1
+        assert len([r for r in deleted_outreach if r.scholarship_id is None]) == 1
+        kept_plan = next(p for p in deleted_plans if p.scholarship_id == kept_id)
+        detached_plan = next(p for p in deleted_plans if p.scholarship_id is None)
+        assert detached_plan.title == f"Plan {deleted_id}"
+        kept_task = next(t for t in deleted_tasks if t.related_scholarship_id == kept_id)
+        detached_task = next(
+            t for t in deleted_tasks if t.related_scholarship_id is None
+        )
+        assert detached_task.plan_id == detached_plan.id
+        assert kept_task.plan_id == kept_plan.id
+
+        assert session.scalars(
+            select(DiscoveryCandidate).where(
+                DiscoveryCandidate.matched_scholarship_id == kept_id
+            )
+        ).one().match_status == "rejected"
+        assert len(
+            session.scalars(
+                select(ScholarshipFetchAttempt).where(
+                    ScholarshipFetchAttempt.scholarship_id == kept_id
+                )
+            ).all()
+        ) == 1
+        assert len(
+            session.scalars(
+                select(OfficialContact).where(OfficialContact.scholarship_id == kept_id)
+            ).all()
+        ) == 1
+        assert len(
+            session.scalars(
+                select(ScholarshipSupervisorApplicability).where(
+                    ScholarshipSupervisorApplicability.scholarship_id == kept_id
+                )
+            ).all()
+        ) == 1

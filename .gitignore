@@ -66,6 +66,11 @@ migration_validation.sql
 
 # Test artifacts
 .playwright-mcp/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.cache/
+frontend/playwright/.auth/
 
 # Documentation images (keep source docs)
 *.png
@@ -89,3 +94,10 @@ backend/app/build_revision.txt
 
 # Local Netlify folder
 .netlify
+
+# Legacy database backup artifacts must stay outside the repository
+legacy-free-db-*.dump
+legacy-free-db-*.dump.enc
+legacy-free-db-*.dump.enc.sha256
+legacy-free-db-*.manifest.json
+.scholarzone/

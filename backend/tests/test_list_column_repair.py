@@ -42,6 +42,8 @@ needs_snapshot = pytest.mark.skipif(
     not HAS_SNAPSHOT, reason="deployed-row snapshot not present in this checkout"
 )
 
+SYNTHETIC_ROWS = Path(__file__).resolve().parent / "fixtures" / "list_column_rows.sample.json"
+
 # The contract's array fields. `required_documents` has no column of its own -
 # it is an alias for `documents` - so it is deliberately absent from LIST_COLUMNS.
 CONTRACT_ARRAY_FIELDS = (*LIST_COLUMNS, "required_documents")
@@ -49,7 +51,13 @@ CONTRACT_ARRAY_FIELDS = (*LIST_COLUMNS, "required_documents")
 
 @pytest.fixture(scope="module")
 def stored_rows() -> dict:
-    raw = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    raw = json.loads(SNAPSHOT.read_text(encoding="utf-8-sig"))
+    return {int(k): v for k, v in raw.items()}
+
+
+@pytest.fixture(scope="module")
+def synthetic_rows() -> dict:
+    raw = json.loads(SYNTHETIC_ROWS.read_text(encoding="utf-8-sig"))
     return {int(k): v for k, v in raw.items()}
 
 
@@ -58,7 +66,7 @@ def catalogue_ids() -> set:
     path = Path(__file__).resolve().parents[2] / "verification" / "live_catalogue.json"
     if not path.exists():
         return set()
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     return {r["id"] for r in data["items"]}
 
 
@@ -429,3 +437,37 @@ class TestTheEndpoint:
         response = detail_client.get("/api/scholarships?limit=100")
         assert response.status_code == 200, response.text
         assert any(item["id"] == 9871 for item in response.json()["items"])
+
+class TestSyntheticShapeCoverage:
+    def test_every_synthetic_row_validates_against_the_detail_contract(self, synthetic_rows):
+        failures = {}
+        for sid, row in synthetic_rows.items():
+            try:
+                ScholarshipDetailResponse(**detail_payload(row))
+            except ValidationError as exc:
+                failures[sid] = exc.errors()[0]["loc"]
+        assert failures == {}, f"{len(failures)} synthetic rows failed the detail contract"
+
+    def test_normalizing_synthetic_rows_yields_only_string_lists(self, synthetic_rows):
+        for sid, row in synthetic_rows.items():
+            for field in LIST_COLUMNS:
+                normalized, _ = normalize_list_column(row.get(field), field=field)
+                assert isinstance(normalized, list), (sid, field, type(normalized))
+                assert all(isinstance(item, str) for item in normalized), (sid, field, normalized)
+
+    def test_synthetic_fixture_covers_the_defect_shapes(self, synthetic_rows):
+        saw_bare_string = False
+        saw_null = False
+        saw_normalized_list = False
+        for row in synthetic_rows.values():
+            for field in LIST_COLUMNS:
+                value = row.get(field)
+                if isinstance(value, str):
+                    saw_bare_string = True
+                if value is None:
+                    saw_null = True
+                if isinstance(value, list) and all(isinstance(item, str) for item in value):
+                    saw_normalized_list = True
+        assert saw_bare_string
+        assert saw_null
+        assert saw_normalized_list

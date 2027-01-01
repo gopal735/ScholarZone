@@ -2,7 +2,7 @@ name: Zero-Paid Dependency Guard
 
 on:
   push:
-    branches: [master, fix/deep-scholarship-data-and-card-restoration]
+    branches: [master, fix/deep-scholarship-data-and-card-restoration, release/v17-final-production-readiness]
     paths:
       - 'frontend/**'
       - 'backend/**'
@@ -19,6 +19,7 @@ on:
       - 'package-lock.json'
       - 'backend/requirements.txt'
       - '.github/workflows/zero-paid-guard.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

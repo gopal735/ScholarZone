@@ -169,6 +169,8 @@ class Gate4Result:
 
     test_name: str = "gate4_backup"
 
+    provider: str = ""
+
     backup_file: Optional[str] = None
 
     encrypted_file: Optional[str] = None
@@ -837,6 +839,26 @@ def verify_checksum(file_path: str, checksum_file: str) -> bool:
 
 
 
+def publish_checksum_artifact(checksum_file: str, workspace_dir: Optional[str] = None) -> str:
+
+    """Copy the checksum beside gate4_result.json for workflow artifact upload.
+
+    The checksum is written in the temporary backup directory, which the
+    workflow's `*.sha256` artifact glob does not reach. Publishing it to the
+    workspace root makes the upload deterministic and keeps the evidence
+    available even when a later Gate 4 step fails.
+    """
+
+    if not checksum_file or not os.path.isfile(checksum_file):
+        raise FileNotFoundError(f"Checksum file does not exist: {checksum_file}")
+
+    target_dir = workspace_dir or os.getcwd()
+    os.makedirs(target_dir, exist_ok=True)
+    destination = os.path.join(target_dir, os.path.basename(checksum_file))
+    shutil.copyfile(checksum_file, destination)
+    return destination
+
+
 def build_remote_path(durable_storage: DurableStorageConfig, local_filename: str) -> str:
 
     """Build remote object path with prefix."""
@@ -981,61 +1003,21 @@ def upload_to_durable_storage(
 
         elif provider == "gcs":
 
-            # gsutil: gsutil cp <local> gs://<bucket>/<key>
+            # Explicitly unsupported until the workflow can materialize a
+            # service-account credential file without exposing it. Refusing is
+            # safer than accepting a path that does not exist on the runner.
 
-            # Credentials: GOOGLE_APPLICATION_CREDENTIALS env var pointing to service account JSON
+            return (
 
-            env = os.environ.copy()
+                False, None, None, None, None,
 
-            env["GOOGLE_APPLICATION_CREDENTIALS"] = credential
+                "Durable storage provider 'gcs' is not supported: the workflow "
 
-            if region:
+                "does not materialize a service-account credential file. Use "
 
-                env["GSUTIL_DEFAULT_REGION"] = region
-
-
-
-            # Upload encrypted file
-
-            result = subprocess.run(
-
-                ["gsutil", "cp", encrypted_file, f"gs://{bucket}/{remote_encrypted_path}"],
-
-                capture_output=True, text=True, timeout=300, env=env
+                "'s3' or 'azure' for durable backup storage."
 
             )
-
-            if result.returncode != 0:
-
-                return False, None, None, None, None, f"GCS upload failed: {result.stderr}"
-
-
-
-            # Upload checksum file
-
-            result = subprocess.run(
-
-                ["gsutil", "cp", checksum_file, f"gs://{bucket}/{remote_checksum_path}"],
-
-                capture_output=True, text=True, timeout=300, env=env
-
-            )
-
-            if result.returncode != 0:
-
-                return False, None, None, None, None, f"GCS checksum upload failed: {result.stderr}"
-
-
-
-            local_checksum = run_sha256sum(encrypted_file)
-
-            checksum_checksum = run_sha256sum(checksum_file)
-
-
-
-            return True, remote_encrypted_path, remote_checksum_path, local_checksum, checksum_checksum, None
-
-
 
         elif provider == "azure":
 
@@ -1239,31 +1221,9 @@ def download_from_durable_storage(
 
         elif provider == "gcs":
 
-            env = os.environ.copy()
+            # Explicitly unsupported: see upload_to_durable_storage.
 
-            env["GOOGLE_APPLICATION_CREDENTIALS"] = credential
-
-            if region:
-
-                env["GSUTIL_DEFAULT_REGION"] = region
-
-
-
-            result = subprocess.run(
-
-                ["gsutil", "cp", f"gs://{bucket}/{remote_path}", local_path],
-
-                capture_output=True, text=True, timeout=300, env=env
-
-            )
-
-            if result.returncode != 0:
-
-                return False, None
-
-            return True, run_sha256sum(local_path)
-
-
+            return False, None
 
         elif provider == "azure":
 
@@ -2284,33 +2244,23 @@ def test_wrong_credentials_rejected(host: str, port: int, user: str, password: s
 
 
 
-def get_pitr_status(conn) -> tuple[str, Optional[int], dict]:
+def get_pitr_status(conn, provider: str = "") -> tuple[str, Optional[int], dict]:
 
     """
 
-    Get Neon PITR status using authoritative verification.
+    Get PITR status using provider-dispatched authoritative verification.
 
 
 
-    Verification steps:
+    For neon: confirm this is a Neon instance via neon.project_id/branch_id,
 
-    1. Confirm this is a Neon instance by checking for Neon project configuration
+    query the Neon API or neon.pitr_* GUCs, convert seconds to days correctly,
 
-       (neon.project_id, neon.branch_id settings in pg_settings)
+    and require at least 7 days retention.
 
-    2. Query Neon API or project configuration for authoritative PITR retention
+    For postgres: no provider-native PITR verifier is configured, so fail closed
 
-       (history_retention_seconds / pitr_retention_days)
-
-    3. If API unavailable, check pg_settings for neon.pitr_* settings
-
-    4. Convert seconds to days correctly
-
-    5. Require at least 7 days retention if that's the declared backup policy
-
-    6. Missing, inaccessible, invalid or insufficient evidence returns UNVERIFIED
-
-    7. Never infer production PITR from server version string alone
+    with UNVERIFIED without querying Neon settings or the Neon API.
 
 
 
@@ -2322,7 +2272,11 @@ def get_pitr_status(conn) -> tuple[str, Optional[int], dict]:
 
     """
 
+    normalized_provider = (provider or "").strip().lower()
+
     details = {
+
+        "provider": normalized_provider,
 
         "is_neon_instance": False,
 
@@ -2354,7 +2308,23 @@ def get_pitr_status(conn) -> tuple[str, Optional[int], dict]:
 
     }
 
+    if normalized_provider == "postgres":
 
+        details["error"] = (
+
+            "No provider-native PITR verifier is configured for provider 'postgres'; "
+
+            "PITR status cannot be verified (fail closed)"
+
+        )
+
+        return "UNVERIFIED", None, details
+
+    if normalized_provider != "neon":
+
+        details["error"] = f"Unsupported database provider for PITR verification: {provider!r}"
+
+        return "UNVERIFIED", None, details
 
     try:
 
@@ -2884,6 +2854,8 @@ def run_gate4(
 
     result = Gate4Result()
 
+    result.provider = (getattr(accessor.config, "provider", "") or "").strip().lower()
+
     result.gpg_recipient = gpg_config.recipient
 
     result.timestamp = datetime.datetime.utcnow().isoformat() + "Z"
@@ -2984,9 +2956,9 @@ def run_gate4(
 
 
 
-        # === STEP 3: PITR Status (Neon-specific) - MANDATORY ===
+        # === STEP 3: PITR Status (provider-dispatched) - MANDATORY ===
 
-        print("=== NEON PITR VERIFICATION ===")
+        print("=== PROVIDER PITR VERIFICATION ===")
 
         with accessor.connect_backup() as conn:
 
@@ -3046,7 +3018,9 @@ def run_gate4(
 
             result.source_table_counts = _collect_table_counts(conn)
 
-            pitr_status, retention_days, pitr_details = get_pitr_status(conn)
+            pitr_status, retention_days, pitr_details = get_pitr_status(
+                conn, provider=accessor.config.provider
+            )
 
             result.pitr_status = pitr_status
 
@@ -3177,6 +3151,13 @@ def run_gate4(
             return result
 
         print(f"✅ Checksum verified: {sha256_hash}")
+
+        try:
+            publish_checksum_artifact(checksum_file)
+        except Exception as e:
+            result.status = "FAIL"
+            result.error = f"Failed to publish checksum artifact: {e}"
+            return result
 
 
 

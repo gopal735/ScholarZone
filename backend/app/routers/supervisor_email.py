@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from ..core.rate_limit import RateLimitExceeded, draft_limiter
@@ -33,10 +33,18 @@ from ..services.supervisor_email import (
     verified_relationship,
 )
 from ..services.supervisor_public import ScholarshipNotPublic, get_public_scholarship_or_404
+from ..services.request_origin import RequestOriginError, enforce_same_origin
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/supervisor-email", tags=["supervisor-email"])
+
+
+def _same_origin_guard(request: Request) -> None:
+    try:
+        enforce_same_origin(request)
+    except RequestOriginError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 #: Bounded so one request cannot be used to generate an unbounded amount of text.
 MAX_INTERESTS = 20
@@ -62,6 +70,7 @@ def templates(db: Session = Depends(get_db)) -> list[ContactTemplateResponse]:
 @router.post("/draft", response_model=EmailDraftResponse)
 def draft(
     payload: EmailDraftRequest,
+    request: Request,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> EmailDraftResponse:
@@ -69,6 +78,7 @@ def draft(
 
     The student's stated interests are used for this response and are not stored.
     """
+    _same_origin_guard(request)
     try:
         draft_limiter.check(f"draft:{user.id}")
     except RateLimitExceeded as exc:

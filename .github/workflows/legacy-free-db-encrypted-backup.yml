@@ -1,0 +1,81 @@
+name: Legacy Free DB Encrypted Backup
+
+on:
+  push:
+    branches:
+      - release/v17-final-production-readiness
+    paths:
+      - .github/workflows/legacy-free-db-encrypted-backup.yml
+      - .github/backup-keys/legacy-free-db-backup-public.pem
+      - .github/backup-keys/legacy-free-db-backup-public.fingerprint
+      - backend/scripts/legacy_free_db_encrypted_backup.py
+      - backend/scripts/legacy_free_db_backup_crypto.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-free-db-encrypted-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check "psycopg[binary]>=3.2,<4" "cryptography>=44,<60"
+
+      - name: Verify backup public key fingerprint
+        run: |
+          expected="$(tr -d '[:space:]' < .github/backup-keys/legacy-free-db-backup-public.fingerprint)"
+          actual="$(python backend/scripts/legacy_free_db_backup_crypto.py fingerprint --public-key .github/backup-keys/legacy-free-db-backup-public.pem | python -c 'import json, sys; print(json.load(sys.stdin)["fingerprint_sha256"])')"
+          test "$expected" = "$actual"
+          echo "backup_public_key_fingerprint_sha256=$actual" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install PostgreSQL 18 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+
+      - name: Verify PostgreSQL 18 client
+        run: pg_dump --version
+
+      - name: Create encrypted read-only backup
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python backend/scripts/legacy_free_db_encrypted_backup.py \
+            --public-key .github/backup-keys/legacy-free-db-backup-public.pem \
+            --output-dir "$RUNNER_TEMP/legacy-free-db-backup"
+
+      - name: Show artifact metadata
+        run: |
+          ls -l "$RUNNER_TEMP/legacy-free-db-backup"
+          cat "$RUNNER_TEMP/legacy-free-db-backup"/*.sha256
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-free-db-encrypted-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/legacy-free-db-backup/*.dump.enc
+            ${{ runner.temp }}/legacy-free-db-backup/*.dump.enc.sha256
+            ${{ runner.temp }}/legacy-free-db-backup/*.manifest.json
+          if-no-files-found: error
+          retention-days: 90

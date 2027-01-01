@@ -40,6 +40,7 @@ def test_conversation_stream_integration(tmp_path, monkeypatch):
     user = _make_user(session)
     try:
         with TestClient(app) as client:
+            client.headers.update({"Origin": "http://localhost:5173"})
             r = client.post("/auth/login", json={"email": user.email, "password": PASSWORD})
             assert r.status_code == 200
             c = client.post("/mentor/conversations", json={"title": "t"})

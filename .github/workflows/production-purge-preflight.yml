@@ -22,7 +22,7 @@ name: Production Purge Preflight Gates
           - "gate7-git-safety"
           - "all"
       confirm_environment:
-        description: "Confirm this runs against PRODUCTION Neon database (for gates 2-6)"
+        description: "Confirm this runs against PRODUCTION database (for gates 2-6)"
         required: true
         type: boolean
 
@@ -92,19 +92,12 @@ jobs:
     if: github.event.inputs.gate == 'gate2-identity' || github.event.inputs.gate == 'all'
     environment:
       name: production-readonly
-      url: https://console.neon.tech
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
     # Enforce confirm_environment for production-connected gates
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -127,8 +120,21 @@ jobs:
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
 
+      - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
+
       - name: Verify Production Identity
         id: identity
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate2_identity.py
 
       - name: Upload Gate 2 Results
@@ -145,12 +151,6 @@ jobs:
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -173,8 +173,21 @@ jobs:
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
 
+      - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
+
       - name: Verify Production Dependencies
         id: deps
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate3_dependencies.py
 
       - name: Upload Gate 3 Results
@@ -190,7 +203,6 @@ jobs:
     if: github.event.inputs.gate == 'gate4-backup' || github.event.inputs.gate == 'all'
     environment:
       name: production-backup
-      url: https://console.neon.tech
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -199,12 +211,11 @@ jobs:
     # Provide explicit restore test database connection parameters
     env:
       SCHOLARZONE_DATABASE_URL_BACKUP: ${{ secrets.SCHOLARZONE_DATABASE_URL_BACKUP }}
+      DATABASE_PROVIDER: ${{ secrets.DATABASE_PROVIDER }}
       GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
       GPG_EXPECTED_FINGERPRINT: ${{ secrets.GPG_EXPECTED_FINGERPRINT }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
       RESTORE_TEST_PGHOST: ${{ secrets.RESTORE_TEST_PGHOST }}
       RESTORE_TEST_PGPORT: ${{ secrets.RESTORE_TEST_PGPORT }}
       RESTORE_TEST_PGUSER: ${{ secrets.RESTORE_TEST_PGUSER }}
@@ -214,7 +225,6 @@ jobs:
       DURABLE_STORAGE_REGION: ${{ secrets.DURABLE_STORAGE_REGION }}
       DURABLE_STORAGE_CREDENTIAL: ${{ secrets.DURABLE_STORAGE_CREDENTIAL }}
       DURABLE_STORAGE_CREDENTIAL_SECRET: ${{ secrets.DURABLE_STORAGE_CREDENTIAL_SECRET }}
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -226,8 +236,13 @@ jobs:
           exit 1
 
       - name: Verify restore test environment variables
+        env:
+          RESTORE_TEST_PGHOST: ${{ secrets.RESTORE_TEST_PGHOST }}
+          RESTORE_TEST_PGPORT: ${{ secrets.RESTORE_TEST_PGPORT }}
+          RESTORE_TEST_PGUSER: ${{ secrets.RESTORE_TEST_PGUSER }}
+          RESTORE_TEST_PGPASSWORD: ${{ secrets.RESTORE_TEST_PGPASSWORD }}
         run: |
-          if [ -z "${{ secrets.RESTORE_TEST_PGHOST }}" ] || [ -z "${{ secrets.RESTORE_TEST_PGPORT }}" ] || [ -z "${{ secrets.RESTORE_TEST_PGUSER }}" ] || [ -z "${{ secrets.RESTORE_TEST_PGPASSWORD }}" ]; then
+          if [ -z "${RESTORE_TEST_PGHOST:-}" ] || [ -z "${RESTORE_TEST_PGPORT:-}" ] || [ -z "${RESTORE_TEST_PGUSER:-}" ] || [ -z "${RESTORE_TEST_PGPASSWORD:-}" ]; then
             echo "ERROR: RESTORE_TEST_PG* secrets not configured"
             exit 1
           fi
@@ -251,6 +266,27 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client gnupg > /dev/null 2>&1
 
+      - name: Provision GPG keys (isolated keyring)
+        env:
+          GPG_PUBLIC_KEY: ${{ secrets.GPG_PUBLIC_KEY }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_EXPECTED_FINGERPRINT: ${{ secrets.GPG_EXPECTED_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$GPG_PUBLIC_KEY" | gpg --batch --import
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --pinentry-mode loopback --passphrase "" --import
+          FPR="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')"
+          if [ "$FPR" != "$GPG_EXPECTED_FINGERPRINT" ]; then
+            echo "GPG fingerprint mismatch: $FPR != $GPG_EXPECTED_FINGERPRINT"
+            exit 1
+          fi
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "GPG key provisioned: $FPR"
+
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -259,7 +295,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r backend/requirements.txt --quiet
 
-      - name: Verify Neon PITR & Create Encrypted Backup
+      - name: Verify Database PITR & Create Encrypted Backup
         id: backup
         run: python .github/scripts/gate4_backup.py
 
@@ -273,18 +309,19 @@ jobs:
             *.sha256
           retention-days: 30
 
+      - name: Clean up ephemeral GPG keyring
+        if: always()
+        run: |
+          if [ -n "${GNUPGHOME:-}" ] && [ -d "${GNUPGHOME}" ]; then
+            rm -rf "${GNUPGHOME}"
+          fi
+
   gate5-classification:
     name: Gate 5 - Target Classification Validation
     if: github.event.inputs.gate == 'gate5-classification' || github.event.inputs.gate == 'all'
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -307,8 +344,21 @@ jobs:
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
 
+      - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
+
       - name: Validate Target Classification
         id: classification
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate5_classification.py
 
       - name: Upload Gate 5 Results
@@ -325,12 +375,6 @@ jobs:
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.SCHOLARZONE_DATABASE_URL_RO }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
     steps:
       - name: Verify confirm_environment
         if: github.event.inputs.confirm_environment != 'true'
@@ -353,8 +397,21 @@ jobs:
           pip install psycopg2-binary --quiet
           pip install -r backend/requirements.txt --quiet
 
+      - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
+        run: python backend/scripts/require_production_db_mapping.py --kind readonly
+
       - name: Validate Application Cycles
         id: cycle
+        env:
+          SCHOLARZONE_DATABASE_URL_RO: ${{ secrets.PRODUCTION_READONLY_DATABASE_URL }}
+          DATABASE_PROVIDER: ${{ secrets.PRODUCTION_READONLY_DATABASE_PROVIDER }}
+          EXPECTED_DATABASE_NAME: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_NAME }}
+          EXPECTED_DATABASE_HOST: ${{ secrets.PRODUCTION_READONLY_EXPECTED_DB_HOST }}
         run: python .github/scripts/gate6_cycle_validation.py
 
       - name: Upload Gate 6 Results
@@ -372,11 +429,25 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    env:
+      STAGE1_MASTER_SHA: ${{ github.sha }}
     steps:
+      - name: Verify repository and ref
+        run: |
+          if [ "${{ github.repository }}" != "gopal735/ScholarZone" ]; then
+            echo "ERROR: unexpected repository: ${{ github.repository }}"
+            exit 1
+          fi
+          if [ "${{ github.ref }}" != "refs/heads/master" ]; then
+            echo "ERROR: workflow must run from refs/heads/master, got ${{ github.ref }}"
+            exit 1
+          fi
+          echo "Repository and ref verified"
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0  # Full history for git safety checks
+          ref: ${{ github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -405,10 +476,21 @@ jobs:
     # Always run summary even when jobs fail or are skipped
     needs: [gate1-atomicity, gate2-identity, gate3-dependencies, gate4-backup, gate5-classification, gate6-cycle-validation, gate7-git-safety]
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
 
       - name: Generate Final Report
         run: |
@@ -417,7 +499,7 @@ jobs:
       - name: Upload Summary
         uses: actions/upload-artifact@v4
         with:
-          name: preflight-summary
+          name: production-preflight-summary
           path: |
             artifacts/gate1_result.json
             artifacts/gate2_result.json

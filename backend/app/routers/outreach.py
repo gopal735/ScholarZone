@@ -22,7 +22,7 @@ import logging
 import re
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -58,10 +58,18 @@ from ..services.supervisor_status import (
     OutreachStatus,
     outreach_transition_is_legal,
 )
+from ..services.request_origin import RequestOriginError, enforce_same_origin
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
+
+
+def _same_origin_guard(request: Request) -> None:
+    try:
+        enforce_same_origin(request)
+    except RequestOriginError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 MAX_NOTES_LENGTH = 4000
 MAX_DRAFT_BODY_LENGTH = 12000
@@ -335,6 +343,7 @@ def outreach_summary(
 @router.post("", response_model=OutreachResponse, status_code=status.HTTP_201_CREATED)
 def create_outreach(
     payload: OutreachCreateRequest,
+    request: Request,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> OutreachResponse:
@@ -344,6 +353,7 @@ def create_outreach(
     double-submitted form returns the record that already exists rather than
     creating a second one and splitting the history in two.
     """
+    _same_origin_guard(request)
     _rate_limit(user)
     _validate_pair(db, payload.scholarship_id, payload.professor_id)
 
@@ -418,6 +428,7 @@ def create_outreach(
 def update_outreach(
     record_id: int,
     payload: OutreachUpdateRequest,
+    request: Request,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> OutreachResponse:
@@ -433,6 +444,7 @@ def update_outreach(
     snapshot alone would race with a concurrent writer that committed between the
     read and this write.
     """
+    _same_origin_guard(request)
     _rate_limit(user)
     row = _owned_record(db, record_id, user)
 
@@ -542,6 +554,7 @@ def update_outreach(
 @router.delete("/{record_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_outreach(
     record_id: int,
+    request: Request,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> None:
@@ -552,6 +565,7 @@ def delete_outreach(
     never erases the verified fact that the academic is faculty at that
     institution.
     """
+    _same_origin_guard(request)
     _rate_limit(user)
     row = _owned_record(db, record_id, user)
     db.delete(row)

@@ -65,8 +65,12 @@ env:
   SCHOLARZONE_ENVIRONMENT: production
 
 jobs:
+  # DISABLED: destructive production purge is prohibited. Every job in this
+  # workflow is fail-closed and must only be re-enabled by a separate, explicitly
+  # reviewed change.
   verify-authorization:
     name: Verify Stage 1 Preflight and Authorization
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -127,7 +131,8 @@ jobs:
   execute-deletion:
     name: Execute Production Deletion
     needs: verify-authorization
-    if: needs.verify-authorization.outputs.should_execute == 'true'
+    # DISABLED: destructive production purge is prohibited (fail-closed).
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
@@ -192,7 +197,8 @@ jobs:
   final-report:
     name: Final Execution Report
     needs: [verify-authorization, execute-deletion]
-    if: always() && needs.verify-authorization.outputs.should_execute == 'true'
+    # DISABLED: destructive production purge is prohibited (fail-closed).
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

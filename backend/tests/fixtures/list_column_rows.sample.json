@@ -1,0 +1,106 @@
+{
+  "1001": {
+    "id": 1001,
+    "title": "Synthetic Scholarship Alpha",
+    "name": "Synthetic Scholarship Alpha",
+    "country": "Testland",
+    "degree": "Master",
+    "degree_levels": "Master",
+    "funding": "Full",
+    "funding_type": "Full",
+    "deadline": null,
+    "deadline_date": null,
+    "deadline_precision": "unknown",
+    "status": "open",
+    "verification_status": "active",
+    "is_verified": true,
+    "updated_at": "2026-01-01T00:00:00+00:00",
+    "official_source_url": "https://example.test/alpha",
+    "eligibility": "Applicants must hold a bachelor's degree from a recognized institution.",
+    "benefits": "Monthly stipend and health insurance.",
+    "coverage": null,
+    "requirements": null,
+    "documents": "Transcript, CV, and recommendation letter.",
+    "application_method": "Apply through the official online portal.",
+    "departments": null,
+    "eligible_fields": "Computer Science",
+    "eligible_programmes": null
+  },
+  "1002": {
+    "id": 1002,
+    "title": "Synthetic Scholarship Beta",
+    "name": "Synthetic Scholarship Beta",
+    "country": "Exampleia",
+    "degree": "PhD",
+    "degree_levels": "PhD",
+    "funding": "Partial",
+    "funding_type": "Partial",
+    "deadline": "2027-03-01",
+    "deadline_date": "2027-03-01",
+    "deadline_precision": "day",
+    "status": "open",
+    "verification_status": "needs_review",
+    "is_verified": false,
+    "updated_at": "2026-02-15T12:00:00+00:00",
+    "official_source_url": "https://example.test/beta",
+    "eligibility": [
+      "Open to international applicants.",
+      "Must be under 35 years old."
+    ],
+    "benefits": [
+      "Tuition waiver",
+      "Research grant"
+    ],
+    "coverage": [
+      "Full tuition"
+    ],
+    "requirements": [
+      "Research proposal"
+    ],
+    "documents": [
+      "Passport copy",
+      "Degree certificate"
+    ],
+    "application_method": [
+      "Submit via email.",
+      "Include reference number."
+    ],
+    "departments": [
+      "Engineering"
+    ],
+    "eligible_fields": [
+      "Electrical Engineering",
+      "Mechanical Engineering"
+    ],
+    "eligible_programmes": [
+      "Doctoral Programme in Engineering"
+    ]
+  },
+  "1003": {
+    "id": 1003,
+    "title": "Synthetic Scholarship Gamma",
+    "name": "Synthetic Scholarship Gamma",
+    "country": "Samplestan",
+    "degree": "Bachelor",
+    "degree_levels": "Bachelor",
+    "funding": "Full",
+    "funding_type": "Full",
+    "deadline": null,
+    "deadline_date": null,
+    "deadline_precision": "month",
+    "status": "upcoming",
+    "verification_status": "active",
+    "is_verified": true,
+    "updated_at": "2026-06-10T08:30:00+00:00",
+    "official_source_url": null,
+    "eligibility": null,
+    "benefits": null,
+    "coverage": "Tuition and accommodation covered by the host institution.",
+    "requirements": "Proof of language proficiency.",
+    "documents": null,
+    "application_method": null,
+    "departments": "Natural Sciences",
+    "eligible_fields": null,
+    "eligible_programmes": "Undergraduate Science Programme"
+  }
+}

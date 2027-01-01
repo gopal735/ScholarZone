@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from .database import get_db
 from .models import User, UserSession
-from .services.auth import SESSION_COOKIE_NAME, is_session_valid, token_fingerprint
+from .services.auth import SESSION_COOKIE_NAME, is_session_valid, session_cookie_names, token_fingerprint
 
 
 def _unauthenticated() -> HTTPException:
@@ -41,16 +41,23 @@ def current_session(
     "signed in or not" - rendering a signed-out dashboard, say - can do so
     without catching an exception. A missing, unknown, expired, revoked or
     inactive-owner session is the same answer: no session.
+
+    During cookie-name migration both preferred and legacy cookies may be
+    present. Prefer the first valid session in configured name order; do not let
+    a stale/invalid preferred cookie block a valid legacy cookie.
     """
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    if not token:
-        return None
+    for name in session_cookie_names():
+        token = request.cookies.get(name)
+        if not token:
+            continue
 
-    record = db.execute(
-        select(UserSession).where(UserSession.token_hash == token_fingerprint(token))
-    ).scalar_one_or_none()
+        record = db.execute(
+            select(UserSession).where(UserSession.token_hash == token_fingerprint(token))
+        ).scalar_one_or_none()
+        if is_session_valid(record):
+            return record
 
-    return record if is_session_valid(record) else None
+    return None
 
 
 def current_user(

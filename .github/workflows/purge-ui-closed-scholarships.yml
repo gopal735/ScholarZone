@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   purge:
-    if: github.ref == 'refs/heads/master'
+    # DISABLED: destructive production purge is prohibited. This job is fail-closed
+    # and must only be re-enabled by a separate, explicitly reviewed change.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 20

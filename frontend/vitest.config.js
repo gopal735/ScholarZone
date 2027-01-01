@@ -21,6 +21,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.js'],
     include: ['src/**/*.test.{js,jsx}'],
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
     // The CSS files import design tokens that jsdom does not need to parse for
     // assertions, and processing them through PostCSS only slows the run down.
     css: false,

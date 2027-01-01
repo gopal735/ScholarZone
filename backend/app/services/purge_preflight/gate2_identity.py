@@ -4,7 +4,7 @@ Gate 2: Production Identity Verification
 Connects using READ-ONLY role. Verifies:
 - Exact Neon project ID
 - Exact Neon branch ID
-- Exact Neon branch name
+- Neon branch name (optional when the database does not expose it; if present must match)
 - Exact database name
 - Current database identity
 - Current database user
@@ -24,7 +24,7 @@ from datetime import date
 from typing import Optional
 
 from .manifest import CANONICAL_TARGET_IDS, TARGET_ID_SET
-from .database import DatabaseAccessor, create_accessor, DatabaseIdentity
+from .database import DatabaseAccessor, create_accessor, DatabaseIdentity, normalize_database_host
 from .config import DatabaseConfig, PreflightConfig, load_config
 from .metadata import save_result_with_metadata
 
@@ -33,6 +33,7 @@ from .metadata import save_result_with_metadata
 class Gate2Result:
     """Gate 2 execution result."""
     test_name: str = "gate2_identity"
+    provider: str = ""
     neon_project_id: Optional[str] = None
     neon_branch_id: Optional[str] = None
     neon_branch_name: Optional[str] = None
@@ -52,6 +53,8 @@ class Gate2Result:
     role_privileges_verified: bool = False
     role_privilege_errors: list[str] = None
     connection_consistency_verified: bool = False
+    connection_consistency_details: list[str] = None
+    neon_branch_name_optional_accepted: bool = False
     all_metadata_present: bool = False
     status: str = "PENDING"
     error: Optional[str] = None
@@ -65,6 +68,8 @@ class Gate2Result:
             self.records = []
         if self.role_privilege_errors is None:
             self.role_privilege_errors = []
+        if self.connection_consistency_details is None:
+            self.connection_consistency_details = []
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -82,6 +87,8 @@ def run_gate2(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate2Result:
         Gate2Result with identity verification and record details
     """
     result = Gate2Result()
+    provider = (accessor.config.provider or "").strip().lower()
+    result.provider = provider
 
     try:
         with accessor.connect_readonly() as conn:
@@ -99,14 +106,24 @@ def run_gate2(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate2Result:
             result.in_transaction = identity.in_transaction
 
             # 2. Validate ALL metadata is present (fail closed on missing)
-            metadata_fields = {
-                "neon_project_id": identity.neon_project_id,
-                "neon_branch_id": identity.neon_branch_id,
-                "neon_branch_name": identity.neon_branch_name,
-                "database_name": identity.database_name,
-                "current_user": identity.current_user,
-                "server_address": identity.server_address,
-            }
+            if provider == "neon":
+                metadata_fields = {
+                    "neon_project_id": identity.neon_project_id,
+                    "neon_branch_id": identity.neon_branch_id,
+                    "database_name": identity.database_name,
+                    "current_user": identity.current_user,
+                    "server_address": identity.server_address,
+                }
+            elif provider == "postgres":
+                metadata_fields = {
+                    "database_name": identity.database_name,
+                    "current_user": identity.current_user,
+                    "server_address": identity.connection_host or identity.server_address,
+                }
+            else:
+                result.status = "FAIL"
+                result.error = f"Unsupported database provider: {accessor.config.provider!r}"
+                return result
             missing_metadata = [k for k, v in metadata_fields.items() if not v]
             if missing_metadata:
                 result.status = "FAIL"
@@ -135,8 +152,17 @@ def run_gate2(accessor: DatabaseAccessor, target_ids: list[int]) -> Gate2Result:
                 return result
 
             # 5. Verify connection target consistency
-            consistency_ok = _verify_connection_consistency(conn, accessor.config)
+            consistency_details: list[str] = []
+            consistency_ok = _verify_connection_consistency(
+                conn, accessor.config, consistency_details
+            )
             result.connection_consistency_verified = consistency_ok
+            result.connection_consistency_details = consistency_details
+            result.neon_branch_name_optional_accepted = (
+                consistency_ok and any(
+                    "branch_name not exposed" in detail for detail in consistency_details
+                )
+            )
             if not consistency_ok:
                 result.status = "FAIL"
                 result.error = "Connection target consistency check failed"
@@ -827,12 +853,55 @@ def _check_function_privileges(cur, current_user: str, errors: list[str]) -> Non
     pass
 
 
-def _verify_connection_consistency(conn, config: DatabaseConfig) -> bool:
+def _verify_connection_consistency(
+    conn, config: DatabaseConfig, details: Optional[list[str]] = None
+) -> bool:
     """
-    Verify connection target consistency by checking that the connection
-    parameters match the expected Neon project/branch.
+    Verify connection target consistency for the configured database provider.
+
+    For neon: neon.project_id and neon.branch_id are mandatory and must match
+    exactly; neon.branch_name is optional when not exposed, but must match when
+    present.
+
+    For postgres: verify current_database() and the connection host without
+    querying any Neon-specific GUCs.
     """
+    provider = (getattr(config, "provider", "") or "").strip().lower()
     try:
+        if provider == "postgres":
+            expected_db = config.expected_database_name
+            expected_host = normalize_database_host(config.expected_database_host)
+            if not expected_db or not expected_host:
+                return False
+
+            with conn.cursor() as cur:
+                cur.execute("SELECT current_database() as db_name")
+                db_row = cur.fetchone()
+            observed_db = db_row["db_name"] if isinstance(db_row, dict) else db_row[0]
+            if observed_db != expected_db:
+                return False
+
+            info = getattr(conn, "info", None)
+            observed_host = getattr(info, "host", None) if info is not None else None
+            if not isinstance(observed_host, str) or not observed_host:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT inet_server_addr() as addr")
+                    host_row = cur.fetchone()
+                addr = host_row["addr"] if isinstance(host_row, dict) else host_row[0]
+                observed_host = str(addr) if addr else None
+
+            if normalize_database_host(observed_host) != expected_host:
+                return False
+            if details is not None:
+                details.append(
+                    f"PostgreSQL connection verified: current_database={observed_db}, "
+                    f"host={observed_host}"
+                )
+            return True
+
+        if provider != "neon":
+            return False
+
         with conn.cursor() as cur:
             # Verify the connection is to the expected host/port
             cur.execute("SELECT inet_server_addr() as addr, inet_server_port() as port")
@@ -847,13 +916,21 @@ def _verify_connection_consistency(conn, config: DatabaseConfig) -> bool:
             """)
             neon_row = cur.fetchone()
 
-            # All Neon settings must be present and match expected
+            # Mandatory Neon IDs must be present and match expected exactly
             if not neon_row["project_id"] or neon_row["project_id"] != config.expected_neon_project_id:
                 return False
             if not neon_row["branch_id"] or neon_row["branch_id"] != config.expected_neon_branch_id:
                 return False
-            if not neon_row["branch_name"] or neon_row["branch_name"] != config.expected_neon_branch_name:
-                return False
+
+            branch_name = neon_row["branch_name"]
+            if branch_name:
+                if branch_name != config.expected_neon_branch_name:
+                    return False
+            elif details is not None:
+                details.append(
+                    "neon.branch_name not exposed; accepted because neon.project_id "
+                    "and neon.branch_id matched expected values"
+                )
 
         return True
     except Exception:

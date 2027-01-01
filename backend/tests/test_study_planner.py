@@ -48,8 +48,9 @@ def _make_user(db, email):
 
 
 def _login(client, email):
-    r = client.post("/auth/login", json={"email": email, "password": "pw"})
+    r = client.post("/auth/login", json={"email": email, "password": "pw"}, headers={"Origin": "http://localhost:5173"})
     assert r.status_code == 200, r.text
+    client.headers.update({"Origin": "http://localhost:5173"})
 
 
 def test_create_and_list_plan(client, db):

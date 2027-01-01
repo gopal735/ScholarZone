@@ -51,8 +51,9 @@ def test_sse_provider_token_real_delimiters(tmp_path, monkeypatch):
     engine, session, prev, user, gw = _setup(tmp_path, monkeypatch, reply="Hello from provider")
     try:
         with TestClient(app) as client:
-            r = client.post("/auth/login", json={"email": user.email, "password": PASSWORD})
+            r = client.post("/auth/login", json={"email": user.email, "password": PASSWORD}, headers={"Origin": "http://localhost:5173"})
             assert r.status_code == 200
+            client.headers.update({"Origin": "http://localhost:5173"})
             c = client.post("/mentor/conversations", json={"title": "t"})
             cid = c.json()["id"]
             with client.stream("POST", f"/mentor/conversations/{cid}/messages/stream", json={"message": "hi"}) as resp:
@@ -70,7 +71,8 @@ def test_sse_citation_parseable(tmp_path, monkeypatch):
     engine, session, prev, user, gw = _setup(tmp_path, monkeypatch, reply="Hello")
     try:
         with TestClient(app) as client:
-            client.post("/auth/login", json={"email": user.email, "password": PASSWORD})
+            client.post("/auth/login", json={"email": user.email, "password": PASSWORD}, headers={"Origin": "http://localhost:5173"})
+            client.headers.update({"Origin": "http://localhost:5173"})
             c = client.post("/mentor/conversations", json={"title": "t"})
             cid = c.json()["id"]
             with client.stream("POST", f"/mentor/conversations/{cid}/messages/stream", json={"message": "hi"}) as resp:
@@ -86,7 +88,8 @@ def test_sse_message_complete_parseable(tmp_path, monkeypatch):
     engine, session, prev, user, gw = _setup(tmp_path, monkeypatch, reply="Hello")
     try:
         with TestClient(app) as client:
-            client.post("/auth/login", json={"email": user.email, "password": PASSWORD})
+            client.post("/auth/login", json={"email": user.email, "password": PASSWORD}, headers={"Origin": "http://localhost:5173"})
+            client.headers.update({"Origin": "http://localhost:5173"})
             c = client.post("/mentor/conversations", json={"title": "t"})
             cid = c.json()["id"]
             with client.stream("POST", f"/mentor/conversations/{cid}/messages/stream", json={"message": "hi"}) as resp:
@@ -115,7 +118,8 @@ def test_sse_empty_provider_fallback(tmp_path, monkeypatch):
     engine, session, prev, user, gw = _setup(tmp_path, monkeypatch, reply="   ")
     try:
         with TestClient(app) as client:
-            client.post("/auth/login", json={"email": user.email, "password": PASSWORD})
+            client.post("/auth/login", json={"email": user.email, "password": PASSWORD}, headers={"Origin": "http://localhost:5173"})
+            client.headers.update({"Origin": "http://localhost:5173"})
             c = client.post("/mentor/conversations", json={"title": "t"})
             cid = c.json()["id"]
             with client.stream("POST", f"/mentor/conversations/{cid}/messages/stream", json={"message": "hi"}) as resp:

@@ -90,6 +90,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             research_areas JSON NOT NULL DEFAULT '[]',
             research_keywords JSON NOT NULL DEFAULT '[]',
             profile_status VARCHAR(32) NOT NULL DEFAULT 'active',
+            entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY',
             last_verified_at TIMESTAMPTZ,
             next_verification_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -110,6 +111,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             research_areas JSON NOT NULL DEFAULT '[]',
             research_keywords JSON NOT NULL DEFAULT '[]',
             profile_status VARCHAR(32) NOT NULL DEFAULT 'active',
+            entity_type VARCHAR(32) NOT NULL DEFAULT 'REAL_PERSON_FACULTY',
             last_verified_at DATETIME,
             next_verification_at DATETIME,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -217,7 +219,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
         "postgresql": """
             id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
             user_id INTEGER NOT NULL REFERENCES users(id),
-            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            scholarship_id INTEGER REFERENCES scholarships(id),
             professor_id INTEGER NOT NULL REFERENCES professor_profiles(id),
             application_id INTEGER,
             status VARCHAR(24) NOT NULL DEFAULT 'not_contacted',
@@ -240,7 +242,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
         "sqlite": """
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL REFERENCES users(id),
-            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            scholarship_id INTEGER REFERENCES scholarships(id),
             professor_id INTEGER NOT NULL REFERENCES professor_profiles(id),
             application_id INTEGER,
             status VARCHAR(24) NOT NULL DEFAULT 'not_contacted',
@@ -347,7 +349,7 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             completed_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            CONSTRAINT uq_study_plan_task_plan_position UNIQUE (plan_id, position)
+            CONSTRAINT uq_study_plan_tasks_plan_position UNIQUE (plan_id, position)
         """,
         "sqlite": """
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -364,7 +366,37 @@ NEW_TABLE_DDL: dict[str, dict[str, str]] = {
             completed_at DATETIME,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            CONSTRAINT uq_study_plan_task_plan_position UNIQUE (plan_id, position)
+            CONSTRAINT uq_study_plan_tasks_plan_position UNIQUE (plan_id, position)
+        """,
+    },
+    "scholarship_supervisor_applicability": {
+        "postgresql": """
+            id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            applicability_status VARCHAR(32) NOT NULL DEFAULT 'APPLICABILITY_UNKNOWN',
+            source_url VARCHAR(2048),
+            policy_evidence TEXT,
+            retrieval_timestamp TIMESTAMPTZ,
+            classification_method VARCHAR(64),
+            reviewer_status VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            confidence INTEGER,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_supervisor_applicability_scholarship UNIQUE (scholarship_id)
+        """,
+        "sqlite": """
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scholarship_id INTEGER NOT NULL REFERENCES scholarships(id),
+            applicability_status VARCHAR(32) NOT NULL DEFAULT 'APPLICABILITY_UNKNOWN',
+            source_url VARCHAR(2048),
+            policy_evidence TEXT,
+            retrieval_timestamp DATETIME,
+            classification_method VARCHAR(64),
+            reviewer_status VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            confidence INTEGER,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_supervisor_applicability_scholarship UNIQUE (scholarship_id)
         """,
     },
 }
@@ -418,6 +450,10 @@ NEW_TABLE_INDEXES: dict[str, list[str]] = {
     ],
     "study_plan_tasks": [
         "ix_study_plan_tasks_plan_status ON study_plan_tasks (plan_id, status)",
+    ],
+    "scholarship_supervisor_applicability": [
+        "ix_supervisor_applicability_status ON scholarship_supervisor_applicability (applicability_status)",
+        "ix_supervisor_applicability_scholarship_id ON scholarship_supervisor_applicability (scholarship_id)",
     ],
 }
 

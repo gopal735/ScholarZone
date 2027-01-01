@@ -2,7 +2,7 @@ name: Catalogue Snapshot Generation
 
 on:
   push:
-    branches: [master]
+    branches: [master, release/v17-final-production-readiness]
     paths:
       - 'backend/**'
       - '.github/workflows/catalogue-snapshot.yml'

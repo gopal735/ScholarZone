@@ -1,88 +1,45 @@
-## Summary
+﻿## V17 Final Production Release — Production migration applied; release promotion pending
 
-This PR implements the Italy Scholarship Expansion with three coordinated deliverables:
+- **PR #133:** `release/v17-final-production-readiness` -> `master` — **OPEN / DRAFT / not merged**
+- **Status:** Production schema migration applied on 2027-01-01; deployment promotion pending
+- **Full report:** [`docs/operations/release/V17_FINAL_PRODUCTION_RELEASE_REPORT.md`](docs/operations/release/V17_FINAL_PRODUCTION_RELEASE_REPORT.md)
+- **Migration rehearsal / execution package:** [`docs/operations/release/PRODUCTION_SCHEMA_MIGRATION_REHEARSAL_APPROVAL_2026-12-31.md`](docs/operations/release/PRODUCTION_SCHEMA_MIGRATION_REHEARSAL_APPROVAL_2026-12-31.md)
+- **Supabase migration readiness (target not executed):** [`docs/operations/release/SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md`](docs/operations/release/SUPABASE_V17_MIGRATION_READINESS_2026-12-31.md)
+- **RLS investigation:** [`docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md`](docs/operations/production/SUPABASE_RLS_SECURITY_INVESTIGATION_2026-12-31.md)
+- **Backup/PITR evaluation:** [`docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md`](docs/operations/production/SUPABASE_BACKUP_PITR_EVALUATION_2026-12-31.md)
+- **Legacy encrypted backup validation:** [`docs/operations/release/LEGACY_BACKUP_VALIDATION_2026-12-31.md`](docs/operations/release/LEGACY_BACKUP_VALIDATION_2026-12-31.md)
+- **Legacy backup preservation plan:** [`docs/operations/release/LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md`](docs/operations/release/LEGACY_BACKUP_PRESERVATION_PLAN_2026-12-31.md) — second secure copy **NOT MADE**
+- **Production secret isolation:** [`docs/operations/production/PRODUCTION_SECRET_ISOLATION_2026-12-31.md`](docs/operations/production/PRODUCTION_SECRET_ISOLATION_2026-12-31.md)
 
-### 1. Italy Scholarship Research & Data (Strict Inclusion Rules)
-- **Only 2 records added** after verifying 30+ CLOSED 2026/27 calls against official sources
-- **Valle d'Aosta Regional DSU (VDA1 & VDA2)** — OPEN (deadline: 4 Dec 2026, 12:00 CET)
-  - Official source: https://www.regione.vda.it/istruzione/dirittostudio/borse_universita_valdostane/default_i.aspx
-  - Verified via Playwright browser automation
-- **PoliTo PhD 42nd Cycle, 3rd Session** — UPCOMING (opens 14 Jan 2027, closes 15 Feb 2027, 14:00 CET)
-  - Official source: https://www.polito.it/en/education/phd-programmes/admissions-to-phd-programmes/admissions/call-for-applications
-  - Verified via Playwright browser automation
-- All other Italian scholarships (MAECI, Invest Your Talent, regional DSU calls, university merit) classified CLOSED or applicant-restricted/unannounced — excluded from public catalogue. Record 135 (Politecnico di Milano merit) was corrected to CLOSED effective status because its 15 Dec 2025 deadline had passed; the historical record is preserved.
+### Latest update — 2027-01-01 (Production schema migration executed)
 
-### 2. Complete DSU Knowledge System (`/scholarships/italy-dsu`)
-- 13-section guide covering all 20 Italian regions
-- Regional agency directory with 2026/27 status, ISEE limits, universities
-- ISEE / ISEE Parificato / ISPE calculation for international students
-- In sede / Pendolare / Fuori sede classification
-- Benefits breakdown (cash, accommodation, meals, tuition, tax, mobility)
-- Application process, ranking, payments, renewal, revocation
-- DSU vs MAECI vs University Merit comparison
-- Admission → DSU → Visa timeline
-- International applicant checklist
-- Critical warnings (regional differences, Trentino exclusion, eligible≠winner)
-- 20 official agency URLs + national portals
-- Navigation link from all Italy scholarship detail pages
+- **Production database verified:** the Vercel Production runtime database is the Neon project `noisy-voice-39538737`, database `neondb`, host `ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech`; owner accepted it as current Production.
+- **Fresh Production backup:** run `52970259605` attempt 2 — ciphertext SHA-256 `5fe52f1d0c305a24a2ce4f492565d667a09080c71d8f9515b8c703d7b0bae109`; plaintext SHA-256 `977fe43414ad4a78101ba1be8a39b35d5676e3abe39ee7eba90cd00880e05b62`; **31 tables, 5,127 rows, 339 scholarships**; isolated PG18 restore succeeded.
+- **Production schema migration applied:** 2027-01-01 via workflow run `53135593145` (head `eef9d6c0`) using the exact rehearsed migration SQL (`backend/migrations/20261229_schema_reconciliation_production.sql`, SHA-256 `dcc1d348635497b0693b5bdc906611b49d6174afdfb62d3c49e7637ee9bcb97d`). Before: **31 tables, 5,127 rows, 339 scholarships**. After: **37 tables, 5,127 rows, 339 scholarships**. `post_migration_verify.py` exit 0; all release objects verified.
+- **Live API after migration:** `/api/health` 200; `/api/scholarships/stats` 200 total 333; list 200; detail 200 for id `533`; missing id returns 404; filters/search/pagination tested; unauthenticated applications endpoint 401. Authenticated user journeys were not fully exercised without an account.
+- **Role finding:** the current runtime connects as `neondb_owner` with broad role attributes (`createrole`, `createdb`, `bypassrls`, `neon_superuser` membership). No role change was made; a separate restricted runtime role is recommended as a follow-up.
+- **Temporary tooling cleanup:** the temporary Production admin script and its test were removed after migration completion. `.github/workflows/db-state-check.yml` remains fail-closed (`if: ${{ false }}`); `backend/scripts/probe_production_db.py` is retained.
+- **Release state:** PR #133 remains **OPEN / DRAFT**; deployment promotion is pending.
 
-### 3. Global Scholarship Card Typography Remediation
-- 38 new typography tokens in `tokens.css` for consistent card rendering
-- Complete migration of `ScholarshipCard.css` to token system
-- Consistent Newsreader (display) / Inter (body) font families
-- Consistent weights, line heights, tracking, colors across all variants:
-  - Directory, search, filtered, featured, related, saved, compare, mobile
-- No page-specific overrides; all through shared tokens
+### Targeted verification after cleanup
 
-### Technical Quality
-- All 27 importer tests pass; 44 scholarship/visibility tests pass
-- All 620 frontend tests pass
-- Production build successful
-- Snapshot/API/ledger/sitemap parity verified (773 DB records, 772 public snapshot records, 774 sitemap URLs including static URLs)
-- Historical records preserved (no deletions)
-- No production database writes or deployments
+- `tests/test_production_secret_isolation.py`, workflow contract suites (`test_database_backup_workflow.py`, `test_migration_workflow_contract.py`, `test_workflow_contract_remediation.py`, `test_deploy_smoke_workflow_contract.py`, `test_purge_workflow_structure.py`, `test_restore_drill_workflow_safety.py`): **140 passed**.
+- `tests/test_production_seeding.py`, `tests/test_retention_production_readiness.py`, `tests/test_provider_matrix.py`: **60 passed**.
+- No references to the removed Production admin script remain in the repository; no Production test was simulated.
 
-## Testing
-```bash
-# Backend (from backend/)
-python -m pytest tests/test_insert_italy_strict.py
-# 27 passed
+### Remaining follow-ups
 
-python -m pytest tests/test_scholarships.py tests/test_public_detail_visibility.py
-# 44 passed
+1. **Release promotion/deployment** after CI: PR #133 is still open/draft; deploy and run post-deploy smoke.
+2. **Restricted runtime database role:** follow up to replace `neondb_owner` with a restricted runtime role.
+3. **Authenticated user journey smoke:** saved items, applications, Mentor, and Supervisor were not fully exercised without an account.
+4. **Second secure backup copy:** artifact `18331469398` expires `2027-03-31T13:08:20Z`; destination/custodian approval pending; no external copy made.
+5. **Supabase target remains unverified/unexecuted** (not the Production runtime database); target schema parity is blocked and the reviewed security SQL is not applied.
+6. **Provider-native PITR evidence:** Gate 4 is not claimed as fully passed; provider-native PITR/backup evidence was not recorded in this update.
 
-# Frontend (from frontend/)
-npm test
-# 620 passed
+### Earlier evidence (historical)
 
-npm run lint
-# clean
-
-npm run build
-# success
-```
-
-## Files Changed (Italy Implementation)
-- `backend/scripts/insert_italy_strict.py` — Idempotent insertion script
-- `backend/research_output/italy_strict_candidates.json` — 2 verified records
-- `frontend/src/App.jsx` — DSU guide route
-- `frontend/src/pages/ItalyDsuGuidePage.jsx/.css` — 13-section DSU guide
-- `frontend/src/pages/ScholarshipDetailsPage.jsx/.css` — Italy DSU guide link
-- `frontend/src/components/ScholarshipCard.css` — Token migration
-- `frontend/src/styles/tokens.css` — 38 typography tokens
-- `frontend/src/seoContract.test.js` — Sitemap parity test
-- `frontend/public/scholarships-snapshot.json` — Regenerated (2 records)
-- `frontend/public/sitemap.xml` — Regenerated (4 URLs)
-
-## Merge Note
-This branch includes a normal merge of `origin/master@6a9f38c0` (PR #101) to stay synchronized with the latest master. The merge brings AuthContext and UnifiedAIPage improvements from PR #101.
-
-## Review Checklist
-- [ ] Only OPEN/UPCOMING records added (strict inclusion rules)
-- [ ] Official source URLs verified for both records
-- [ ] CLOSED records excluded from public APIs, snapshot, sitemap
-- [ ] DSU guide content accurate and region-specific
-- [ ] Typography tokens applied consistently across all card variants
-- [ ] All tests pass
-- [ ] No production database writes
-- [ ] Historical records preserved
+- Isolated PG17.8 migration rehearsal **PASSED**: unmodified migration applied in one transaction; 31 → 37 tables; 5,127 rows / 339 scholarships unchanged; 149 → 172 indexes; 84 → 103 constraints; 29 → 35 sequences; `post_migration_verify.py` exit 0; contract checks ok; 0 duplicate active shortlist groups; ORM `select(Scholarship)` SQLSTATE 42703 pre-migration → PASS post-migration; isolated dry-run exit 0 (26 planned statements).
+- Application CI on head `3b36ef40`: 84 checks total = 79 pass, 5 skipped, 0 pending, 0 failing (runs `53018158594`, `53018165558`); backend full suite (`backend-tests`) passed; frontend 43 test files / 714 tests passed, 0 skipped/failed; `npm run build` succeeded (vite 8.3.3, 172 modules; `INEFFECTIVE_DYNAMIC_IMPORT` warning; no env vars required); `npm audit` 14 advisories (4 moderate, 8 high, 2 critical) — dependency maintenance item; disposable PostgreSQL 16/17 reconciliation jobs passed (27 each; 1 warning).
+- Legacy encrypted source backup validated: ciphertext SHA-256 `f6749f07d99c6a94595c090c6cde8da4fb11e24393b62b8f1f6017ec88840c98`; plaintext SHA-256 `7683cc365da1c0a9585f7d55710e29034b8120fc6559e26b8123ef7aee1dd20b`; 339 total → 333 public-visible (6 excluded).
+- Candidate Supabase project `laibgazweqtbwfvgster` is **REJECTED** as Production (31 tables, 0 rows vs. 333 live scholarship rows).
+- No Preview deployment was performed or authorized; Vercel auto-deploy-on-merge is unexercised. **PR #133 remains OPEN and DRAFT.**

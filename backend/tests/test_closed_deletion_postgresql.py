@@ -60,7 +60,12 @@ class TestPostgreSQLDeletionRace:
                 os.environ.get("SCHOLARZONE_EXPECTED_DB_MARKER_DIGEST"),
             )
             for _tbl in ("scholarship_evidence_archive", "scholarship_evidence", "deleted_closed_scholarships", "scholarships"):
-                _conn.execute(_text("TRUNCATE TABLE " + _tbl + " RESTART IDENTITY CASCADE"))
+                _exists = _conn.execute(
+                    _text("SELECT to_regclass(:name) IS NOT NULL"),
+                    {"name": f"public.{_tbl}"},
+                ).scalar()
+                if _exists:
+                    _conn.execute(_text("TRUNCATE TABLE " + _tbl + " RESTART IDENTITY CASCADE"))
         yield
         reset_database_connections()
 

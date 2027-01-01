@@ -42,6 +42,8 @@ class DatabaseConfig:
     expected_database_host: str = ""
     # Test database URL for Gate 1 (MUST be disposable)
     test_url: Optional[str] = None
+    # Database provider: "neon" or "postgres" (explicitly configured; no default)
+    provider: str = ""
 
 
 @dataclass(frozen=True)
@@ -87,16 +89,30 @@ class PreflightConfig:
     gates: dict[str, GateConfig] = field(default_factory=dict)
     artifact_retention_days: int = 30
 
-    # Gate-specific required environment variables
+    # Gate-specific required environment variables (provider-specific vars are
+    # added dynamically by _get_required_vars based on DATABASE_PROVIDER).
     GATE_REQUIREMENTS = {
         "gate1": {"TEST_DATABASE_URL"},
-        "gate2": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_NEON_PROJECT_ID", "EXPECTED_NEON_BRANCH_ID", "EXPECTED_NEON_BRANCH_NAME", "EXPECTED_DATABASE_NAME"},
-        "gate3": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_NEON_PROJECT_ID", "EXPECTED_NEON_BRANCH_ID", "EXPECTED_NEON_BRANCH_NAME", "EXPECTED_DATABASE_NAME"},
-        "gate4": {"SCHOLARZONE_DATABASE_URL_BACKUP", "GPG_RECIPIENT", "GPG_EXPECTED_FINGERPRINT", "RESTORE_TEST_PGHOST", "RESTORE_TEST_PGPORT", "RESTORE_TEST_PGUSER", "RESTORE_TEST_PGPASSWORD", "DURABLE_STORAGE_PROVIDER", "DURABLE_STORAGE_BUCKET", "DURABLE_STORAGE_REGION", "DURABLE_STORAGE_CREDENTIAL", "DURABLE_STORAGE_CREDENTIAL_SECRET", "EXPECTED_NEON_PROJECT_ID", "EXPECTED_NEON_BRANCH_ID", "EXPECTED_NEON_BRANCH_NAME", "EXPECTED_DATABASE_NAME", "EXPECTED_DATABASE_HOST"},
-        "gate5": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_NEON_PROJECT_ID", "EXPECTED_NEON_BRANCH_ID", "EXPECTED_NEON_BRANCH_NAME", "EXPECTED_DATABASE_NAME"},
-        "gate6": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_NEON_PROJECT_ID", "EXPECTED_NEON_BRANCH_ID", "EXPECTED_NEON_BRANCH_NAME", "EXPECTED_DATABASE_NAME"},
+        "gate2": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_DATABASE_NAME", "DATABASE_PROVIDER"},
+        "gate3": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_DATABASE_NAME", "DATABASE_PROVIDER"},
+        "gate4": {"SCHOLARZONE_DATABASE_URL_BACKUP", "GPG_RECIPIENT", "GPG_EXPECTED_FINGERPRINT", "RESTORE_TEST_PGHOST", "RESTORE_TEST_PGPORT", "RESTORE_TEST_PGUSER", "RESTORE_TEST_PGPASSWORD", "DURABLE_STORAGE_PROVIDER", "DURABLE_STORAGE_BUCKET", "DURABLE_STORAGE_REGION", "DURABLE_STORAGE_CREDENTIAL", "EXPECTED_DATABASE_NAME", "DATABASE_PROVIDER"},
+        "gate5": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_DATABASE_NAME", "DATABASE_PROVIDER"},
+        "gate6": {"SCHOLARZONE_DATABASE_URL_RO", "EXPECTED_DATABASE_NAME", "DATABASE_PROVIDER"},
         "gate7": set(),  # No environment variables required
     }
+    _DATABASE_PROVIDER_GATES = {"gate2", "gate3", "gate4", "gate5", "gate6"}
+    _PROVIDER_REQUIREMENTS = {
+        "neon": {"EXPECTED_NEON_PROJECT_ID", "EXPECTED_NEON_BRANCH_ID", "EXPECTED_NEON_BRANCH_NAME"},
+        "postgres": {"EXPECTED_DATABASE_HOST"},
+    }
+
+    @classmethod
+    def _normalize_database_provider(cls, provider: Optional[str]) -> str:
+        """Normalize and validate DATABASE_PROVIDER."""
+        normalized = (provider or "").strip().lower()
+        if normalized not in ("neon", "postgres"):
+            raise ValueError(f"DATABASE_PROVIDER must be one of: neon, postgres, got: {normalized}")
+        return normalized
 
     @classmethod
     def _validate_fingerprint(cls, fingerprint: str) -> str:
@@ -117,16 +133,23 @@ class PreflightConfig:
     @classmethod
     def _get_required_vars(cls, gates_to_run: Optional[Set[str]] = None) -> Set[str]:
         """Get required environment variables for specified gates."""
-        if gates_to_run is None:
-            # All gates - union of all requirements
-            required = set()
-            for gate_reqs in cls.GATE_REQUIREMENTS.values():
-                required.update(gate_reqs)
-            return required
+        selected = set(gates_to_run) if gates_to_run is not None else set(cls.GATE_REQUIREMENTS)
         required = set()
-        for gate in gates_to_run:
+        for gate in selected:
             if gate in cls.GATE_REQUIREMENTS:
                 required.update(cls.GATE_REQUIREMENTS[gate])
+        if selected & cls._DATABASE_PROVIDER_GATES:
+            raw_provider = (os.getenv("DATABASE_PROVIDER") or "").strip().lower()
+            if raw_provider:
+                provider = cls._normalize_database_provider(raw_provider)
+                required.update(cls._PROVIDER_REQUIREMENTS[provider])
+        # DURABLE_STORAGE_CREDENTIAL_SECRET is consumed only by the S3 provider.
+        # Make it mandatory only when Gate 4 runs against S3, so GCS/Azure are
+        # not blocked by an unused field.
+        if "gate4" in selected:
+            provider = (os.getenv("DURABLE_STORAGE_PROVIDER") or "").strip().lower()
+            if provider == "s3":
+                required.add("DURABLE_STORAGE_CREDENTIAL_SECRET")
         return required
 
     @classmethod
@@ -139,22 +162,34 @@ class PreflightConfig:
 
         Required environment variables per gate:
         - Gate 1: TEST_DATABASE_URL
-        - Gates 2,3,5,6: SCHOLARZONE_DATABASE_URL_RO, EXPECTED_NEON_PROJECT_ID, EXPECTED_NEON_BRANCH_ID,
-                         EXPECTED_NEON_BRANCH_NAME, EXPECTED_DATABASE_NAME
+        - Gates 2,3,5,6: SCHOLARZONE_DATABASE_URL_RO, EXPECTED_DATABASE_NAME, DATABASE_PROVIDER
+          Providers:
+          - neon: EXPECTED_NEON_PROJECT_ID, EXPECTED_NEON_BRANCH_ID, EXPECTED_NEON_BRANCH_NAME
+          - postgres: EXPECTED_DATABASE_HOST
         - Gate 4: SCHOLARZONE_DATABASE_URL_BACKUP, GPG_RECIPIENT, GPG_EXPECTED_FINGERPRINT,
                   RESTORE_TEST_PGHOST, RESTORE_TEST_PGPORT, RESTORE_TEST_PGUSER, RESTORE_TEST_PGPASSWORD,
                   DURABLE_STORAGE_PROVIDER, DURABLE_STORAGE_BUCKET, DURABLE_STORAGE_REGION,
-                  DURABLE_STORAGE_CREDENTIAL, DURABLE_STORAGE_CREDENTIAL_SECRET
+                  DURABLE_STORAGE_CREDENTIAL, EXPECTED_DATABASE_NAME, DATABASE_PROVIDER
+                  plus the same provider-specific identity vars as Gates 2,3,5,6.
         - Gate 7: (none)
 
         Raises:
             ValueError: If any required variable for the specified gates is missing or invalid.
         """
         required_vars = cls._get_required_vars(gates_to_run)
-        
+
         missing = [k for k in required_vars if not os.getenv(k)]
         if missing:
             raise ValueError(f"Missing required environment variables for gates {sorted(gates_to_run) if gates_to_run else 'all'}: {', '.join(sorted(missing))}")
+
+        selected = set(gates_to_run) if gates_to_run is not None else set(cls.GATE_REQUIREMENTS)
+        if selected & cls._DATABASE_PROVIDER_GATES:
+            database_provider = cls._normalize_database_provider(os.getenv("DATABASE_PROVIDER"))
+        else:
+            raw_provider = (os.getenv("DATABASE_PROVIDER") or "").strip().lower()
+            database_provider = (
+                cls._normalize_database_provider(raw_provider) if raw_provider else ""
+            )
 
         # Build database config with only required fields populated
         db_config = DatabaseConfig(
@@ -166,6 +201,7 @@ class PreflightConfig:
             expected_neon_branch_name=os.getenv("EXPECTED_NEON_BRANCH_NAME", ""),
             expected_database_name=os.getenv("EXPECTED_DATABASE_NAME", ""),
             expected_database_host=os.getenv("EXPECTED_DATABASE_HOST", ""),
+            provider=database_provider,
         )
 
         # Build GPG config (only if Gate 4 is running)
@@ -223,7 +259,7 @@ class PreflightConfig:
 
 def load_config(gates_to_run: Optional[Set[str]] = None) -> PreflightConfig:
     """Load and validate configuration from environment for specified gates.
-    
+
     Args:
         gates_to_run: Set of gate names to load config for. If None, loads all gates.
     """

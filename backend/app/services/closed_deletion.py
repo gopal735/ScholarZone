@@ -1,4 +1,4 @@
-﻿"""Closed scholarship permanent deletion service.
+"""Closed scholarship permanent deletion service.
 
 
 
@@ -38,7 +38,6 @@ from typing import List, Optional
 
 
 from sqlalchemy import delete, select, func, or_, text
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 
@@ -68,8 +67,6 @@ from ..models import (
     DeletedClosedScholarship,
 
     ScholarshipEvidence,
-
-    ScholarshipEvidenceArchive,
     StudyPlan,
     StudyPlanTask,
 
@@ -88,6 +85,66 @@ from ..models_supervisor import (
     ProfessorOutreachRecord,
 
 )
+
+
+def _supervisor_applicability_table_exists(db: Session) -> bool:
+    """Return True when the optional supervisor-applicability table exists.
+
+    PR #126 introduces `scholarship_supervisor_applicability` (NOT NULL FK to
+    scholarships, no detach snapshot field). The clean release branch may run on
+    schemas before/after that table exists, so closed deletion handles it
+    defensively without importing a PR126-only ORM model.
+    """
+    bind = db.get_bind()
+    if bind is None:
+        return False
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+        return bool(sa_inspect(bind).has_table("scholarship_supervisor_applicability"))
+    except Exception:
+        return False
+
+
+def _supervisor_applicability_rows(db: Session, scholarship_id: int) -> list[dict]:
+    if not _supervisor_applicability_table_exists(db):
+        return []
+    rows = db.execute(
+        text(
+            "SELECT * FROM scholarship_supervisor_applicability "
+            "WHERE scholarship_id = :sid ORDER BY id"
+        ),
+        {"sid": scholarship_id},
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def _lock_supervisor_applicability(db: Session, scholarship_id: int) -> None:
+    if not _supervisor_applicability_table_exists(db):
+        return
+    db.execute(
+        text(
+            "SELECT id FROM scholarship_supervisor_applicability "
+            "WHERE scholarship_id = :sid FOR UPDATE"
+        ),
+        {"sid": scholarship_id},
+    ).fetchall()
+
+
+def _delete_supervisor_applicability(db: Session, scholarship_id: int) -> int:
+    """Delete supervisor-applicability child rows before deleting scholarship.
+
+    Schema is NOT NULL FK to scholarships (no detach field), so row removal is the
+    only safe option when the parent CLOSED scholarship is permanently deleted.
+    """
+    if not _supervisor_applicability_table_exists(db):
+        return 0
+    res = db.execute(
+        text("DELETE FROM scholarship_supervisor_applicability WHERE scholarship_id = :sid"),
+        {"sid": scholarship_id},
+    )
+    db.flush()
+    return int(res.rowcount or 0)
 
 
 
@@ -159,6 +216,7 @@ def _dependency_fingerprint_data(db: Session, scholarship_id: int) -> dict:
             ],
             key=lambda r: str(r.get("id")),
         ),
+        "scholarship_supervisor_applicability": _supervisor_applicability_rows(db, scholarship_id),
     }
     return data
 
@@ -184,6 +242,7 @@ def _lock_dependents(db: Session, scholarship_id: int) -> None:
     db.execute(select(ScholarshipProfessorLink).where(ScholarshipProfessorLink.scholarship_id == scholarship_id).with_for_update())
     db.execute(select(StudyPlan).where(StudyPlan.scholarship_id == scholarship_id).with_for_update())
     db.execute(select(StudyPlanTask).where(StudyPlanTask.related_scholarship_id == scholarship_id).with_for_update())
+    _lock_supervisor_applicability(db, scholarship_id)
     link_ids = _link_ids_for_scholarship(db, scholarship_id)
     if link_ids:
         db.execute(
@@ -212,7 +271,7 @@ def _unknown_fks_after_lock(db: Session) -> list[dict]:
             "scholarship_verification_history", "scholarship_reviews", "image_reviews",
             "scholarship_restore_records",
             "scholarship_evidence",
-            "scholarship_evidence_archive",
+            "scholarship_supervisor_applicability",
             "study_plans",
             "study_plan_tasks",
         )
@@ -225,27 +284,6 @@ def _unknown_fks_after_lock(db: Session) -> list[dict]:
 
 
 
-def _evidence_content_hash(row) -> str:
-    import json as _json
-    payload = {
-        "application_cycle": row.application_cycle,
-        "official_domain": row.official_domain,
-        "official_url": row.official_url,
-        "source_title": row.source_title,
-        "deadline": row.deadline.isoformat() if row.deadline else None,
-        "deadline_precision": row.deadline_precision,
-        "supporting_excerpt": row.supporting_excerpt,
-        "excerpt_hash": row.excerpt_hash,
-        "retrieval_date": row.retrieval_date.isoformat(),
-        "reviewer": row.reviewer,
-        "decision": row.decision,
-        "provenance": row.provenance,
-    }
-    return hashlib.sha256(
-        _json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
-
-
 def _gate6_evidence_rows(db: Session, scholarship_id: int):
     return list(
         db.execute(
@@ -256,91 +294,21 @@ def _gate6_evidence_rows(db: Session, scholarship_id: int):
     )
 
 
-def _archive_gate6_evidence(db: Session, scholarship_id: int, execution_id: Optional[str] = None) -> int:
+def _delete_gate6_evidence(db: Session, scholarship_id: int) -> int:
+    """Delete evidence rows for a scholarship being permanently deleted.
+
+    Owner decision (2026-12-19): DIRECT PERMANENT DELETION WITH PARENT.
+    Evidence is deleted in the same atomic DB transaction as the scholarship.
+    No archive copy is written and no hidden retention is kept.
+    Rows are selected/locked first, deleted, then flushed so FK NO ACTION cannot
+    be violated by the subsequent scholarship delete.
+    """
     rows = _gate6_evidence_rows(db, scholarship_id)
     if not rows:
         return 0
-
-    pre_hashes = {row.id: _evidence_content_hash(row) for row in rows}
-
-    scholarship_row = db.execute(
-        select(Scholarship).where(Scholarship.id == scholarship_id)
-    ).scalars().first()
-    legacy_id = scholarship_row.legacy_id if scholarship_row is not None else None
-
-    values = [
-        {
-            "original_evidence_id": row.id,
-            "original_scholarship_id": scholarship_id,
-            "scholarship_legacy_id": legacy_id,
-            "application_cycle": row.application_cycle,
-            "official_domain": row.official_domain,
-            "official_url": row.official_url,
-            "source_title": row.source_title,
-            "deadline": row.deadline,
-            "deadline_precision": row.deadline_precision,
-            "supporting_excerpt": row.supporting_excerpt,
-            "excerpt_hash": row.excerpt_hash,
-            "retrieval_date": row.retrieval_date,
-            "reviewer": row.reviewer,
-            "decision": row.decision,
-            "provenance": row.provenance,
-            "content_hash": pre_hashes[row.id],
-            "archive_execution_id": execution_id,
-        }
-        for row in rows
-    ]
-
-    db.execute(
-        pg_insert(ScholarshipEvidenceArchive)
-        .values(values)
-        .on_conflict_do_update(
-            index_elements=["original_evidence_id"],
-            set_={
-                "archive_execution_id": text(
-                    "COALESCE(EXCLUDED.archive_execution_id, scholarship_evidence_archive.archive_execution_id)"
-                ),
-            },
-        )
-        .execution_options(synchronize_session=False)
-    )
-    db.expire_all()
-
-    archived = db.execute(
-        select(ScholarshipEvidenceArchive).where(
-            ScholarshipEvidenceArchive.original_evidence_id.in_([row.id for row in rows])
-        )
-    ).scalars().all()
-    by_id = {a.original_evidence_id: a for a in archived}
-    original_ids = {row.id for row in rows}
-
-    if len(archived) != len(original_ids):
-        raise RuntimeError(
-            f"Evidence preservation failed for scholarship {scholarship_id}: "
-            f"archive holds {len(archived)} rows for {len(original_ids)} live evidence rows"
-        )
-    if set(by_id) != original_ids:
-        raise RuntimeError(
-            f"Evidence preservation failed for scholarship {scholarship_id}: "
-            "archived evidence ids do not match live evidence ids"
-        )
     for row in rows:
-        archive_row = by_id[row.id]
-        if archive_row.original_scholarship_id != scholarship_id:
-            raise RuntimeError(
-                f"Evidence preservation failed: archive row {archive_row.original_evidence_id} "
-                f"does not reference scholarship {scholarship_id}"
-            )
-        if archive_row.content_hash != pre_hashes[row.id]:
-            raise RuntimeError(
-                f"Evidence preservation failed: content hash mismatch for archive row "
-                f"{archive_row.original_evidence_id} (scholarship {scholarship_id})"
-            )
-        if archive_row.excerpt_hash != row.excerpt_hash:
-            raise RuntimeError(
-                f"Evidence preservation failed: excerpt hash mismatch for archive row "
-                f"{archive_row.original_evidence_id} (scholarship {scholarship_id})"
-            )
+        db.delete(row)
+    db.flush()
     return len(rows)
 
 
@@ -408,7 +376,9 @@ class DeletionReport:
 
     tombstones_created: int = 0
 
-    preserved_gate6_evidence: int = 0
+    deleted_gate6_evidence: int = 0
+
+    deleted_supervisor_applicability: int = 0
 
     preserved_application_records: int = 0
 
@@ -1093,6 +1063,8 @@ def audit_dependencies(db: Session, scholarship_id: int) -> dict:
 
     ).scalar_one()
 
+    supervisor_applicability = len(_supervisor_applicability_rows(db, scholarship_id))
+
 
 
     return {
@@ -1104,6 +1076,8 @@ def audit_dependencies(db: Session, scholarship_id: int) -> dict:
         "source_evidence": source_evidence,
 
         "gate6_evidence": gate6_evidence,
+
+        "supervisor_applicability": supervisor_applicability,
 
         "official_contacts": official_contacts,
 
@@ -1311,7 +1285,9 @@ def execute_deletion(
 
             report.deleted_source_evidence += deps["source_evidence"]
 
-            report.preserved_gate6_evidence += deps["gate6_evidence"]
+            report.deleted_gate6_evidence += deps["gate6_evidence"]
+
+            report.deleted_supervisor_applicability += deps.get("supervisor_applicability", 0)
 
             report.deleted_official_contacts += deps["official_contacts"]
 
@@ -1574,18 +1550,13 @@ def execute_deletion(
 
                 continue
 
-            # Preserve Gate 6 evidence: archive the live evidence rows to the
-            # immutable archive and verify the preservation inside this
-            # transaction. Any failure raises and the deletion is rolled
-            # back. Idempotent across retries.
-            report.preserved_gate6_evidence += _archive_gate6_evidence(
-                db, sid, execution_id=execution_id
-            )
-
-            # Live evidence rows are now archived; delete them so the
-            # ON DELETE NO ACTION FK on scholarships.id allows the scholarship
-            # delete below.
-            db.execute(delete(ScholarshipEvidence).where(ScholarshipEvidence.scholarship_id == sid))
+            # Owner decision (2026-12-19): DIRECT PERMANENT DELETION WITH PARENT.
+            # Delete evidence rows first (same transaction), then delete scholarship.
+            # No archive, no SET NULL, no hidden retention.
+            report.deleted_gate6_evidence += _delete_gate6_evidence(db, sid)
+            # Supervisor applicability (PR #126) is a NOT NULL FK child row with no
+            # detach snapshot; remove it with the parent in the same transaction.
+            report.deleted_supervisor_applicability += _delete_supervisor_applicability(db, sid)
 
             link_ids = _link_ids_for_scholarship(db, sid)
 
@@ -1824,7 +1795,9 @@ def execute_deletion(
 
         report.tombstones_created = 0
 
-        report.preserved_gate6_evidence = 0
+        report.deleted_gate6_evidence = 0
+
+        report.deleted_supervisor_applicability = 0
 
         report.preserved_application_records = 0
 
@@ -1873,7 +1846,9 @@ def save_report(report: DeletionReport, output_path: str) -> None:
 
         "tombstones_created": report.tombstones_created,
 
-        "preserved_gate6_evidence": report.preserved_gate6_evidence,
+        "deleted_gate6_evidence": report.deleted_gate6_evidence,
+
+        "deleted_supervisor_applicability": report.deleted_supervisor_applicability,
 
         "preserved_application_records": report.preserved_application_records,
 

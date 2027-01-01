@@ -168,14 +168,19 @@ def client(db):
 
 
 def _register(client, email: str, password: str = PASSWORD) -> dict:
-    response = client.post("/auth/register", json={"email": email, "password": password})
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": password},
+        headers={"Origin": "http://localhost:5173"},
+    )
     assert response.status_code in (200, 201), response.text
+    client.headers.update({"Origin": "http://localhost:5173"})
     return response.json()
 
 
 def _switch_student(client, email: str) -> None:
     """Leave the current session and register a different account."""
-    client.post("/auth/logout")
+    client.post("/auth/logout", headers={"Origin": "http://localhost:5173"})
     _register(client, email)
 
 
@@ -1084,7 +1089,8 @@ def test_sqlite_foreign_key_enforcement_accepts_a_resolved_built_in_template():
     outreach_write_limiter.reset()
     draft_limiter.reset()
     with TestClient(app) as tc:
-        tc.post("/auth/register", json={"email": "fk@example.com", "password": "a-long-enough-password"})
+        tc.post("/auth/register", json={"email": "fk@example.com", "password": "a-long-enough-password"}, headers={"Origin": "http://localhost:5173"})
+        tc.headers.update({"Origin": "http://localhost:5173"})
         templates = tc.get("/supervisor-email/templates").json()
         template_id = templates[0]["id"]
         response = tc.post(

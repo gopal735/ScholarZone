@@ -45,29 +45,22 @@ def _same_origin_guard(request: Request) -> None:
     """Refuse a state-changing request that arrived from another origin.
 
     Defence in depth, not the primary defence. The session cookie is
-    ``SameSite=lax``, which already stops a browser attaching it to a cross-site
-    POST, PUT or DELETE. This closes the other cases: an older or misconfigured
-    client that dropped ``SameSite``, and a same-site subdomain that should not
-    be driving this API.
+    ``SameSite=Lax`` (or ``None+Secure`` only when explicitly configured), which
+    already stops most cross-site credentialed browser writes. This closes the
+    remaining cases: a browser/client that mishandles SameSite, and an allowed
+    same-site browser context posting from an untrusted origin.
 
-    A request with no ``Origin`` at all is allowed. That covers server-to-server
-    calls and curl, which cannot be CSRF victims because they carry no ambient
-    credentials. A request with an ``Origin`` that is not ours is refused - the
-    only case where an ambient credential could be doing the damage.
+    A request with no ``Origin`` and no ``Referer`` is allowed. That covers
+    server-to-server calls and curl, which cannot be CSRF victims because they do
+    not carry ambient browser credentials. A request carrying an explicit Origin
+    or Referer that is not in the configured allowlist is refused.
     """
-    if request.method in {"GET", "HEAD", "OPTIONS"}:
-        return
+    from ..services.request_origin import RequestOriginError, enforce_same_origin
 
-    origin = request.headers.get("origin")
-    if not origin:
-        return
-
-    from ..core.config import get_settings
-
-    if origin.rstrip("/") in {allowed.rstrip("/") for allowed in get_settings().allowed_origins}:
-        return
-
-    raise WorkspaceError("This request did not come from an allowed origin.")
+    try:
+        enforce_same_origin(request)
+    except RequestOriginError as exc:
+        raise WorkspaceError(str(exc)) from exc
 
 
 @router.get("", response_model=ApplicationListResponse)

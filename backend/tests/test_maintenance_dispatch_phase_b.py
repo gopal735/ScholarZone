@@ -567,16 +567,26 @@ class TestRecoveryAndObservability:
 
 
 class TestIsolation:
-    def test_only_the_configured_cron_exists(self):
+    def test_no_stale_maintenance_dispatch_cron_exists(self):
+        """The Vercel cron previously pointed at /internal/maintenance/dispatch,
+        but that endpoint was intentionally removed (returns 404). A scheduled
+        HTTP trigger must not be reintroduced without a real, authenticated
+        route; maintenance runs via GitHub Actions / the direct worker instead."""
+
         import json as _json
 
         config = _json.loads(
             (BACKEND.parent / "vercel.json").read_text(encoding="utf-8")
         )
-        crons = config["crons"]
-        assert len(crons) == 1, "exactly one daily backstop"
-        assert crons[0]["schedule"].count("*") >= 2
-        assert crons[0]["path"].endswith("/internal/maintenance/dispatch")
+        crons = config.get("crons", [])
+        dispatch_crons = [
+            cron for cron in crons
+            if str(cron.get("path", "")).endswith("/internal/maintenance/dispatch")
+        ]
+        assert dispatch_crons == [], (
+            "stale Vercel maintenance dispatch cron must not exist; "
+            "the /internal/maintenance/dispatch endpoint is removed"
+        )
 
     def test_existing_services_are_preserved(self):
         import json as _json

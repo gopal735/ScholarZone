@@ -17,8 +17,12 @@ concurrency:
 env:
   SCHOLARZONE_ENVIRONMENT: production
 jobs:
+  # DISABLED: this workflow supports the prohibited production purge operation.
+  # Every job is fail-closed and must only be re-enabled by a separate, explicitly
+  # reviewed change.
   verify-merge-trigger:
     name: Verify PR
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -68,7 +72,7 @@ jobs:
   preflight-gate1-atomicity:
     name: Gate 1 - Atomicity and Rollback
     needs: verify-merge-trigger
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -125,7 +129,7 @@ jobs:
   preflight-gate2-identity:
     name: Gate 2 - Production Identity Verification
     needs: verify-merge-trigger
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     environment:
       name: production-readonly
       url: https://console.neon.tech
@@ -174,7 +178,7 @@ jobs:
     needs:
     - verify-merge-trigger
     - generate-manifest
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -223,7 +227,7 @@ jobs:
     needs:
     - verify-merge-trigger
     - generate-manifest
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     environment:
       name: production-backup
       url: https://console.neon.tech
@@ -241,6 +245,7 @@ jobs:
       EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
       EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
       EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
+      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
       RESTORE_TEST_PGHOST: ${{ secrets.RESTORE_TEST_PGHOST }}
       RESTORE_TEST_PGPORT: ${{ secrets.RESTORE_TEST_PGPORT }}
       RESTORE_TEST_PGUSER: ${{ secrets.RESTORE_TEST_PGUSER }}
@@ -325,12 +330,18 @@ jobs:
 
           '
         retention-days: 30
+    - name: Clean up ephemeral GPG keyring
+      if: always()
+      run: |
+        if [ -n "${GNUPGHOME:-}" ] && [ -d "${GNUPGHOME}" ]; then
+          rm -rf "${GNUPGHOME}"
+        fi
   preflight-gate5-classification:
     name: Gate 5 - Target Classification Validation
     needs:
     - verify-merge-trigger
     - generate-manifest
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -379,7 +390,7 @@ jobs:
     needs:
     - verify-merge-trigger
     - generate-manifest
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -426,7 +437,7 @@ jobs:
   preflight-gate7-git-safety:
     name: Gate 7 - Git Safety Verification
     needs: verify-merge-trigger
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -468,7 +479,7 @@ jobs:
     - preflight-gate6-cycle-validation
     - preflight-gate7-git-safety
     - validate-manifest
-    if: always() && needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
     - name: Checkout
@@ -534,7 +545,7 @@ jobs:
     needs:
     - verify-merge-trigger
     - preflight-gate2-identity
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -590,7 +601,7 @@ jobs:
     needs:
     - verify-merge-trigger
     - generate-manifest
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     environment: production-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -630,7 +641,7 @@ jobs:
     - preflight-summary
     - generate-manifest
     - validate-manifest
-    if: needs.verify-merge-trigger.outputs.should_run == 'true'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

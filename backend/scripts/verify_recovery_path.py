@@ -214,8 +214,8 @@ def verify_rows_and_children(
             row[0]
             for row in src.execute(
                 text(
-                    "SELECT id FROM scholarships ORDER BY id "
-                    "WHERE is_archived IS TRUE LIMIT :n"
+                    "SELECT id FROM scholarships "
+                    "WHERE is_archived IS TRUE ORDER BY id LIMIT :n"
                 ),
                 {"n": sample_size},
             ).all()
@@ -267,7 +267,7 @@ def verify_rows_and_children(
                     )
 
         child_counts: list[dict[str, Any]] = []
-        for table, column in EXPECTED_RELATIONSHINGS.items():
+        for table, column in EXPECTED_RELATIONSHIPS.items():
             per_id = []
             for sid in ids:
                 where = (

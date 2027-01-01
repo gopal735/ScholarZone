@@ -214,7 +214,7 @@ class TestReferenceIntegrity:
         assert report["integrity_uncertain"] is False
         assert report["unclassified_relationships"] == []
         assert report["verdict"] == "ALL_RELATIONSHIPS_CLASSIFIED"
-        assert report["relationship_count"] == 17
+        assert report["relationship_count"] == 18
 
     def test_the_report_is_introspected_not_hardcoded(self):
         """A table added later must appear, or it is invisible to the audit."""
@@ -246,11 +246,7 @@ class TestReferenceIntegrity:
             "ScholarshipSupervisorCoverage",
             "ScholarshipProfessorLink",
             "SupervisorSourceEvidence",
-            "ProfessorOutreachRecord",
-            "OfficialContact",
             "ScholarshipEvidence",
-            "StudyPlan",
-            "StudyPlanTask",
         }
 
     @pytest.mark.parametrize(
@@ -360,9 +356,11 @@ class TestReferenceIntegrity:
         deps = reference_dependencies(session, [row.id])[row.id]
         assert "DiscoveryCandidate:awaiting_match_decision" in deps
 
-    def test_official_contact_blocks_deletion_and_fk_is_restrict(self, session):
-        """OfficialContact is PRESERVE and its FK refuses parent deletion."""
+    def test_official_contact_blocks_standalone_deletion_and_is_cleaned_by_retention(self, session, tmp_ledger):
+        """OfficialContact has RESTRICT FK; retention must clean it only as parent-child cleanup."""
         from app.models_supervisor import OfficialContact
+        from sqlalchemy import delete as sql_delete
+
         row = make_stale(session)
         session.add(
             OfficialContact(
@@ -387,54 +385,31 @@ class TestReferenceIntegrity:
         session.commit()
 
         deps = reference_dependencies(session, [row.id])[row.id]
-        assert "OfficialContact" in deps
-
-        decision = next(d for d in scan(session, as_of=AS_OF) if d.scholarship_id == row.id)
-        assert decision.is_keep
-        assert decision.bucket == BUCKET_PROTECTED
-        assert decision.reason == "DEPENDENCY_MUST_SURVIVE"
-        assert "OfficialContact" in decision.detail
+        assert "OfficialContact" not in deps
 
         report = reference_integrity_report()
         oc_rel = next(r for r in report["relationships"] if r["model"] == "OfficialContact")
         assert oc_rel["database_enforcement"] == "RESTRICT"
-        assert oc_rel["disposition"] == "PRESERVE"
+        assert oc_rel["disposition"] == "SAFE_CHILD_CLEANUP"
 
-    def test_official_contact_fk_prevents_parent_delete_at_database_level(self, session):
-        """The ON DELETE RESTRICT FK prevents deleting a scholarship with an OfficialContact."""
-        from app.models_supervisor import OfficialContact
-        from sqlalchemy import delete as sql_delete
-        row = make_stale(session)
-        session.add(
-            OfficialContact(
-                scholarship_id=row.id,
-                institution_name="Test University",
-                department_name="Graduate Admissions",
-                programme_name="Master of Science",
-                contact_type="programme_office",
-                contact_role="Coordinator",
-                published_contact_name="Graduate Admissions Office",
-                official_email="admissions@test.edu",
-                email_verified=False,
-                official_contact_url="https://test.edu/admissions",
-                evidence_source_url="https://test.edu/admissions",
-                evidence_source_type="official_website",
-                evidence_summary="Official programme office contact",
-                retrieved_at=ANCIENT,
-                verified_at=None,
-                verification_status="unverified",
-            )
-        )
-        session.commit()
-
+        # FK remains protective against ad-hoc parent deletion outside the guarded engine.
         with pytest.raises(Exception) as exc_info:
             session.execute(sql_delete(Scholarship).where(Scholarship.id == row.id))
             session.commit()
+        session.rollback()
         assert "FOREIGN KEY constraint failed" in str(exc_info.value) or "IntegrityError" in str(type(exc_info.value))
-
         assert still_stored(session, row.id) is True
-        oc = session.query(OfficialContact).filter(OfficialContact.scholarship_id == row.id).first()
-        assert oc is not None
+        assert session.query(OfficialContact).filter(OfficialContact.scholarship_id == row.id).count() == 1
+
+        # Retention deletes the child contact only as part of deleting the stale parent.
+        row_id = row.id
+        result = delete_bounded(
+            session, [row_id], as_of=AS_OF, policy=DELETING, ledger=tmp_ledger, run_id="del-official-contact"
+        )
+        assert result["deleted"] == [row_id]
+        session.expire_all()
+        assert still_stored(session, row_id) is False
+        assert session.query(OfficialContact).count() == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1149,3 +1124,34 @@ class TestRecoveryVerdict:
         assert "cannot restore referential integrity" in status["manifest_ledger"]
         assert "point-in-time recovery path" in status["consequence"]
         assert "Hard deletion is not enabled" in status["consequence"]
+
+    def test_supervisor_applicability_is_deleted_with_parent(self, session, tmp_ledger):
+        """Applicability is a NOT NULL child row with no detach field (gate3/closed_deletion contract)."""
+        from app.models_supervisor import ScholarshipSupervisorApplicability
+
+        row = make_stale(session)
+        session.add(
+            ScholarshipSupervisorApplicability(
+                scholarship_id=row.id,
+                applicability_status="APPLICABILITY_UNKNOWN",
+                source_url="https://example.test/policy",
+                policy_evidence="No explicit supervisor policy found.",
+            )
+        )
+        session.commit()
+
+        deps = reference_dependencies(session, [row.id])[row.id]
+        assert "ScholarshipSupervisorApplicability" not in deps
+
+        report = reference_integrity_report()
+        rel = next(r for r in report["relationships"] if r["model"] == "ScholarshipSupervisorApplicability")
+        assert rel["disposition"] == "DIRECT_PERMANENT_DELETE_WITH_PARENT"
+
+        row_id = row.id
+        result = delete_bounded(
+            session, [row_id], as_of=AS_OF, policy=DELETING, ledger=tmp_ledger, run_id="del-applicability"
+        )
+        assert result["deleted"] == [row_id]
+        session.expire_all()
+        assert still_stored(session, row_id) is False
+        assert session.query(ScholarshipSupervisorApplicability).count() == 0

@@ -148,6 +148,15 @@ def test_slow_headers_timeout(server):
         list(gw.generate_stream("general_guidance", req))
     assert "timeout" in str(ei.value).lower()
     assert _wait_queue_closed(5.0)
+    q = providers_mod._LAST_OUTPUT_QUEUE
+    assert q is not None
+    assert getattr(q, "_closed", False) is True
+    # A second request after a header-timeout must also fail cleanly (no leaked queue/capacity state).
+    req2 = GatewayRequest(system_instruction="s", question="q2", context_blocks=(), max_output_tokens=10, timeout_seconds=0.5)
+    with pytest.raises(RuntimeError) as ei2:
+        list(gw.generate_stream("general_guidance", req2))
+    assert "timeout" in str(ei2.value).lower()
+    assert _wait_queue_closed(5.0)
 
 
 def test_blocked_body_timeout(server):

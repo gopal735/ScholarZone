@@ -162,10 +162,33 @@ class TestInsertGermanyStrict:
         _init_db()
         _seed_master_baseline()
 
-        # The checked-in research sample had active deadlines in December 2026.
-        # Freeze the lifecycle clock so this dry-run safety test stays stable
-        # after those real deadlines pass.
-        exit_code = main(dry_run=True, now=datetime(2026, 11, 1, tzinfo=timezone.utc))
+        # Keep this test independent of mutable research output. Supplying a
+        # valid, disposable candidate verifies that dry-run makes no DB writes;
+        # lifecycle correctness itself is covered separately.
+        candidates_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "title": "Dry Run Test Scholarship",
+                        "country": "Germany",
+                        "provider": "Phase 3 Test Provider",
+                        "academic_year": "2026/2027",
+                        "status": "open",
+                        "application_deadline": (
+                            datetime.now(timezone.utc) + timedelta(days=30)
+                        ).date().isoformat(),
+                        "official_source_url": "https://example.test/dry-run",
+                        "preferred_id": 1337,
+                        "is_verified": True,
+                        "last_verified_at": datetime.now(timezone.utc).date().isoformat(),
+                        "verification_status": "active",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        exit_code = main(dry_run=True)
         assert exit_code == 0
 
         from app.database import get_session_factory

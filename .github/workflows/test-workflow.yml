@@ -3,6 +3,10 @@ name: Test Workflow
 on:
   pull_request:
     branches: [main, master]
+  push:
+    branches:
+      - release/v17-final-production-readiness
+  workflow_dispatch:
 
 jobs:
   test:

@@ -57,13 +57,20 @@ jobs:
           cd backend
           pip install -r requirements.txt
 
+      - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_HOST }}
+        run: python backend/scripts/require_production_db_mapping.py --kind migration
+
       - name: Pre-apply validation
         if: ${{ inputs.apply }}
         env:
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
           SCHOLARZONE_ENVIRONMENT: production
-          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.SCHOLARZONE_EXPECTED_DB_IDENTIFIER }}
-          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.SCHOLARZONE_EXPECTED_DB_HOST }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_HOST }}
           SCHOLARZONE_BACKUP_VERIFIED: ${{ secrets.SCHOLARZONE_BACKUP_VERIFIED }}
           SCHOLARZONE_RESTORE_TEST_DATE: ${{ secrets.SCHOLARZONE_RESTORE_TEST_DATE }}
           SCHOLARZONE_BACKUP_EVIDENCE_REF: ${{ secrets.SCHOLARZONE_BACKUP_EVIDENCE_REF }}
@@ -115,10 +122,10 @@ jobs:
 
       - name: Dry run
         env:
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
           SCHOLARZONE_ENVIRONMENT: production
-          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.SCHOLARZONE_EXPECTED_DB_IDENTIFIER }}
-          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.SCHOLARZONE_EXPECTED_DB_HOST }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_HOST }}
         run: |
           cd backend
           python migrate_schema.py --dry-run --report 2>&1 | tee migrate_dry_run.log
@@ -126,10 +133,10 @@ jobs:
       - name: Apply
         if: ${{ inputs.apply }}
         env:
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
           SCHOLARZONE_ENVIRONMENT: production
-          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.SCHOLARZONE_EXPECTED_DB_IDENTIFIER }}
-          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.SCHOLARZONE_EXPECTED_DB_HOST }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_HOST }}
           SCHOLARZONE_BACKUP_VERIFIED: ${{ secrets.SCHOLARZONE_BACKUP_VERIFIED }}
           SCHOLARZONE_RESTORE_TEST_DATE: ${{ secrets.SCHOLARZONE_RESTORE_TEST_DATE }}
           SCHOLARZONE_BACKUP_EVIDENCE_REF: ${{ secrets.SCHOLARZONE_BACKUP_EVIDENCE_REF }}
@@ -140,10 +147,10 @@ jobs:
       - name: Validate
         if: ${{ inputs.apply }}
         env:
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
           SCHOLARZONE_ENVIRONMENT: production
-          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.SCHOLARZONE_EXPECTED_DB_IDENTIFIER }}
-          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.SCHOLARZONE_EXPECTED_DB_HOST }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_HOST }}
         run: |
           cd backend
           python migrate_schema.py --validate-only --report

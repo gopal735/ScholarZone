@@ -58,7 +58,9 @@ from app.services.supervisor_freshness import (  # noqa: E402
     effective_availability_state,
 )
 from app.services.supervisor_public import (  # noqa: E402
+    GlobalSupervisorSearchRequest,
     coverage_public_state,
+    global_supervisor_search,
 )
 from app.services.supervisor_status import (  # noqa: E402
     AvailabilityState,
@@ -486,6 +488,37 @@ def test_same_professor_may_relate_to_two_scholarships(db):
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+def test_professor_profile_entity_type_filters_global_supervisor_search(db):
+    """Regression: ProfessorProfile.entity_type must exist and be filtered."""
+    assert hasattr(ProfessorProfile, "entity_type")
+
+    scholarship = _seed_public_scholarship(db)
+    faculty = _seed_professor(db)
+    _seed_link(db, scholarship, faculty)
+
+    institutional = _seed_professor(
+        db,
+        name="Graduate School Office",
+        url="https://uni1.edu/people/graduate-school",
+        email=None,
+        email_verified=False,
+    )
+    institutional.entity_type = "INSTITUTIONAL_OFFICE"
+    db.commit()
+    _seed_link(
+        db,
+        scholarship,
+        institutional,
+        source_url="https://uni1.edu/people/faculty-office",
+    )
+
+    response = global_supervisor_search(db, GlobalSupervisorSearchRequest())
+
+    assert response.total == 1
+    assert response.items[0].professor_id == faculty.id
+    assert response.items[0].official_name == "Dr Ada Lovelace"
 
 
 def test_public_list_returns_verified_professors_with_provenance(client, db):

@@ -48,6 +48,8 @@ needs_snapshot = pytest.mark.skipif(
     not SNAPSHOT.exists(), reason="deployed-row snapshot not present in this checkout"
 )
 
+SYNTHETIC_SNAPSHOT = Path(__file__).resolve().parent / "fixtures" / "verification_rows.sample.json"
+
 #: The records the contradiction was observed on in production: 79, 113, 134 and
 #: 140 are all awaiting human review while their legacy boolean still says True.
 #: 16 is the control, a genuinely active record.
@@ -77,6 +79,11 @@ def project(row: dict) -> ScholarshipResponse:
     if "verified" not in payload and "is_verified" in row:
         payload["verified"] = row["is_verified"]
     return ScholarshipResponse(**payload)
+
+@pytest.fixture(scope="module")
+def synthetic_verification_rows() -> dict:
+    raw = json.loads(SYNTHETIC_SNAPSHOT.read_text(encoding="utf-8-sig"))
+    return {int(k): v for k, v in raw.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +210,7 @@ def test_status_is_reported_unchanged():
 @needs_snapshot
 @pytest.mark.parametrize("sid", REVIEW_RECORD_IDS)
 def test_production_review_records_publish_verified_false(sid):
-    row = json.loads(SNAPSHOT.read_text(encoding="utf-8"))[str(sid)]
+    row = json.loads(SNAPSHOT.read_text(encoding="utf-8-sig"))[str(sid)]
     assert row["verification_status"] == "needs_review"
     assert row["is_verified"] is True, "the legacy boolean is expected to still be True"
     assert project(row).verified is False
@@ -211,14 +218,14 @@ def test_production_review_records_publish_verified_false(sid):
 
 @needs_snapshot
 def test_production_active_control_publishes_verified_true():
-    row = json.loads(SNAPSHOT.read_text(encoding="utf-8"))[str(ACTIVE_CONTROL_ID)]
+    row = json.loads(SNAPSHOT.read_text(encoding="utf-8-sig"))[str(ACTIVE_CONTROL_ID)]
     assert row["verification_status"] == "active"
     assert project(row).verified is True
 
 
 @needs_snapshot
 def test_no_public_row_contradicts_its_status():
-    raw = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    raw = json.loads(SNAPSHOT.read_text(encoding="utf-8-sig"))
     contradictions = [
         sid
         for sid, row in raw.items()
@@ -231,7 +238,7 @@ def test_no_public_row_contradicts_its_status():
 @needs_snapshot
 def test_review_classification_is_untouched_by_the_contract():
     """Serialising must not rewrite what is stored."""
-    raw = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    raw = json.loads(SNAPSHOT.read_text(encoding="utf-8-sig"))
     for sid in REVIEW_RECORD_IDS:
         assert raw[str(sid)]["verification_status"] == "needs_review"
 
@@ -291,3 +298,35 @@ def test_api_list_never_contradicts_its_status(client):
     for item in response.json()["items"]:
         if item["verification_status"] != "active":
             assert item["verified"] is False, item["id"]
+
+class TestSyntheticVerificationCoverage:
+    def test_no_synthetic_row_contradicts_its_status(self, synthetic_verification_rows):
+        contradictions = []
+        for sid, row in synthetic_verification_rows.items():
+            payload = project(row)
+            if payload.verification_status != AUTHORITATIVE_VERIFIED_STATUS and payload.verified is True:
+                contradictions.append(sid)
+        assert contradictions == []
+
+    def test_every_synthetic_row_resolves_consistently(self, synthetic_verification_rows):
+        for sid, row in synthetic_verification_rows.items():
+            payload = project(row)
+            expected = payload.verification_status == AUTHORITATIVE_VERIFIED_STATUS
+            assert payload.verified is expected, (sid, payload.verification_status, payload.verified)
+
+    def test_synthetic_fixture_covers_the_observed_contradiction(self, synthetic_verification_rows):
+        saw_non_active_legacy_true = False
+        saw_active = False
+        saw_missing_status = False
+        for row in synthetic_verification_rows.values():
+            status = row.get("verification_status")
+            legacy = row.get("is_verified")
+            if status != AUTHORITATIVE_VERIFIED_STATUS and legacy is True:
+                saw_non_active_legacy_true = True
+            if status == AUTHORITATIVE_VERIFIED_STATUS:
+                saw_active = True
+            if "verification_status" not in row or status is None or (isinstance(status, str) and not status.strip()):
+                saw_missing_status = True
+        assert saw_non_active_legacy_true
+        assert saw_active
+        assert saw_missing_status

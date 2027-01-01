@@ -259,6 +259,12 @@
           "default": "'active'"
         },
         {
+          "name": "entity_type",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "default": "'REAL_PERSON_FACULTY'"
+        },
+        {
           "name": "last_verified_at",
           "type": "TIMESTAMPTZ",
           "nullable": true
@@ -717,7 +723,7 @@
         {
           "name": "scholarship_id",
           "type": "INTEGER",
-          "nullable": false
+          "nullable": true
         },
         {
           "name": "professor_id",
@@ -1171,6 +1177,813 @@
           "unique": false
         }
       ]
+    },
+    "saved_scholarships": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "GENERATED ALWAYS AS IDENTITY",
+          "primary_key": true
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "scholarship_id",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_title_snapshot",
+          "type": "VARCHAR(500)",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [],
+      "foreign_keys": [
+        {
+          "name": null,
+          "constrained_columns": [
+            "user_id"
+          ],
+          "referred_table": "users",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        },
+        {
+          "name": null,
+          "constrained_columns": [
+            "scholarship_id"
+          ],
+          "referred_table": "scholarships",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_saved_scholarships_user_created",
+          "columns": [
+            "user_id",
+            "created_at"
+          ],
+          "unique": false
+        },
+        {
+          "name": "uq_saved_scholarships_user_scholarship_active",
+          "columns": [
+            "user_id",
+            "scholarship_id"
+          ],
+          "unique": true,
+          "predicate": "scholarship_id IS NOT NULL"
+        }
+      ]
+    },
+    "application_records": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "GENERATED ALWAYS AS IDENTITY",
+          "primary_key": true
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "scholarship_id",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "default": "'saved'"
+        },
+        {
+          "name": "outcome",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "default": "'pending'"
+        },
+        {
+          "name": "version",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "1"
+        },
+        {
+          "name": "notes",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_name_snapshot",
+          "type": "VARCHAR(255)",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_country_snapshot",
+          "type": "VARCHAR(120)",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_degree_snapshot",
+          "type": "VARCHAR(255)",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_provider_snapshot",
+          "type": "VARCHAR(255)",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_funding_snapshot",
+          "type": "VARCHAR(120)",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_deadline_text_snapshot",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_deadline_date_snapshot",
+          "type": "DATE",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_source_url_snapshot",
+          "type": "VARCHAR(2048)",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [
+        {
+          "name": "uq_application_records_user_scholarship",
+          "columns": [
+            "user_id",
+            "scholarship_id"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": null,
+          "constrained_columns": [
+            "user_id"
+          ],
+          "referred_table": "users",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        },
+        {
+          "name": null,
+          "constrained_columns": [
+            "scholarship_id"
+          ],
+          "referred_table": "scholarships",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_application_records_user_updated",
+          "columns": [
+            "user_id",
+            "updated_at"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_application_records_user_state",
+          "columns": [
+            "user_id",
+            "state"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    "study_plans": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "GENERATED ALWAYS AS IDENTITY",
+          "primary_key": true
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "title",
+          "type": "VARCHAR(255)",
+          "nullable": false
+        },
+        {
+          "name": "goal",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "name": "scholarship_id",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "default": "'active'"
+        },
+        {
+          "name": "version",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "1"
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [],
+      "foreign_keys": [
+        {
+          "name": null,
+          "constrained_columns": [
+            "user_id"
+          ],
+          "referred_table": "users",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        },
+        {
+          "name": null,
+          "constrained_columns": [
+            "scholarship_id"
+          ],
+          "referred_table": "scholarships",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_study_plans_user_updated",
+          "columns": [
+            "user_id",
+            "updated_at"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    "study_plan_tasks": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "GENERATED ALWAYS AS IDENTITY",
+          "primary_key": true
+        },
+        {
+          "name": "plan_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "title",
+          "type": "VARCHAR(255)",
+          "nullable": false
+        },
+        {
+          "name": "description",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "name": "priority",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "default": "'medium'"
+        },
+        {
+          "name": "due_date",
+          "type": "DATE",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "default": "'open'"
+        },
+        {
+          "name": "rationale",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "name": "related_scholarship_id",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "position",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "version",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "1"
+        },
+        {
+          "name": "completed_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [
+        {
+          "name": "uq_study_plan_tasks_plan_position",
+          "columns": [
+            "plan_id",
+            "position"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": null,
+          "constrained_columns": [
+            "plan_id"
+          ],
+          "referred_table": "study_plans",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "CASCADE"
+        },
+        {
+          "name": null,
+          "constrained_columns": [
+            "related_scholarship_id"
+          ],
+          "referred_table": "scholarships",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_study_plan_tasks_plan_status",
+          "columns": [
+            "plan_id",
+            "status"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    "mentor_conversations": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "GENERATED ALWAYS AS IDENTITY",
+          "primary_key": true
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "title",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "default": "'New conversation'"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "default": "'active'"
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        },
+        {
+          "name": "last_message_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": true
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [],
+      "foreign_keys": [
+        {
+          "name": null,
+          "constrained_columns": [
+            "user_id"
+          ],
+          "referred_table": "users",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_mentor_conversations_user_updated",
+          "columns": [
+            "user_id",
+            "updated_at"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    "mentor_messages": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "GENERATED ALWAYS AS IDENTITY",
+          "primary_key": true
+        },
+        {
+          "name": "conversation_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "role",
+          "type": "VARCHAR(16)",
+          "nullable": false
+        },
+        {
+          "name": "content",
+          "type": "TEXT",
+          "nullable": false,
+          "default": "''"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "default": "'pending'"
+        },
+        {
+          "name": "sequence_number",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "request_id",
+          "type": "VARCHAR(64)",
+          "nullable": true
+        },
+        {
+          "name": "source_user_message_id",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "provider",
+          "type": "VARCHAR(64)",
+          "nullable": true
+        },
+        {
+          "name": "model",
+          "type": "VARCHAR(128)",
+          "nullable": true
+        },
+        {
+          "name": "prompt_tokens",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "completion_tokens",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "VARCHAR(64)",
+          "nullable": true
+        },
+        {
+          "name": "attempt_id",
+          "type": "VARCHAR(64)",
+          "nullable": true
+        },
+        {
+          "name": "discovery_payload",
+          "type": "JSONB",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        },
+        {
+          "name": "completed_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": true
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [
+        {
+          "name": "uq_mentor_messages_conv_role_request",
+          "columns": [
+            "conversation_id",
+            "role",
+            "request_id"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": null,
+          "constrained_columns": [
+            "conversation_id"
+          ],
+          "referred_table": "mentor_conversations",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "CASCADE"
+        },
+        {
+          "name": null,
+          "constrained_columns": [
+            "user_id"
+          ],
+          "referred_table": "users",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        },
+        {
+          "name": null,
+          "constrained_columns": [
+            "source_user_message_id"
+          ],
+          "referred_table": "mentor_messages",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "SET NULL"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_mentor_messages_conversation_seq",
+          "columns": [
+            "conversation_id",
+            "sequence_number"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_mentor_messages_user_created",
+          "columns": [
+            "user_id",
+            "created_at"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_mentor_messages_source_user",
+          "columns": [
+            "source_user_message_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_mentor_messages_attempt",
+          "columns": [
+            "attempt_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    "scholarship_supervisor_applicability": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "GENERATED ALWAYS AS IDENTITY",
+          "primary_key": true
+        },
+        {
+          "name": "scholarship_id",
+          "type": "INTEGER",
+          "nullable": false
+        },
+        {
+          "name": "applicability_status",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "default": "'APPLICABILITY_UNKNOWN'"
+        },
+        {
+          "name": "source_url",
+          "type": "VARCHAR(2048)",
+          "nullable": true
+        },
+        {
+          "name": "policy_evidence",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "name": "retrieval_timestamp",
+          "type": "TIMESTAMPTZ",
+          "nullable": true
+        },
+        {
+          "name": "classification_method",
+          "type": "VARCHAR(64)",
+          "nullable": true
+        },
+        {
+          "name": "reviewer_status",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "default": "'unreviewed'"
+        },
+        {
+          "name": "confidence",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMPTZ",
+          "nullable": false,
+          "default": "NOW()"
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [
+        {
+          "name": "uq_supervisor_applicability_scholarship",
+          "columns": [
+            "scholarship_id"
+          ]
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": null,
+          "constrained_columns": [
+            "scholarship_id"
+          ],
+          "referred_table": "scholarships",
+          "referred_columns": [
+            "id"
+          ],
+          "on_delete": "NO ACTION"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_supervisor_applicability_status",
+          "columns": [
+            "applicability_status"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_supervisor_applicability_scholarship_id",
+          "columns": [
+            "scholarship_id"
+          ],
+          "unique": false
+        }
+      ]
     }
   },
   "scholarships_additional_columns": [
@@ -1340,6 +2153,15 @@
         "is_archived"
       ],
       "unique": false,
+      "required": true
+    },
+    {
+      "name": "uq_scholarships_legacy_id",
+      "table": "scholarships",
+      "columns": [
+        "legacy_id"
+      ],
+      "unique": true,
       "required": true
     }
   ],

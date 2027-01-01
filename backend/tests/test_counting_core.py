@@ -207,9 +207,36 @@ class TestCountingPartitions:
         Both halves of the partition have to be real predicates, or the pair cannot
         sum to the universe.
         """
-        result = score(strong_profile(), make_facts(id=1, eligibility=[], requirements=[]))
-        if result.fit_score is not None:
-            pytest.skip("this record still produced a fit score")
+        result = score(
+            MatchProfileRequest(),
+            make_facts(
+                id=1,
+                eligibility=[],
+                eligibility_summary=None,
+                requirements=[],
+                english_requirement=None,
+                degree_levels="",
+                program_type=None,
+                official_details={},
+                funding_label=None,
+                funding_amount=None,
+                funding_currency=None,
+                funding_period=None,
+                tuition_coverage=None,
+                living_cost_coverage=None,
+                travel_coverage=None,
+                fully_funded=False,
+                coverage=[],
+                status="open",
+                deadline_date=None,
+                deadline_display=None,
+                deadline_precision="unknown",
+                documents=[],
+            ),
+        )
+        assert result.eligibility is EligibilityStatus.ELIGIBLE
+        assert result.fit_score is None
+
         partition = count_partition([result], PARTITIONS_BY_NAME["scored"])
         buckets = {bucket.key: bucket.count for bucket in partition.buckets}
         assert buckets["NOT_SCORED"] == 1

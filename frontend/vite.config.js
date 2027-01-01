@@ -43,6 +43,7 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       globals: false,
       css: false,
+      exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
     },
     server: {
       host: '0.0.0.0',
