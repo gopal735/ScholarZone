@@ -22,6 +22,7 @@ from .routers.scholarships import router as scholarships_router
 from .routers.match import router as match_router
 from .routers.counts import router as counts_router
 from .routers.admin_dashboard import router as admin_dashboard_router
+from .routers.admin_diagnostics import router as admin_diagnostics_router
 from .routers.auth import router as auth_router
 from .routers.dashboard import router as dashboard_router
 from .routers.applications import router as applications_router
@@ -411,6 +412,7 @@ app.include_router(supervisors_router)
 app.include_router(supervisors_global_router)
 app.include_router(scholarships_router)
 app.include_router(admin_dashboard_router)
+app.include_router(admin_diagnostics_router)
 # Public AI Assistant endpoints. No external provider is required; when
 # unavailable they return 503 so clients use grounded catalogue fallback.
 app.include_router(ai_router)
