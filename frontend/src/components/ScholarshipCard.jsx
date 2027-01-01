@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import ScholarshipImage from './ScholarshipImage'
 import ScholarshipActions from './ScholarshipActions'
@@ -10,7 +10,7 @@ import { readText, readList, readUrl, readFundingDetails } from '../utils/schola
 import { classifyLifecycle } from '../utils/lifecycle'
 import './ScholarshipCard.css'
 
-export default function ScholarshipCard({ scholarship, onOpenDetails }) {
+function ScholarshipCard({ scholarship, onOpenDetails }) {
   const deadlineStatus = getScholarshipStatus(scholarship)
   const lifecycle = classifyLifecycle(scholarship)
   const [isExpanded, setIsExpanded] = useState(false)
@@ -122,6 +122,10 @@ export default function ScholarshipCard({ scholarship, onOpenDetails }) {
                 src={officialLogo.url}
                 alt={officialLogo.altText}
                 className="scholarship-card__logo-img"
+                loading="lazy"
+                decoding="async"
+                width="44"
+                height="44"
                 onError={(e) => {
                   e.currentTarget.style.display = 'none'
                   if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'block'
@@ -282,12 +286,12 @@ export default function ScholarshipCard({ scholarship, onOpenDetails }) {
         </svg>
       </button>
 
+      {isExpanded && (
       <div
         id={`scholarship-details-${scholarship.id}`}
-        className={`scholarship-card__expanded ${isExpanded ? 'scholarship-card__expanded--open' : ''}`}
+        className="scholarship-card__expanded scholarship-card__expanded--open"
         role="region"
         aria-labelledby={`scholarship-title-${scholarship.id}`}
-        hidden={!isExpanded}
       >
         <div className="scholarship-card__expanded-inner">
           {/* Description */}
@@ -648,6 +652,7 @@ export default function ScholarshipCard({ scholarship, onOpenDetails }) {
           )}
         </div>
       </div>
+      )}
 
       <section className="scholarship-card__checks" aria-label="Application checks">
         {applicationChecks.map((check) => (
@@ -670,3 +675,5 @@ export default function ScholarshipCard({ scholarship, onOpenDetails }) {
     </article>
   )
 }
+
+export default memo(ScholarshipCard)

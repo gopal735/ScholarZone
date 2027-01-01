@@ -58,7 +58,6 @@
 html {
   min-height: 100%;
   background: var(--page-bg, var(--canvas));
-  scroll-behavior: smooth;
   scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 90px);
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--accent, #2563eb) 35%, transparent) transparent;

@@ -13,7 +13,7 @@
  * not a count of verified records.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fetchSupervisorSummary } from '../services/supervisorService'
 import './SupervisorCta.css'
 
@@ -31,10 +31,35 @@ function labelFor(coverage) {
 }
 
 export default function SupervisorCta({ scholarshipId }) {
+  const hostRef = useRef(null)
+  const [shouldLoad, setShouldLoad] = useState(() => typeof IntersectionObserver === 'undefined')
   const [coverage, setCoverage] = useState(null)
   const [state, setState] = useState('loading')
 
+  // Mount the summary request only when the card is near the viewport. A grid
+  // page no longer fires one request per off-screen card on first paint.
   useEffect(() => {
+    if (shouldLoad) return undefined
+    const node = hostRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setShouldLoad(true)
+      return undefined
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '200px 0px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [shouldLoad])
+
+  useEffect(() => {
+    if (!shouldLoad) return undefined
     const controller = new AbortController()
     let active = true
 
@@ -55,23 +80,26 @@ export default function SupervisorCta({ scholarshipId }) {
       active = false
       controller.abort()
     }
-  }, [scholarshipId])
+  }, [scholarshipId, shouldLoad])
 
   /* Nothing renders until there is a verified count to show. This keeps a grid
      of cards quiet and avoids a row of identical "no supervisors" labels, which
      would read as a site-wide problem rather than as per-record state. */
-  if (state !== 'ready' || !coverage || coverage.verified_supervisor_count < 1) {
-    return null
+  const visible = state === 'ready' && coverage && coverage.verified_supervisor_count >= 1
+  if (!visible) {
+    return <span ref={hostRef} className="sz-supervisor-cta-host" aria-hidden="true" />
   }
 
   const stale = coverage.coverage_status === 'verified_supervisors' && coverage.last_checked_at === null
 
   return (
-    <span className="sz-supervisor-cta">
-      <span className="sz-supervisor-cta__label">{labelFor(coverage)}</span>
-      {stale ? (
-        <span className="sz-sr-only">Verification date not yet recorded</span>
-      ) : null}
+    <span ref={hostRef} className="sz-supervisor-cta-host">
+      <span className="sz-supervisor-cta">
+        <span className="sz-supervisor-cta__label">{labelFor(coverage)}</span>
+        {stale ? (
+          <span className="sz-sr-only">Verification date not yet recorded</span>
+        ) : null}
+      </span>
     </span>
   )
 }

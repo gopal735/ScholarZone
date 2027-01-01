@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react'
+﻿import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   StudyPlanUnauthenticatedError,
   StudyPlanConflictError,
@@ -13,12 +13,98 @@ import './StudyPlannerPage.css'
 
 const PAGE_STATUS = Object.freeze({ LOADING: 'loading', READY: 'ready', ERROR: 'error', UNAUTH: 'unauth' })
 
+/* Plan titles and task drafts are owned by their own form so a keystroke never
+   re-renders the plan list or every task row. */
+const PlanComposer = memo(function PlanComposer({ onCreate, disabled }) {
+  const [title, setTitle] = useState('')
+
+  const handleSubmit = async (event) => {
+    event.preventDefault()
+    const nextTitle = title.trim()
+    if (!nextTitle || disabled) return
+    const accepted = await onCreate(nextTitle)
+    if (accepted) setTitle('')
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="sp-create">
+      <input aria-label="New plan title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="New plan title" />
+      <button type="submit" disabled={disabled}>Create plan</button>
+    </form>
+  )
+})
+
+const TaskComposer = memo(function TaskComposer({ planId, planTitle, onAdd, disabled }) {
+  const [draft, setDraft] = useState('')
+
+  const handleSubmit = async () => {
+    const submitted = draft
+    const title = submitted.trim()
+    if (!title || disabled) return
+    const accepted = await onAdd(planId, title)
+    if (accepted) {
+      setDraft((current) => (current === submitted ? '' : current))
+    }
+  }
+
+  return (
+    <div className="sp-add-task">
+      <input
+        aria-label={`New task for ${planTitle}`}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="New task"
+      />
+      <button onClick={handleSubmit} disabled={disabled}>Add task</button>
+    </div>
+  )
+})
+
+const TaskRow = memo(function TaskRow({ task, onToggle, onDelete }) {
+  return (
+    <li className={task.status === 'completed' ? 'done' : ''}>
+      <label>
+        <input type="checkbox" checked={task.status === 'completed'} onChange={() => onToggle(task)} />
+        {task.title}
+      </label>
+      <button onClick={() => onDelete(task.id)}>×</button>
+    </li>
+  )
+})
+
+const PlanCard = memo(function PlanCard({
+  plan,
+  isTaskPending,
+  onDeletePlan,
+  onAddTask,
+  onToggleTask,
+  onDeleteTask,
+}) {
+  return (
+    <div className="sp-plan">
+      <div className="sp-plan-header">
+        <h2>{plan.title}</h2>
+        <button onClick={() => onDeletePlan(plan.id)}>Delete</button>
+      </div>
+      <ul>
+        {(plan.tasks || []).map((task) => (
+          <TaskRow key={task.id} task={task} onToggle={onToggleTask} onDelete={onDeleteTask} />
+        ))}
+      </ul>
+      <TaskComposer planId={plan.id} planTitle={plan.title} onAdd={onAddTask} disabled={isTaskPending} />
+    </div>
+  )
+})
+
 export default function StudyPlannerPage() {
   const [status, setStatus] = useState(PAGE_STATUS.LOADING)
   const [plans, setPlans] = useState([])
   const [error, setError] = useState(null)
   const [refreshError, setRefreshError] = useState(null)
   const [mutationErrors, setMutationErrors] = useState({})
+  const [pending, setPending] = useState({ plans: false, tasks: {} })
+  const requestIdRef = useRef(0)
+  const [refreshing, setRefreshing] = useState(false)
 
   const setMutationError = useCallback((key, err) => {
     setMutationErrors((prev) => ({ ...prev, [key]: err }))
@@ -31,12 +117,6 @@ export default function StudyPlannerPage() {
       return next
     })
   }, [])
-  const [newTitle, setNewTitle] = useState('')
-  const [newTask, setNewTask] = useState({})
-  const [pending, setPending] = useState({ plans: false, tasks: {} })
-  const requestIdRef = useRef(0)
-
-  const [refreshing, setRefreshing] = useState(false)
 
   const load = useCallback(async (initial = false) => {
     const thisRequest = ++requestIdRef.current
@@ -75,22 +155,24 @@ export default function StudyPlannerPage() {
     return () => clearTimeout(id)
   }, [load])
 
-  const handleCreatePlan = async (e) => {
-    e.preventDefault()
-    if (!newTitle.trim() || pending.plans) return
-    const submittedTitle = newTitle
+  const handleCreatePlan = useCallback(async (title) => {
+    if (!title.trim() || pending.plans) return false
     const opKey = 'create-plan'
     setPending((p) => ({ ...p, plans: true }))
     try {
-      await createPlan({ title: newTitle.trim() })
+      await createPlan({ title: title.trim() })
       clearMutationError(opKey)
-      setNewTitle((current) => (current === submittedTitle ? '' : current))
       await load(false)
-    } catch (caught) { setMutationError(opKey, caught) }
-    finally { setPending((p) => ({ ...p, plans: false })) }
-  }
+      return true
+    } catch (caught) {
+      setMutationError(opKey, caught)
+      return false
+    } finally {
+      setPending((p) => ({ ...p, plans: false }))
+    }
+  }, [clearMutationError, load, pending.plans, setMutationError])
 
-  const handleDeletePlan = async (id) => {
+  const handleDeletePlan = useCallback(async (id) => {
     if (pending.plans) return
     const plan = plans.find((p) => p.id === id)
     const taskIds = (plan?.tasks || []).map((t) => t.id)
@@ -109,26 +191,31 @@ export default function StudyPlannerPage() {
         return next
       })
       await load(false)
-    } catch (caught) { setMutationError(opKey, caught) }
-    finally { setPending((p) => ({ ...p, plans: false })) }
-  }
+    } catch (caught) {
+      setMutationError(opKey, caught)
+    } finally {
+      setPending((p) => ({ ...p, plans: false }))
+    }
+  }, [load, pending.plans, plans, setMutationError])
 
-  const handleAddTask = async (planId) => {
-    const title = (newTask[planId] || '').trim()
-    if (!title || pending.tasks[planId]) return
-    const submittedTask = newTask[planId] || ''
+  const handleAddTask = useCallback(async (planId, title) => {
+    if (!title.trim() || pending.tasks[planId]) return false
     const opKey = `add-task:${planId}`
     setPending((p) => ({ ...p, tasks: { ...p.tasks, [planId]: true } }))
     try {
-      await addTask(planId, { title })
+      await addTask(planId, { title: title.trim() })
       clearMutationError(opKey)
-      setNewTask((s) => ({ ...s, [planId]: (s[planId] === submittedTask ? '' : s[planId]) }))
       await load(false)
-    } catch (caught) { setMutationError(opKey, caught) }
-    finally { setPending((p) => ({ ...p, tasks: { ...p.tasks, [planId]: false } })) }
-  }
+      return true
+    } catch (caught) {
+      setMutationError(opKey, caught)
+      return false
+    } finally {
+      setPending((p) => ({ ...p, tasks: { ...p.tasks, [planId]: false } }))
+    }
+  }, [clearMutationError, load, pending.tasks, setMutationError])
 
-  const handleToggleTask = async (task) => {
+  const handleToggleTask = useCallback(async (task) => {
     const opKey = `toggle-task:${task.id}`
     try {
       await updateTask(task.id, { status: task.status === 'completed' ? 'reopened' : 'completed', version: task.version })
@@ -142,12 +229,18 @@ export default function StudyPlannerPage() {
       }
       setMutationError(opKey, caught)
     }
-  }
+  }, [clearMutationError, load, setMutationError])
 
-  const handleDeleteTask = async (id) => {
+  const handleDeleteTask = useCallback(async (id) => {
     const opKey = `delete-task:${id}`
-    try { await deleteTask(id); clearMutationError(opKey); await load(false) } catch (caught) { setMutationError(opKey, caught) }
-  }
+    try {
+      await deleteTask(id)
+      clearMutationError(opKey)
+      await load(false)
+    } catch (caught) {
+      setMutationError(opKey, caught)
+    }
+  }, [clearMutationError, load, setMutationError])
 
   if (status === PAGE_STATUS.LOADING) return <div className="sp-page"><p>Loading…</p></div>
   if (status === PAGE_STATUS.UNAUTH) return <div className="sp-page"><p>Please sign in to use the study planner.</p></div>
@@ -157,42 +250,22 @@ export default function StudyPlannerPage() {
     <div className="sp-page">
       <h1>Study Planner</h1>
       {refreshing && <p role="status" aria-live="polite" className="sp-refreshing">Refreshing…</p>}
-      <form onSubmit={handleCreatePlan} className="sp-create">
-        <input aria-label="New plan title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="New plan title" />
-        <button type="submit">Create plan</button>
-      </form>
+      <PlanComposer onCreate={handleCreatePlan} disabled={pending.plans} />
       {Object.entries(mutationErrors).map(([key, err]) => (
         <p key={key} className="sp-error" role="alert">{String(err)}</p>
       ))}
       {refreshError && <div className="sp-refresh-error"><p>{String(refreshError)}</p><button onClick={() => load(false)}>Retry refresh</button></div>}
       {plans.length === 0 && <p>No plans yet.</p>}
       {plans.map((plan) => (
-        <div key={plan.id} className="sp-plan">
-          <div className="sp-plan-header">
-            <h2>{plan.title}</h2>
-            <button onClick={() => handleDeletePlan(plan.id)}>Delete</button>
-          </div>
-          <ul>
-            {(plan.tasks || []).map((t) => (
-              <li key={t.id} className={t.status === 'completed' ? 'done' : ''}>
-                <label>
-                  <input type="checkbox" checked={t.status === 'completed'} onChange={() => handleToggleTask(t)} />
-                  {t.title}
-                </label>
-                <button onClick={() => handleDeleteTask(t.id)}>×</button>
-              </li>
-            ))}
-          </ul>
-          <div className="sp-add-task">
-            <input
-              aria-label={`New task for ${plan.title}`}
-              value={newTask[plan.id] || ''}
-              onChange={(e) => setNewTask((s) => ({ ...s, [plan.id]: e.target.value }))}
-              placeholder="New task"
-            />
-            <button onClick={() => handleAddTask(plan.id)}>Add task</button>
-          </div>
-        </div>
+        <PlanCard
+          key={plan.id}
+          plan={plan}
+          isTaskPending={Boolean(pending.tasks[plan.id])}
+          onDeletePlan={handleDeletePlan}
+          onAddTask={handleAddTask}
+          onToggleTask={handleToggleTask}
+          onDeleteTask={handleDeleteTask}
+        />
       ))}
     </div>
   )

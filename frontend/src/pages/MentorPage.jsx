@@ -58,9 +58,9 @@ export default function MentorPage() {
   const [answer, setAnswer] = useState(null)
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
-  const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
   const answerRef = useRef(null)
+  const lastQuestionRef = useRef('')
 
   // Load only. The mount path sets state inside promise callbacks so a component
   // that unmounts mid-flight never writes to a dead tree.
@@ -104,15 +104,17 @@ export default function MentorPage() {
     if (answer && answerRef.current) answerRef.current.focus()
   }, [answer])
 
-  const submit = useCallback(async () => {
-    const message = question.trim()
-    if (!message || asking) return
+  const submit = useCallback(async (questionText) => {
+    const message = (questionText ?? lastQuestionRef.current ?? '').trim()
+    if (!message || asking) return false
+    lastQuestionRef.current = message
     setAsking(true)
     setNotice(null)
     setError(null)
     try {
       const result = await askMentor(message)
       setAnswer(result)
+      return true
     } catch (caught) {
       // A failure clears the previous answer. Leaving it on screen would answer a
       // question the student did not ask, about a state they have moved on from.
@@ -129,18 +131,19 @@ export default function MentorPage() {
       } else {
         setError(caught)
       }
+      return false
     } finally {
       setAsking(false)
     }
-  }, [asking, question])
+  }, [asking])
 
   const askSuggested = useCallback(
     (suggestion) => {
-      setQuestion(suggestion)
       // Ask straight away: a suggestion the reader has to re-submit by hand is a
       // suggestion that mostly will not be used.
       const message = suggestion.trim()
       if (!message) return
+      lastQuestionRef.current = message
       setAsking(true)
       setNotice(null)
       setError(null)
@@ -306,8 +309,6 @@ if (status === PAGE_STATUS.UNAUTHENTICATED || authStatus === 'unauthenticated') 
         ) : null}
 
         <MentorComposer
-          value={question}
-          onChange={setQuestion}
           onSubmit={submit}
           busy={asking}
           maxLength={overview?.max_message_length ?? DEFAULT_MAX_LENGTH}
