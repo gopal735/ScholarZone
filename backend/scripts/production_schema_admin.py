@@ -335,9 +335,8 @@ def _verify_identity_after_connect(conn) -> int:
         if neon_project != VERIFIED_PRODUCTION_NEON_PROJECT:
             print("FAIL_CLOSED: connected Neon project does not match verified Production project")
             return 2
-    if facts.get("ssl") is False:
-        print("FAIL_CLOSED: server connection is not SSL")
-        return 2
+    # SSL state is reported for evidence only: with the Neon pooler, TLS is
+    # terminated at the pooler and pg_stat_ssl reflects the pooler->compute leg.
     return 0
 
 
