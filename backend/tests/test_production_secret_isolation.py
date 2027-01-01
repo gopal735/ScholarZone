@@ -23,6 +23,17 @@ PURGE_WORKFLOW = REPO / ".github" / "workflows" / "production-purge-preflight.ym
 HISTORICAL_BACKUP_WORKFLOW = (
     REPO / ".github" / "workflows" / "legacy-free-db-encrypted-backup.yml"
 )
+PURGE_EXECUTE_WORKFLOWS = (
+    REPO / ".github" / "workflows" / "closed-scholarship-purge-execute.yml",
+    REPO / ".github" / "workflows" / "purge-ui-closed-scholarships.yml",
+    REPO / ".github" / "workflows" / "closed-scholarship-purge-preflight.yml",
+)
+LEGACY_AUDIT_WORKFLOWS = (
+    REPO / ".github" / "workflows" / "closed-record-audit.yml",
+    REPO / ".github" / "workflows" / "image-audit-check.yml",
+    REPO / ".github" / "workflows" / "controlled-image-repair.yml",
+    REPO / ".github" / "workflows" / "db-state-check.yml",
+)
 
 HISTORICAL_NEON_HOSTS = (
     "ep-broad-block-ayrx86zn-pooler.c-5.us-east-2.aws.neon.tech",
@@ -110,6 +121,24 @@ def _step_index(steps, needle: str) -> int:
 
 def _has_repository_level_database_secret(text: str) -> bool:
     return re.search(r"secrets\.SCHOLARZONE_DATABASE_URL(?![A-Za-z0-9_])", text) is not None
+
+
+def _condition_is_fail_closed(condition) -> bool:
+    if condition is False:
+        return True
+    if not isinstance(condition, str):
+        return False
+    return condition.strip().replace(" ", "") in {"${{false}}", "false"}
+
+
+def _assert_all_jobs_fail_closed(workflow: Path):
+    data = _yaml(workflow)
+    jobs = data.get("jobs") or {}
+    assert jobs, f"{workflow.name} must define at least one job"
+    for job_id, job in jobs.items():
+        assert _condition_is_fail_closed(job.get("if")), (
+            f"{workflow.name} job {job_id!r} must be fail-closed with if: ${{{{ false }}}}"
+        )
 
 
 class TestMappingGuard:
@@ -342,6 +371,14 @@ class TestWorkflowSecretIsolation:
     def test_historical_backup_workflow_may_keep_repository_database_secret(self):
         text = HISTORICAL_BACKUP_WORKFLOW.read_text(encoding="utf-8")
         assert _has_repository_level_database_secret(text)
+
+    @pytest.mark.parametrize("workflow", PURGE_EXECUTE_WORKFLOWS, ids=lambda p: p.name)
+    def test_purge_execution_workflows_are_non_runnable(self, workflow):
+        _assert_all_jobs_fail_closed(workflow)
+
+    @pytest.mark.parametrize("workflow", LEGACY_AUDIT_WORKFLOWS, ids=lambda p: p.name)
+    def test_legacy_repository_secret_workflows_are_fail_closed(self, workflow):
+        _assert_all_jobs_fail_closed(workflow)
 
 
 class TestProtectedEnvironmentAndPreflightOrdering:

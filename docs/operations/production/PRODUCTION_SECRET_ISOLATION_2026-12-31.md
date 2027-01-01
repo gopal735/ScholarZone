@@ -45,3 +45,31 @@ The historical Neon project, its repository-level `SCHOLARZONE_DATABASE_URL`, an
 - New environment-scoped secret names and guardrails are in place per commit `3b36ef40` (`backend/scripts/require_production_db_mapping.py` and the workflow updates).
 - No Production backup, backup restore, dry-run, migration apply, or live API smoke test was performed because the verified Production database credential was unavailable. Historical backup, rehearsal pass, and isolated PG17 evidence are separate and are not current Production verification.
 - **PR #133 remains OPEN, DRAFT, and unmerged.** No code, secret, cloud, or database change was made in this pass.
+
+## Purge execution disablement — 2027-01-01
+
+Destructive purge is prohibited. The purge execution workflows are retained in the repository but their jobs are fail-closed with `if: ${{ false }}` and a comment stating that re-enabling requires a separate reviewed change. No workflow file was deleted.
+
+| Workflow | Status |
+|---|---|
+| `closed-scholarship-purge-execute.yml` | All jobs disabled (`if: ${{ false }}`) |
+| `purge-ui-closed-scholarships.yml` | Job disabled (`if: ${{ false }}`) |
+| `closed-scholarship-purge-preflight.yml` | All jobs disabled (`if: ${{ false }}`) |
+
+The read-only `production-purge-preflight.yml` gates workflow is not a destructive path and is unchanged apart from its existing environment-scoped secret mapping.
+
+### Remaining workflows referencing the repository-level `SCHOLARZONE_DATABASE_URL`
+
+These legacy workflows still reference the repository-level secret. They are not current Production release workflows and were fail-closed with `if: ${{ false }}` because they target the historical Neon credential; no new environment-scoped secret mapping was assigned to them:
+
+- `closed-record-audit.yml` — legacy read-only closed-record audit, also labeled `SCHOLARZONE_ENVIRONMENT: production`.
+- `image-audit-check.yml` — legacy image mutation audit check with schema DDL steps.
+- `controlled-image-repair.yml` — legacy one-off image repair operation.
+- `db-state-check.yml` — legacy ad-hoc DB state script runner.
+
+Historical storage workflows remain unchanged and separate by design:
+
+- `legacy-free-db-encrypted-backup.yml`
+- `legacy-free-db-readonly-probe.yml`
+
+Follow-up: if any of the legacy audit/repair workflows is still required, it must be migrated to the `production-readonly` (or an appropriately scoped) protected environment and the new environment-scoped secret names in a separate reviewed change. Until then it remains fail-closed.

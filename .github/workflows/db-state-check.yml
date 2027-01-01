@@ -18,6 +18,11 @@ on:
 
 jobs:
   db-state:
+    # DISABLED (fail-closed): this legacy workflow references the repository-level
+    # SCHOLARZONE_DATABASE_URL secret, which must not be used as a current
+    # Production credential. Re-enable only after moving to the environment-scoped
+    # production-readonly secrets in a separate reviewed change.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
