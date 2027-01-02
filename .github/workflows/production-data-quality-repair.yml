@@ -118,7 +118,7 @@ jobs:
         if: ${{ needs.verify-authorization.outputs.mode == 'dry-run' }}
         working-directory: backend
         env:
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
         run: |
           python -m scripts.repair_production_data_quality \
             --report data_quality_repair_report.json
@@ -127,7 +127,7 @@ jobs:
         if: ${{ needs.verify-authorization.outputs.mode == 'execute' }}
         working-directory: backend
         env:
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
         run: |
           python -m scripts.repair_production_data_quality \
             --apply --confirm-production \

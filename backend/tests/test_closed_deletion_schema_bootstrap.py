@@ -347,7 +347,7 @@ class TestBootstrapWorkflowSafety:
             assert "${{ secrets." not in run
         assert any(
             step.get("env", {}).get("SCHOLARZONE_DATABASE_URL")
-            == "${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}"
+            == "${{ secrets.SCHOLARZONE_DATABASE_URL }}"
             for step in steps
         )
         assert any(
