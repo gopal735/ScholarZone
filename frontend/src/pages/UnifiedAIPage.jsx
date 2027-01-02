@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 /** Validate a URL is a safe HTTP/HTTPS URL. Returns null for invalid. */
 function safeUrl(url) {
@@ -248,65 +248,71 @@ function MentorResponseCard({ mentorResponse }) {
   )
 }
 
-function MessageList({ messages, messagesEndRef }) {
+const MessageRow = memo(function MessageRow({ message }) {
+  return (
+    <div className={`message message--${message.role}`}>
+      <div className="message-content">
+        {message.role === 'assistant' && message.label && (
+          <span className={`grounded-badge ${message.grounded ? 'grounded' : 'ai-generated'}`}>
+            {message.label}
+          </span>
+        )}
+
+        {message.role === 'assistant' && message.mentorResponse ? (
+          <MentorResponseCard mentorResponse={message.mentorResponse} />
+        ) : (
+          <div className="message-text">
+            {typeof message.content === 'string' && message.content.trim() !== ''
+              ? message.content
+              : 'No response available.'}
+          </div>
+        )}
+
+        {message.sources && Array.isArray(message.sources) && message.sources.filter((s) => s && typeof s === 'object' && !Array.isArray(s) && typeof s.title === 'string' && (s.type === undefined || typeof s.type === 'string')).length > 0 && (
+          <div className="message-sources">
+            <strong>Sources:</strong>
+            <ul>
+              {message.sources.filter((s) => s && typeof s === 'object' && !Array.isArray(s) && typeof s.title === 'string' && (s.type === undefined || typeof s.type === 'string')).map((source, i) => (
+                <li key={i}>
+                  {source.type === 'scholarship' && safeUrl(source.url) ? (
+                    <a href={safeUrl(source.url)} target="_blank" rel="noopener noreferrer">
+                      {source.title}
+                    </a>
+                  ) : (
+                    source.title
+                  )}
+                  {source.type !== 'scholarship' && ` (${source.type})`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {message.error && (
+          <div className="message-error">
+            <p>{message.error.message}</p>
+            {message.error.retryable && (
+              <button type="button" className="retry-btn" onClick={() => window.location.reload()}>
+                Try Again
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+})
+
+const MessageList = memo(function MessageList({ messages, messagesEndRef }) {
   return (
     <>
       {messages.map((message) => (
-        <div key={message.id ?? message.timestamp} className={`message message--${message.role}`}>
-          <div className="message-content">
-            {message.role === 'assistant' && message.label && (
-              <span className={`grounded-badge ${message.grounded ? 'grounded' : 'ai-generated'}`}>
-                {message.label}
-              </span>
-            )}
-
-            {message.role === 'assistant' && message.mentorResponse ? (
-              <MentorResponseCard mentorResponse={message.mentorResponse} />
-            ) : (
-              <div className="message-text">
-                {typeof message.content === 'string' && message.content.trim() !== ''
-                  ? message.content
-                  : 'No response available.'}
-              </div>
-            )}
-
-            {message.sources && Array.isArray(message.sources) && message.sources.filter((s) => s && typeof s === 'object' && !Array.isArray(s) && typeof s.title === 'string' && (s.type === undefined || typeof s.type === 'string')).length > 0 && (
-              <div className="message-sources">
-                <strong>Sources:</strong>
-                <ul>
-                  {message.sources.filter((s) => s && typeof s === 'object' && !Array.isArray(s) && typeof s.title === 'string' && (s.type === undefined || typeof s.type === 'string')).map((source, i) => (
-                    <li key={i}>
-                      {source.type === 'scholarship' && safeUrl(source.url) ? (
-                        <a href={safeUrl(source.url)} target="_blank" rel="noopener noreferrer">
-                          {source.title}
-                        </a>
-                      ) : (
-                        source.title
-                      )}
-                      {source.type !== 'scholarship' && ` (${source.type})`}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {message.error && (
-              <div className="message-error">
-                <p>{message.error.message}</p>
-                {message.error.retryable && (
-                  <button type="button" className="retry-btn" onClick={() => window.location.reload()}>
-                    Try Again
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        <MessageRow key={message.id ?? message.timestamp} message={message} />
       ))}
       <div ref={messagesEndRef} />
     </>
   )
-}
+})
 
 function LoadingIndicator({ activeMode }) {
   return (
@@ -461,15 +467,30 @@ function ChatArea({ messages, isLoading, activeMode, messagesEndRef, onSuggestio
   )
 }
 
-function InputForm({ input, setInput, isLoading, mentorOverview, onSubmit, inputRef }) {
+const InputForm = forwardRef(function InputForm({ isLoading, mentorOverview, onSubmit, inputRef }, ref) {
+  const [draft, setDraft] = useState('')
+
+  useImperativeHandle(ref, () => ({
+    setDraft,
+    focus: () => inputRef.current?.focus(),
+  }), [inputRef])
+
+  const submit = (event) => {
+    event?.preventDefault?.()
+    const message = draft.trim()
+    if (!message || isLoading) return
+    setDraft('')
+    onSubmit(message)
+  }
+
   return (
-    <form className="unified-ai-input" onSubmit={onSubmit}>
+    <form className="unified-ai-input" onSubmit={submit}>
       <label htmlFor="ai-input" className="visually-hidden">Ask a question</label>
       <textarea
         ref={inputRef}
         id="ai-input"
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
         placeholder={mentorOverview 
           ? 'Ask about your scholarships, applications, or get personalized guidance...'
           : 'Ask about scholarships... (e.g., "Find fully funded Master\'s in Germany with October deadlines")'}
@@ -478,13 +499,13 @@ function InputForm({ input, setInput, isLoading, mentorOverview, onSubmit, input
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
-            onSubmit(e)
+            submit(e)
           }
         }}
       />
       <button 
         type="submit" 
-        disabled={!input.trim() || isLoading}
+        disabled={!draft.trim() || isLoading}
         className="send-btn"
         aria-label="Send question"
       >
@@ -494,7 +515,7 @@ function InputForm({ input, setInput, isLoading, mentorOverview, onSubmit, input
       </button>
     </form>
   )
-}
+})
 
 function Footer() {
   return (
@@ -515,7 +536,6 @@ function Footer() {
 export default function UnifiedAIPage() {
   const auth = useAuth()
   const [messages, setMessages] = useState([])
-  const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [aiStatus, setAiStatus] = useState({ mentor: false, remoteAI: false, localAI: false, grounded: true, activeMode: 'grounded' })
   const [showSettings, setShowSettings] = useState(false)
@@ -523,6 +543,7 @@ export default function UnifiedAIPage() {
   const [mentorOverview, setMentorOverview] = useState(null)
   const messagesEndRef = useRef(null)
   const inputRef = useRef(null)
+  const composerRef = useRef(null)
   const initGenerationRef = useRef(0)
   const statusGenerationRef = useRef(0)
   const isMountedRef = useRef(true)
@@ -559,7 +580,7 @@ export default function UnifiedAIPage() {
         return true
       }))
       // Clear private composer draft on effective session change
-      setInput('')
+      composerRef.current?.setDraft('')
     }
   }, [sessionKey])
 
@@ -611,14 +632,15 @@ export default function UnifiedAIPage() {
   }, [])
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' })
-  }, [messages])
+    if (messages.length === 0) return
+    messagesEndRef.current?.scrollIntoView?.({ block: 'end' })
+  }, [messages.length])
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
-    if (!input.trim() || isLoading) return
+  const handleSubmit = async (submittedText) => {
+    const userMessage = (submittedText ?? '').trim()
+    if (!userMessage || isLoading) return
 
-    const userMessage = input.trim()
+
     const requestSessionKey = sessionKeyRef.current
     const requestSessionGeneration = sessionGenerationRef.current
     const requestScope = requestScopeRef.current
@@ -630,7 +652,6 @@ export default function UnifiedAIPage() {
     const isMentorMode = auth.status === 'authenticated' && !isDiscovery
     const isAnonymousPrivate = auth.status !== 'authenticated' && route === 'mentor'
 
-    setInput('')
     setIsLoading(true)
 
     const userMsgId = ++messageIdRef.current
@@ -837,14 +858,14 @@ export default function UnifiedAIPage() {
     } finally {
       if (activeRequestIdRef.current === requestId) {
         setIsLoading(false)
-        inputRef.current?.focus()
+        composerRef.current?.focus()
       }
     }
   }
 
   const handleSuggestionClick = (prompt) => {
-    setInput(prompt)
-    inputRef.current?.focus()
+    composerRef.current?.setDraft(prompt)
+    composerRef.current?.focus()
   }
 
   const handleLocalAIToggle = (enabled) => {
@@ -898,8 +919,7 @@ export default function UnifiedAIPage() {
         onSuggestionClick={handleSuggestionClick}
       />
       <InputForm
-        input={input}
-        setInput={setInput}
+        ref={composerRef}
         isLoading={isLoading}
         mentorOverview={mentorOverview}
         onSubmit={handleSubmit}

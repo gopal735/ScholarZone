@@ -1,0 +1,190 @@
+name: Production Pre-Deletion Encrypted Backup
+
+# Manual, production-scoped backup that must exist before any destructive
+# production change. It dumps with pg_dump (custom format), verifies the
+# archive is readable with pg_restore --list, encrypts the dump, hashes the
+# ciphertext, deletes the plaintext, and publishes only ciphertext, checksum,
+# and a sanitized manifest. Missing secrets fail the run before any dump.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-pre-deletion-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Create encrypted production backup
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Verify repository and ref
+        run: |
+          if [ "${GITHUB_REPOSITORY}" != "gopal735/ScholarZone" ]; then
+            echo "::error::Unexpected repository: ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+          if [ "${GITHUB_REF}" != "refs/heads/master" ]; then
+            echo "::error::Workflow must run from refs/heads/master, got ${GITHUB_REF}"
+            exit 1
+          fi
+          echo "Repository and ref verified."
+
+      - name: Fail closed when required secrets are missing
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          PRODUCTION_BACKUP_PASSPHRASE: ${{ secrets.PRODUCTION_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${SCHOLARZONE_DATABASE_URL:-}" ] || missing+=("SCHOLARZONE_DATABASE_URL")
+          [ -n "${PRODUCTION_BACKUP_PASSPHRASE:-}" ] || missing+=("PRODUCTION_BACKUP_PASSPHRASE")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Production backup aborted. Required secrets are missing: ${missing[*]}"
+            exit 1
+          fi
+          echo "Required secrets are present."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install PostgreSQL 18 client
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "${GITHUB_PATH}"
+
+      - name: Verify PostgreSQL client
+        run: pg_dump --version
+
+      - name: Dump, verify, encrypt, and hash
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          PRODUCTION_BACKUP_PASSPHRASE: ${{ secrets.PRODUCTION_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          workdir="${RUNNER_TEMP}/production-pre-deletion-backup"
+          rm -rf "${workdir}"
+          mkdir -p "${workdir}"
+
+          plaintext="${workdir}/scholarzone-production.dump"
+          ciphertext="${plaintext}.enc"
+          checksum="${ciphertext}.sha256"
+          manifest="${workdir}/backup.manifest.json"
+          toc="${workdir}/restore-list.txt"
+
+          cleanup() {
+            rm -f "${plaintext}" "${ciphertext}" "${checksum}" "${manifest}" "${toc}"
+          }
+          trap cleanup EXIT
+
+          pg_dump \
+            --dbname="${SCHOLARZONE_DATABASE_URL}" \
+            --format=custom \
+            --no-owner \
+            --no-privileges \
+            --file="${plaintext}"
+
+          pg_restore --list "${plaintext}" > "${toc}"
+          entry_count="$(grep -vc '^;' "${toc}" || true)"
+          if [ "${entry_count}" -lt 1 ]; then
+            echo "::error::pg_restore --list found no archive entries"
+            exit 1
+          fi
+          rm -f "${toc}"
+          echo "Custom-format dump verified with pg_restore --list (${entry_count} entries)."
+
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 \
+            -pass env:PRODUCTION_BACKUP_PASSPHRASE \
+            -in "${plaintext}" \
+            -out "${ciphertext}"
+
+          head -c 8 "${ciphertext}" | grep -q '^Salted__' || {
+            echo "::error::Ciphertext does not have the expected OpenSSL header"
+            exit 1
+          }
+
+          plaintext_sha256="$(sha256sum "${plaintext}" | awk '{print $1}')"
+          decrypted_sha256="$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
+            -pass env:PRODUCTION_BACKUP_PASSPHRASE \
+            -in "${ciphertext}" | sha256sum | awk '{print $1}')"
+          if [ "${plaintext_sha256}" != "${decrypted_sha256}" ]; then
+            echo "::error::Encryption round-trip verification failed"
+            exit 1
+          fi
+          echo "Encryption round-trip verified."
+
+          ciphertext_sha256="$(sha256sum "${ciphertext}" | awk '{print $1}')"
+          printf '%s  %s\n' "${ciphertext_sha256}" "$(basename "${ciphertext}")" > "${checksum}"
+          ciphertext_bytes="$(stat -c %s "${ciphertext}")"
+          created_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          rm -f "${plaintext}"
+          if [ -e "${plaintext}" ]; then
+            echo "::error::Plaintext dump was not deleted"
+            exit 1
+          fi
+          echo "Plaintext dump deleted."
+
+          BACKUP_CREATED_AT="${created_at}" \
+          BACKUP_CIPHERTEXT_FILE="$(basename "${ciphertext}")" \
+          BACKUP_CIPHERTEXT_BYTES="${ciphertext_bytes}" \
+          BACKUP_CIPHERTEXT_SHA256="${ciphertext_sha256}" \
+          BACKUP_MANIFEST_PATH="${manifest}" \
+          python3 - <<'PY'
+          import json
+          import os
+
+          manifest = {
+              "created_at": os.environ["BACKUP_CREATED_AT"],
+              "artifact": os.environ["BACKUP_CIPHERTEXT_FILE"],
+              "ciphertext_bytes": int(os.environ["BACKUP_CIPHERTEXT_BYTES"]),
+              "ciphertext_sha256": os.environ["BACKUP_CIPHERTEXT_SHA256"],
+              "dump_format": "pg_dump custom",
+              "encryption": {
+                  "cipher": "aes-256-cbc",
+                  "kdf": "pbkdf2-hmac-sha256",
+                  "iterations": 200000,
+                  "openssl_header": "Salted__",
+              },
+              "plaintext_deleted": True,
+          }
+          with open(os.environ["BACKUP_MANIFEST_PATH"], "w", encoding="utf-8") as handle:
+              json.dump(manifest, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          PY
+
+          trap - EXIT
+          {
+            echo "### Production pre-deletion backup"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Created (UTC) | ${created_at} |"
+            echo "| Ciphertext bytes | ${ciphertext_bytes} |"
+            echo "| Ciphertext SHA-256 | \`${ciphertext_sha256}\` |"
+            echo "| Plaintext deleted | true |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-pre-deletion-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-pre-deletion-backup/scholarzone-production.dump.enc
+            ${{ runner.temp }}/production-pre-deletion-backup/scholarzone-production.dump.enc.sha256
+            ${{ runner.temp }}/production-pre-deletion-backup/backup.manifest.json
+          if-no-files-found: error
+          retention-days: 30

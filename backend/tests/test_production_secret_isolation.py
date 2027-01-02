@@ -25,7 +25,6 @@ HISTORICAL_BACKUP_WORKFLOW = (
     REPO / ".github" / "workflows" / "legacy-free-db-encrypted-backup.yml"
 )
 PURGE_EXECUTE_WORKFLOWS = (
-    REPO / ".github" / "workflows" / "closed-scholarship-purge-execute.yml",
     REPO / ".github" / "workflows" / "purge-ui-closed-scholarships.yml",
     REPO / ".github" / "workflows" / "closed-scholarship-purge-preflight.yml",
 )

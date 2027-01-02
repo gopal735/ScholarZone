@@ -328,12 +328,6 @@ html.js-reveal .sz-reveal.is-in {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html {
-    scroll-behavior: smooth;
-  }
-}
-
 /* ── Hero satellites ──────────────────────────────────────────────────────
    The deadline chip is absolutely positioned and has no max-width, so the
    published deadline sentence expanded it to 609px inside a 569px card and

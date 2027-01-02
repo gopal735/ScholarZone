@@ -1,6 +1,6 @@
 ﻿import { Link } from 'react-router-dom'
 import { useScholarshipDirectory } from '../hooks/useScholarshipDirectory'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 
 
 
@@ -485,9 +485,11 @@ export default function HomePage() {
 
   // Derived Parsed Filter Criteria
 
+  const deferredGoalText = useDeferredValue(goalText)
+
   const parsedCriteria = useMemo(() => {
 
-    const p = parseGoal(goalText)
+    const p = parseGoal(deferredGoalText)
 
     return {
 
@@ -501,7 +503,7 @@ export default function HomePage() {
 
     }
 
-  }, [goalText, removedCriteria])
+  }, [deferredGoalText, removedCriteria])
 
 
 
@@ -931,7 +933,7 @@ export default function HomePage() {
 
           textarea.focus()
 
-          textarea.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          textarea.scrollIntoView({ block: 'center' })
 
         }
 
@@ -1738,6 +1740,14 @@ export default function HomePage() {
 
                                       className="sc-logo-img"
 
+                                      loading="lazy"
+
+                                      decoding="async"
+
+                                      width="44"
+
+                                      height="44"
+
                                       onError={(e) => {
 
                                         e.currentTarget.style.display = 'none'
@@ -2033,6 +2043,14 @@ export default function HomePage() {
                                     alt={officialLogo.altText}
 
                                     className="sc-logo-img"
+
+                                    loading="lazy"
+
+                                    decoding="async"
+
+                                    width="44"
+
+                                    height="44"
 
                                     onError={(e) => {
 

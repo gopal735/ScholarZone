@@ -9,6 +9,18 @@ const PAGE_SIZE = 12
 const SEARCH_DEBOUNCE_MS = 250
 const STATUS_ORDER = { open: 0, opening: 1, upcoming: 2, 'closing-soon': 3, closed: 4, unknown: 5 }
 
+function useDebouncedValue(value, delay) {
+  const [debounced, setDebounced] = useState(value)
+
+  useEffect(() => {
+    if (value === debounced) return undefined
+    const timer = window.setTimeout(() => setDebounced(value), delay)
+    return () => window.clearTimeout(timer)
+  }, [value, delay, debounced])
+
+  return debounced
+}
+
 function readQueryValue(key, fallback = 'All') {
   if (typeof window === 'undefined') return fallback
   return new URLSearchParams(window.location.search).get(key) || fallback
@@ -183,6 +195,11 @@ export default function ScholarshipList({ items, initialCountry }) {
   const [apiError, setApiError] = useState('')
   const searchInputRef = useRef(null)
   const requestIdRef = useRef(0)
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS)
+  const debouncedDepartment = useDebouncedValue(department, SEARCH_DEBOUNCE_MS)
+  const debouncedEligibleField = useDebouncedValue(eligibleField, SEARCH_DEBOUNCE_MS)
+  const debouncedEligibleProgramme = useDebouncedValue(eligibleProgramme, SEARCH_DEBOUNCE_MS)
+  const debouncedProgrammeType = useDebouncedValue(programmeType, SEARCH_DEBOUNCE_MS)
 
   const localResults = useMemo(
     () => filterLocalScholarships(Array.isArray(items) ? items : [], { search, country, degree, funding, deadlineMonth, status, lifecycleFilter, sortBy, fullyFunded, department, eligibleField, eligibleProgramme, programmeType }),
@@ -197,24 +214,23 @@ export default function ScholarshipList({ items, initialCountry }) {
     const controller = new AbortController()
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    const delay = search ? SEARCH_DEBOUNCE_MS : 0
 
     const timer = window.setTimeout(async () => {
       setLoadState((currentState) => (currentState === 'success' || currentState === 'refreshing' ? 'refreshing' : 'loading'))
-      setApiError('')
+      setApiError((current) => (current === '' ? current : ''))
 
       try {
         const directory = await fetchScholarshipsByLifecycle(
           {
-            search,
+            search: debouncedSearch,
             country,
             degree,
             funding,
             fully_funded: fullyFunded === 'All' ? undefined : fullyFunded,
-            department: department === 'All' ? undefined : department,
-            eligible_field: eligibleField === 'All' ? undefined : eligibleField,
-            eligible_programme: eligibleProgramme === 'All' ? undefined : eligibleProgramme,
-            programme_type: programmeType === 'All' ? undefined : programmeType,
+            department: debouncedDepartment === 'All' ? undefined : debouncedDepartment,
+            eligible_field: debouncedEligibleField === 'All' ? undefined : debouncedEligibleField,
+            eligible_programme: debouncedEligibleProgramme === 'All' ? undefined : debouncedEligibleProgramme,
+            programme_type: debouncedProgrammeType === 'All' ? undefined : debouncedProgrammeType,
             deadline_month: deadlineMonth === 'All' ? undefined : deadlineMonth,
             status,
             sort: sortBy,
@@ -249,13 +265,13 @@ export default function ScholarshipList({ items, initialCountry }) {
         setApiError(error instanceof Error ? error.message : 'The live scholarship directory is unavailable.')
         setLoadState('fallback')
       }
-    }, delay)
+    }, 0)
 
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [country, deadlineMonth, degree, funding, fullyFunded, department, eligibleField, eligibleProgramme, programmeType, isDirectory, lifecycleFilter, page, requestVersion, search, sortBy, status])
+  }, [country, deadlineMonth, degree, funding, fullyFunded, debouncedDepartment, debouncedEligibleField, debouncedEligibleProgramme, debouncedProgrammeType, debouncedSearch, isDirectory, lifecycleFilter, page, requestVersion, sortBy, status])
 
   // Live refresh: poll and refetch on tab focus/visibility/cross-tab signal.
   // D-001/D-002/D-013/D-014: single owner on /scholarships page, no leaked listeners.
@@ -278,11 +294,12 @@ export default function ScholarshipList({ items, initialCountry }) {
       if (event.key === 'scholarzone:data-refresh') bump(500)
     }
     let channel = null
+    const onChannelMessage = (event) => {
+      if (event?.data?.type === 'scholarships:refresh') bump(500)
+    }
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel('scholarzone:data-refresh')
-      channel.addEventListener('message', (event) => {
-        if (event?.data?.type === 'scholarships:refresh') bump(500)
-      })
+      channel.addEventListener('message', onChannelMessage)
     }
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') bump(45000)
@@ -297,7 +314,10 @@ export default function ScholarshipList({ items, initialCountry }) {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onFocus)
       window.removeEventListener('storage', onStorage)
-      try { channel?.close() } catch { /* ignore close errors */ }
+      if (channel) {
+        channel.removeEventListener('message', onChannelMessage)
+        try { channel.close() } catch { /* ignore close errors */ }
+      }
     }
   }, [isDirectory])
 

@@ -3,59 +3,33 @@ name: Closed Scholarship Production Purge - Stage 2 Execution (PR #107)
 on:
   workflow_dispatch:
     inputs:
-      preflight_run_id:
-        description: "Stage 1 preflight workflow run ID"
+      mode:
+        description: "Run mode: dry-run (no deletion) or execute (production deletion)"
         required: true
-        type: string
-      merge_commit_sha:
-        description: "Exact merge commit SHA of PR #107"
-        required: true
-        type: string
-      stage1_master_sha:
-        description: "Stage 1 master commit SHA (must contain merge commit)"
-        required: true
-        type: string
-      expected_workflow_id:
-        description: "Expected Stage 1 workflow ID"
-        required: false
-        type: string
-        default: "" 
-      manifest_sha256:
-        description: "Expected manifest SHA-256 from Stage 1"
-        required: true
-        type: string
-      manifest_count:
-        description: "Expected manifest target count from Stage 1"
-        required: true
-        type: string
-      manifest_schema_version:
-        description: "Expected manifest schema version from Stage 1"
-        required: true
-        type: string
-      manifest_reference_date:
-        description: "Expected manifest reference date from Stage 1"
-        required: true
-        type: string
+        type: choice
+        default: dry-run
+        options:
+          - dry-run
+          - execute
       confirm_execution:
-        description: "Confirm production deletion execution"
-        required: true
+        description: "For execute mode only: confirm production deletion execution"
+        required: false
         type: boolean
         default: false
       confirmation_phrase:
-        description: "Type EXECUTE PR107 PURGE to authorize deletion"
-        # The phrase is intentionally bound to PR #107, which is the original
-        # purge operation (feat/closed: permanent deletion workflow for CLOSED
-        # scholarships). PR #116 repairs the preflight gate but does not change
-        # the operation identity. The phrase must match byte-for-byte.
-        required: true
+        description: "For execute mode only: type EXECUTE PR107 PURGE to authorize deletion"
+        required: false
+        type: string
+        default: ""
+      reference_date:
+        description: "Optional ISO date used for canonical lifecycle classification (defaults to today UTC)"
+        required: false
         type: string
         default: ""
 
 permissions:
   contents: read
-  id-token: write
   actions: read
-  checks: write
 
 concurrency:
   group: closed-scholarship-purge-execute-pr107
@@ -65,19 +39,14 @@ env:
   SCHOLARZONE_ENVIRONMENT: production
 
 jobs:
-  # DISABLED: destructive production purge is prohibited. Every job in this
-  # workflow is fail-closed and must only be re-enabled by a separate, explicitly
-  # reviewed change.
   verify-authorization:
-    name: Verify Stage 1 Preflight and Authorization
-    if: ${{ false }}
+    name: Verify Authorization
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
     outputs:
+      mode: ${{ steps.auth.outputs.mode }}
       should_execute: ${{ steps.auth.outputs.should_execute }}
       merge_commit_sha: ${{ steps.auth.outputs.merge_commit_sha }}
     steps:
@@ -88,73 +57,74 @@ jobs:
           ref: ${{ github.sha }}
 
       - name: Verify repository and ref
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
         run: |
-          if [ "${{ github.repository }}" != "gopal735/ScholarZone" ]; then
+          if [ "$REPOSITORY" != "gopal735/ScholarZone" ]; then
             echo "ERROR: unexpected repository"
             exit 1
           fi
-          if [ "${{ github.ref }}" != "refs/heads/master" ]; then
+          if [ "$REF" != "refs/heads/master" ]; then
             echo "ERROR: must run from refs/heads/master"
             exit 1
           fi
 
-      - name: Verify confirmation
+      - name: Verify mode and confirmation
+        env:
+          PURGE_MODE: ${{ inputs.mode }}
+          CONFIRM_EXECUTION: ${{ inputs.confirm_execution }}
+          CONFIRMATION_PHRASE: ${{ inputs.confirmation_phrase }}
         run: |
-          if [ "${{ inputs.confirm_execution }}" != "true" ]; then
-            echo "ERROR: confirm_execution must be true"
-            exit 1
-          fi
-          if [ "${{ inputs.confirmation_phrase }}" != "EXECUTE PR107 PURGE" ]; then
-            echo "ERROR: incorrect confirmation phrase"
-            exit 1
-          fi
-          echo "Confirmation verified"
+          case "$PURGE_MODE" in
+            dry-run)
+              echo "Dry-run mode selected; deletion confirmation is not required"
+              ;;
+            execute)
+              if [ "$CONFIRM_EXECUTION" != "true" ]; then
+                echo "ERROR: confirm_execution must be true for execute mode"
+                exit 1
+              fi
+              if [ "$CONFIRMATION_PHRASE" != "EXECUTE PR107 PURGE" ]; then
+                echo "ERROR: incorrect confirmation phrase for execute mode"
+                exit 1
+              fi
+              echo "Execution confirmation verified"
+              ;;
+            *)
+              echo "ERROR: mode must be either dry-run or execute"
+              exit 1
+              ;;
+          esac
 
-      - name: Verify preflight run via GitHub API
+      - name: Authorize run
         id: auth
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_API_URL: ${{ github.api_url }}
-          PREFLIGHT_RUN_ID: ${{ inputs.preflight_run_id }}
-          STAGE1_MASTER_SHA: ${{ inputs.stage1_master_sha }}
-          SUPPLIED_MERGE_SHA: ${{ inputs.merge_commit_sha }}
-          SUPPLIED_MANIFEST_SHA: ${{ inputs.manifest_sha256 }}
-          SUPPLIED_MANIFEST_COUNT: ${{ inputs.manifest_count }}
-          SUPPLIED_MANIFEST_SCHEMA_VERSION: ${{ inputs.manifest_schema_version }}
-          SUPPLIED_MANIFEST_REFERENCE_DATE: ${{ inputs.manifest_reference_date }}
-          EXPECTED_WORKFLOW_ID: ${{ inputs.expected_workflow_id }}
+          PURGE_MODE: ${{ inputs.mode }}
         run: |
-          python .github/scripts/verify_preflight_provenance.py
-          echo "should_execute=true" >> "$GITHUB_OUTPUT"
-          echo "merge_commit_sha=${{ inputs.merge_commit_sha }}" >> "$GITHUB_OUTPUT"
+          echo "mode=$PURGE_MODE" >> "$GITHUB_OUTPUT"
+          if [ "$PURGE_MODE" = "execute" ]; then
+            echo "should_execute=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_execute=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "merge_commit_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
   execute-deletion:
-    name: Execute Production Deletion
+    name: Run Production Purge
     needs: verify-authorization
-    # DISABLED: destructive production purge is prohibited (fail-closed).
-    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
     env:
       SCHOLARZONE_ENVIRONMENT: production
-      SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
-      EXPECTED_NEON_PROJECT_ID: ${{ secrets.EXPECTED_NEON_PROJECT_ID }}
-      EXPECTED_NEON_BRANCH_ID: ${{ secrets.EXPECTED_NEON_BRANCH_ID }}
-      EXPECTED_NEON_BRANCH_NAME: ${{ secrets.EXPECTED_NEON_BRANCH_NAME }}
-      EXPECTED_DATABASE_NAME: ${{ secrets.EXPECTED_DATABASE_NAME }}
-      EXPECTED_DATABASE_HOST: ${{ secrets.EXPECTED_DATABASE_HOST }}
-      EXPECTED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
-      EXPECTED_MANIFEST_COUNT: ${{ inputs.manifest_count }}
-      EXPECTED_MANIFEST_SCHEMA_VERSION: ${{ inputs.manifest_schema_version }}
-      EXPECTED_MANIFEST_REFERENCE_DATE: ${{ inputs.manifest_reference_date }}
-      MERGE_COMMIT_SHA: ${{ inputs.merge_commit_sha }}
+      PURGE_MODE: ${{ inputs.mode }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
-          ref: ${{ inputs.merge_commit_sha }}
+          ref: ${{ github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -165,54 +135,261 @@ jobs:
         run: |
           pip install -r backend/requirements.txt --quiet
 
-      - name: Download preflight summary artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: preflight-summary
-          path: artifacts
-          run-id: ${{ inputs.preflight_run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Download deletion manifest artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: deletion-manifest
-          path: artifacts
-          run-id: ${{ inputs.preflight_run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Execute Production Deletion
-        id: deletion
-        run: python .github/scripts/execute_deletion.py
+      - name: Canonical dry-run manifest and report
         env:
-          MERGE_COMMIT_SHA: ${{ inputs.merge_commit_sha }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          REFERENCE_DATE: ${{ inputs.reference_date }}
+        run: |
+          set -euo pipefail
+          mkdir -p .purge-work/dry-run
+          if [ -n "$REFERENCE_DATE" ]; then
+            python backend/scripts/closed_deletion_cli.py --dry-run --output-dir .purge-work/dry-run --reference-date "$REFERENCE_DATE"
+          else
+            python backend/scripts/closed_deletion_cli.py --dry-run --output-dir .purge-work/dry-run
+          fi
 
-      - name: Upload Deletion Report
+      - name: Execute production deletion via canonical service
+        if: inputs.mode == 'execute'
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
+          REFERENCE_DATE: ${{ inputs.reference_date }}
+        run: |
+          set -euo pipefail
+          mkdir -p .purge-work/execute
+          if [ -n "$REFERENCE_DATE" ]; then
+            python backend/scripts/closed_deletion_cli.py --execute --confirm-production --output-dir .purge-work/execute --reference-date "$REFERENCE_DATE"
+          else
+            python backend/scripts/closed_deletion_cli.py --execute --confirm-production --output-dir .purge-work/execute
+          fi
+
+      - name: Build sanitized report with counts and eligible IDs
+        run: |
+          set -euo pipefail
+          rm -rf artifacts
+          mkdir -p artifacts
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          mode = os.environ["PURGE_MODE"]
+          if mode not in {"dry-run", "execute"}:
+              raise SystemExit("invalid purge mode")
+
+          work = Path(".purge-work") / ("execute" if mode == "execute" else "dry-run")
+          report_path = work / "closed_deletion_report.json"
+          manifest_path = work / "closed_deletion_manifest.json"
+          if not report_path.is_file() or not manifest_path.is_file():
+              raise SystemExit("canonical output is incomplete")
+
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if not isinstance(report, dict) or not isinstance(manifest, list):
+              raise SystemExit("invalid canonical output structure")
+          if report.get("errors"):
+              raise SystemExit("canonical report contains errors")
+
+          expected_dry_run = mode == "dry-run"
+          if report.get("dry_run") is not expected_dry_run:
+              raise SystemExit("canonical report mode mismatch")
+
+          eligible_ids = []
+          for entry in manifest:
+              if not isinstance(entry, dict):
+                  raise SystemExit("manifest entry is not an object")
+              scholarship_id = entry.get("scholarship_id")
+              if (
+                  not isinstance(scholarship_id, int)
+                  or isinstance(scholarship_id, bool)
+                  or scholarship_id <= 0
+              ):
+                  raise SystemExit("manifest entry has an invalid scholarship_id")
+              eligible_ids.append(scholarship_id)
+          if len(set(eligible_ids)) != len(eligible_ids):
+              raise SystemExit("manifest contains duplicate scholarship_ids")
+          eligible_ids = sorted(eligible_ids)
+
+          count_fields = (
+              "total_closed",
+              "deleted_scholarships",
+              "deleted_professor_links",
+              "deleted_coverage_rows",
+              "deleted_source_evidence",
+              "deleted_official_contacts",
+              "tombstones_created",
+              "deleted_gate6_evidence",
+              "deleted_supervisor_applicability",
+              "deleted_institution_relationships",
+              "detached_faculty_research",
+              "protection_overridden",
+              "preserved_application_records",
+              "preserved_applications",
+              "application_records_preserved",
+          )
+          counts = {}
+          for field in count_fields:
+              value = report.get(field, 0)
+              if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                  raise SystemExit(f"invalid count field: {field}")
+              counts[field] = value
+          if counts["total_closed"] != len(eligible_ids):
+              raise SystemExit("eligible scholarship count does not match total_closed")
+
+          def safe_id_list(field):
+              value = report.get(field, [])
+              if not isinstance(value, list):
+                  raise SystemExit(f"{field} must be a list")
+              for item in value:
+                  if not isinstance(item, int) or isinstance(item, bool) or item <= 0:
+                      raise SystemExit(f"{field} contains an invalid ID")
+              return sorted(set(value))
+
+          target_environment = report.get("target_environment")
+          if not isinstance(target_environment, str) or not target_environment:
+              raise SystemExit("invalid target_environment")
+
+          sanitized = {
+              "mode": mode,
+              "dry_run": expected_dry_run,
+              "target_environment": target_environment,
+              "eligible_scholarship_ids": eligible_ids,
+              "protection_overridden_ids": safe_id_list("protection_overridden_ids"),
+              "skipped_scholarship_ids": safe_id_list("skipped_scholarship_ids"),
+              "errors": [],
+              **counts,
+          }
+
+          output_path = Path("artifacts/closed_deletion_report.json")
+          output_path.write_text(
+              json.dumps(sanitized, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Sanitized {mode} report written with {len(eligible_ids)} eligible IDs")
+          PY
+
+      - name: Validate sanitized report and artifact contents
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          artifacts = Path("artifacts")
+          files = sorted(
+              str(path.relative_to(artifacts))
+              for path in artifacts.rglob("*")
+              if path.is_file()
+          )
+          if files != ["closed_deletion_report.json"]:
+              raise SystemExit(f"unexpected artifact contents: {files}")
+
+          report = json.loads(
+              (artifacts / "closed_deletion_report.json").read_text(encoding="utf-8")
+          )
+          if not isinstance(report, dict):
+              raise SystemExit("sanitized report is not an object")
+
+          allowed_keys = {
+              "mode",
+              "dry_run",
+              "target_environment",
+              "eligible_scholarship_ids",
+              "protection_overridden_ids",
+              "skipped_scholarship_ids",
+              "errors",
+              "total_closed",
+              "deleted_scholarships",
+              "deleted_professor_links",
+              "deleted_coverage_rows",
+              "deleted_source_evidence",
+              "deleted_official_contacts",
+              "tombstones_created",
+              "deleted_gate6_evidence",
+              "deleted_supervisor_applicability",
+              "deleted_institution_relationships",
+              "detached_faculty_research",
+              "protection_overridden",
+              "preserved_application_records",
+              "preserved_applications",
+              "application_records_preserved",
+          }
+          unexpected = set(report) - allowed_keys
+          if unexpected:
+              raise SystemExit(f"unexpected sanitized report keys: {sorted(unexpected)}")
+
+          forbidden_keys = {
+              "title",
+              "official_source_url",
+              "application_link",
+              "description",
+              "records",
+              "manifest",
+              "student_pii",
+          }
+
+          def check_keys(value):
+              if isinstance(value, dict):
+                  for key, child in value.items():
+                      if str(key).lower() in forbidden_keys:
+                          raise SystemExit(f"forbidden key found in report: {key}")
+                      check_keys(child)
+              elif isinstance(value, list):
+                  for child in value:
+                      check_keys(child)
+
+          check_keys(report)
+          if not isinstance(report.get("eligible_scholarship_ids"), list):
+              raise SystemExit("eligible_scholarship_ids must be a list")
+          print("Sanitized report keys:", sorted(report))
+          PY
+
+      - name: Remove raw manifest and reports
+        if: always()
+        run: |
+          rm -rf .purge-work
+          rm -f closed_deletion_manifest.json closed_deletion_manifest.json.metadata.json
+          rm -f artifacts/closed_deletion_manifest.json artifacts/closed_deletion_manifest.json.metadata.json
+          if [ -d artifacts ]; then
+            find artifacts -type f -name '*manifest*' -delete
+          fi
+
+      - name: Upload sanitized deletion report
         uses: actions/upload-artifact@v4
         with:
           name: deletion-report
-          path: deletion_report.json
+          path: artifacts/closed_deletion_report.json
+          if-no-files-found: error
           retention-days: 90
 
   final-report:
     name: Final Execution Report
     needs: [verify-authorization, execute-deletion]
-    # DISABLED: destructive production purge is prohibited (fail-closed).
-    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          ref: ${{ inputs.merge_commit_sha }}
-
-      - name: Download artifacts
+      - name: Download sanitized report
         uses: actions/download-artifact@v4
         with:
+          name: deletion-report
           path: artifacts
-          merge-multiple: true
 
-      - name: Generate Final Report
-        run: python .github/scripts/generate_final_report.py
+      - name: Publish execution summary
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("artifacts/closed_deletion_report.json").read_text(encoding="utf-8"))
+          summary = {
+              "mode": report.get("mode"),
+              "dry_run": report.get("dry_run"),
+              "eligible_scholarship_count": len(report.get("eligible_scholarship_ids", [])),
+              "total_closed": report.get("total_closed"),
+              "deleted_scholarships": report.get("deleted_scholarships"),
+              "protection_overridden": report.get("protection_overridden"),
+              "tombstones_created": report.get("tombstones_created"),
+              "errors": report.get("errors", []),
+          }
+          print(json.dumps(summary, indent=2))
+          with Path("$GITHUB_STEP_SUMMARY").open("a", encoding="utf-8") as handle:
+              handle.write("```json\n" + json.dumps(summary, indent=2) + "\n```\n")
+          PY

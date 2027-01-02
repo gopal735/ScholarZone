@@ -10,15 +10,16 @@
  * disappears on focus and takes the only description of the field with it. The
  * character count is announced politely rather than interrupting, and the
  * limit is stated up front instead of being discovered by being refused.
+ *
+ * The draft lives here rather than in the page so keystrokes do not re-render
+ * the answer, suggestions and footer on every character.
  */
 
-import { useId } from 'react'
+import { useId, useState } from 'react'
 
 import { COMPOSER_LABEL, COMPOSER_PLACEHOLDER } from '../../services/mentorPresentation'
 
 export default function MentorComposer({
-  value,
-  onChange,
   onSubmit,
   busy,
   maxLength,
@@ -26,15 +27,22 @@ export default function MentorComposer({
 }) {
   const fieldId = useId()
   const hintId = `${fieldId}-hint`
+  const [value, setValue] = useState('')
   const remaining = Math.max(0, maxLength - value.length)
   const atLimit = remaining === 0
+
+  const submit = async () => {
+    const message = value.trim()
+    if (!message || disabled || busy) return
+    await onSubmit(message)
+  }
 
   return (
     <form
       className="mentor-composer"
       onSubmit={(event) => {
         event.preventDefault()
-        onSubmit()
+        void submit()
       }}
     >
       <label className="mentor-composer__label" htmlFor={fieldId}>
@@ -50,7 +58,7 @@ export default function MentorComposer({
         placeholder={COMPOSER_PLACEHOLDER}
         aria-describedby={hintId}
         data-testid="mentor-composer-input"
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => setValue(event.target.value)}
       />
       <p className="mentor-composer__hint" id={hintId}>
         Answers come only from ScholarZone&rsquo;s own records, and anything it

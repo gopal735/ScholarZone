@@ -1,4 +1,4 @@
-import { Children, useEffect, useRef, useState } from 'react'
+import { Children, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ScholarshipActions from '../components/ScholarshipActions'
 import SupervisorPanel from '../components/SupervisorPanel'
@@ -194,6 +194,7 @@ export default function ScholarshipDetailsPage() {
   const requestIdRef = useRef(0)
   const backgroundRefreshInFlightRef = useRef(false)
   const lastBackgroundRefreshRef = useRef(0)
+  const detailSignatureRef = useRef('')
   const BACKGROUND_REFRESH_THROTTLE_MS = 5000
   const [allScholarships, setAllScholarships] = useState([])
   const scholarshipId = Number(id)
@@ -203,10 +204,11 @@ export default function ScholarshipDetailsPage() {
     latestScholarshipIdRef.current = scholarshipId
   }, [scholarshipId])
 
-  // D-015: load directory once for related cards only; do not tie detail fetch to it.
+  // Load a small directory page once for related cards only; never poll it with
+  // the detail refresh and never tie the detail fetch to its array identity.
   useEffect(() => {
     let cancelled = false
-    fetchScholarships({ page: 1, limit: 100 })
+    fetchScholarships({ page: 1, limit: 24 })
       .then((directory) => {
         if (cancelled) return
         setAllScholarships(Array.isArray(directory?.items) ? directory.items : [])
@@ -231,6 +233,7 @@ export default function ScholarshipDetailsPage() {
       fetchScholarshipById(scholarshipId, { signal: controller.signal })
         .then((response) => {
           if (controller.signal.aborted || requestId !== requestIdRef.current) return
+          detailSignatureRef.current = JSON.stringify(response)
           setScholarship(response)
           setLoadState('success')
         })
@@ -266,19 +269,20 @@ export default function ScholarshipDetailsPage() {
       const targetId = latestScholarshipIdRef.current
 
       try {
-        const [detailResult, directoryResult] = await Promise.allSettled([
-          fetchScholarshipById(targetId),
-          fetchScholarships({ page: 1, limit: 100 }),
-        ])
+        const [detailResult] = await Promise.allSettled([fetchScholarshipById(targetId)])
         if (targetId !== latestScholarshipIdRef.current) return
 
         if (detailResult.status === 'fulfilled') {
-          setScholarship(detailResult.value)
-          setLoadState('success')
-        }
-        if (directoryResult.status === 'fulfilled') {
-          const items = Array.isArray(directoryResult.value?.items) ? directoryResult.value.items : []
-          setAllScholarships(items)
+          const next = detailResult.value
+          const signature = JSON.stringify(next)
+          // Only replace the rendered record when it actually changed. Replacing
+          // the object unconditionally re-rendered the whole detail tree (and
+          // reset the related-card array identity) on every 45s poll or focus.
+          if (signature !== detailSignatureRef.current) {
+            detailSignatureRef.current = signature
+            setScholarship(next)
+            setLoadState('success')
+          }
         }
       } finally {
         backgroundRefreshInFlightRef.current = false
@@ -464,11 +468,11 @@ export default function ScholarshipDetailsPage() {
 
   const providerName = readText(scholarship?.official_source)
 
-  const related = allScholarships
+  const related = useMemo(() => allScholarships
     .filter((item) => item.id !== scholarshipId && (
       item.country === scholarship?.country || item.degree === scholarship?.degree
     ))
-    .slice(0, 3)
+    .slice(0, 3), [allScholarships, scholarshipId, scholarship?.country, scholarship?.degree])
 
   if (!hasValidScholarshipId) {
     return (

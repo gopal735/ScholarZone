@@ -11,6 +11,8 @@
         "preview": "vite preview",
         "test": "vitest run",
         "test:watch": "vitest",
+        "perf:lab": "node scripts/perf-lab.mjs",
+        "perf:lab:budget": "node scripts/perf-lab.mjs --budget",
         "test:e2e": "playwright test",
         "test:e2e:headed": "playwright test --headed",
         "e2e": "playwright test"

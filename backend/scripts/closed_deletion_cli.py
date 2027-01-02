@@ -52,7 +52,18 @@ def main():
     group.add_argument("--execute", action="store_true", help="Execute actual deletion")
     parser.add_argument("--confirm-production", action="store_true", help="Confirm production target")
     parser.add_argument("--output-dir", default=".", help="Output directory for manifest/report")
+    parser.add_argument("--reference-date", default=None, help="Optional ISO reference date for classification")
     args = parser.parse_args()
+
+    reference_date = None
+    if args.reference_date:
+        from datetime import date as _date
+
+        try:
+            reference_date = _date.fromisoformat(args.reference_date)
+        except ValueError:
+            print("ERROR: --reference-date must be an ISO date (YYYY-MM-DD)")
+            sys.exit(2)
 
     dry_run = not args.execute
 
@@ -69,15 +80,18 @@ def main():
     print()
 
     with Session(engine) as db:
-        manifest = build_deletion_manifest(db)
+        manifest = build_deletion_manifest(db, reference_date=reference_date)
         print(f"Found {len(manifest)} CLOSED scholarships for deletion")
         print()
 
+        os.makedirs(args.output_dir, exist_ok=True)
         manifest_path = os.path.join(args.output_dir, "closed_deletion_manifest.json")
         save_manifest(manifest, manifest_path)
         print(f"Manifest saved to: {manifest_path}")
 
-        report = execute_deletion(db, manifest, dry_run=dry_run)
+        report = execute_deletion(
+            db, manifest, dry_run=dry_run, reference_date=reference_date
+        )
 
         if report.errors or report.skipped_scholarship_ids:
             db.rollback()
@@ -117,6 +131,12 @@ def main():
         print(f"Deleted source evidence: {report.deleted_source_evidence}")
         print(f"Deleted Gate 6 evidence rows: {report.deleted_gate6_evidence}")
         print(f"Deleted official contacts: {report.deleted_official_contacts}")
+        print(f"Deleted institution relationships: {report.deleted_institution_relationships}")
+        print(f"Detached faculty research rows: {report.detached_faculty_research}")
+        print(f"Deleted supervisor applicability rows: {report.deleted_supervisor_applicability}")
+        print(f"Protection override applied: {report.protection_overridden}")
+        if report.protection_overridden_ids:
+            print(f"Protection-overridden IDs: {report.protection_overridden_ids}")
         print(f"Tombstones created: {report.tombstones_created}")
         print(f"Preserved application records: {report.preserved_application_records}")
 

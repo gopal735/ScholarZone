@@ -382,7 +382,7 @@ def _code_without_comments_or_strings(source: str) -> str:
             if token.type in (tokenize.COMMENT, tokenize.STRING):
                 continue
             kept.append(token.string)
-    except tokenize.TokenError:
+    except (tokenize.TokenError, IndentationError):
         return source
     return " ".join(kept)
 

@@ -90,8 +90,56 @@ export function fetchSupervisors(scholarshipId, { interests = [], limit, signal 
   })
 }
 
+const SUMMARY_CACHE_TTL_MS = 5 * 60 * 1000
+const summaryCache = new Map()
+const summaryInFlight = new Map()
+
+function waitForPromise(promise, signal) {
+  if (!signal) return promise
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'))
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+/* A catalogue page can mount the same card many times (and remount it on tab
+   focus). Cache briefly and share in-flight requests so one page of cards does
+   not fan out into one summary request per card. A caller's abort signal only
+   detaches that caller; the shared request still settles for the cache. */
 export function fetchSupervisorSummary(scholarshipId, { signal } = {}) {
-  return request(`/scholarships/${scholarshipId}/supervisor-summary`, { signal })
+  const key = String(scholarshipId)
+  const cached = summaryCache.get(key)
+  if (cached && Date.now() - cached.at < SUMMARY_CACHE_TTL_MS) {
+    return waitForPromise(Promise.resolve(cached.value), signal)
+  }
+
+  let inFlight = summaryInFlight.get(key)
+  if (!inFlight) {
+    inFlight = request(`/scholarships/${scholarshipId}/supervisor-summary`)
+      .then((value) => {
+        summaryCache.set(key, { at: Date.now(), value })
+        return value
+      })
+      .finally(() => {
+        if (summaryInFlight.get(key) === inFlight) summaryInFlight.delete(key)
+      })
+    summaryInFlight.set(key, inFlight)
+  }
+  return waitForPromise(inFlight, signal)
 }
 
 export function fetchContactTemplates({ signal } = {}) {

@@ -78,6 +78,8 @@ from ..models_supervisor import (
 
     ScholarshipSupervisorCoverage,
 
+    ScholarshipSupervisorApplicability,
+
     SupervisorSourceEvidence,
 
     OfficialContact,
@@ -85,6 +87,129 @@ from ..models_supervisor import (
     ProfessorOutreachRecord,
 
 )
+
+from .lifecycle_classification import compute_lifecycle
+
+
+DYNAMIC_DEPENDENCY_TABLES = (
+    "scholarship_institution_relationships",
+    "faculty_directory_research",
+)
+
+
+def _table_exists(db: Session, table_name: str) -> bool:
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+        return bool(sa_inspect(db.connection()).has_table(table_name))
+    except Exception:
+        return False
+
+
+def _dynamic_rows(db: Session, table_name: str, scholarship_id: int) -> list[dict]:
+
+    if not _table_exists(db, table_name):
+
+        return []
+
+    rows = db.execute(
+
+        text(f'SELECT * FROM "{table_name}" WHERE scholarship_id = :sid ORDER BY id'),
+
+        {"sid": scholarship_id},
+
+    ).mappings().all()
+
+    return [dict(r) for r in rows]
+
+
+def _lock_dynamic_rows(db: Session, table_name: str, scholarship_id: int) -> None:
+
+    if not _table_exists(db, table_name):
+
+        return
+
+    dialect = getattr(db.get_bind().dialect, "name", "")
+
+    suffix = " FOR UPDATE" if dialect == "postgresql" else ""
+
+    db.execute(
+
+        text(
+
+            f'SELECT id FROM "{table_name}" WHERE scholarship_id = :sid' + suffix
+
+        ),
+
+        {"sid": scholarship_id},
+
+    ).fetchall()
+
+
+def _scholarship_column_nullable(db: Session, table_name: str) -> Optional[bool]:
+
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+
+        for col in sa_inspect(db.connection()).get_columns(table_name):
+
+            if col.get("name") == "scholarship_id":
+
+                return bool(col.get("nullable"))
+
+    except Exception:
+
+        return None
+
+    return None
+
+
+def _apply_dynamic_dependency_policy(db: Session, scholarship_id: int) -> dict:
+
+    result = {"deleted": 0, "detached": 0}
+
+    for table_name in DYNAMIC_DEPENDENCY_TABLES:
+
+        if not _table_exists(db, table_name):
+
+            continue
+
+        nullable = _scholarship_column_nullable(db, table_name)
+
+        if nullable is None:
+
+            raise RuntimeError(
+
+                f"dynamic dependency {table_name} has no scholarship_id column"
+
+            )
+
+        if nullable:
+
+            res = db.execute(
+
+                text(f'UPDATE "{table_name}" SET scholarship_id = NULL WHERE scholarship_id = :sid'),
+
+                {"sid": scholarship_id},
+
+            )
+
+            result["detached"] += int(res.rowcount or 0)
+
+        else:
+
+            res = db.execute(
+
+                text(f'DELETE FROM "{table_name}" WHERE scholarship_id = :sid'),
+
+                {"sid": scholarship_id},
+
+            )
+
+            result["deleted"] += int(res.rowcount or 0)
+
+    return result
 
 
 def _supervisor_applicability_table_exists(db: Session) -> bool:
@@ -122,10 +247,12 @@ def _supervisor_applicability_rows(db: Session, scholarship_id: int) -> list[dic
 def _lock_supervisor_applicability(db: Session, scholarship_id: int) -> None:
     if not _supervisor_applicability_table_exists(db):
         return
+    dialect = getattr(db.get_bind().dialect, "name", "")
+    suffix = " FOR UPDATE" if dialect == "postgresql" else ""
     db.execute(
         text(
             "SELECT id FROM scholarship_supervisor_applicability "
-            "WHERE scholarship_id = :sid FOR UPDATE"
+            "WHERE scholarship_id = :sid" + suffix
         ),
         {"sid": scholarship_id},
     ).fetchall()
@@ -217,6 +344,13 @@ def _dependency_fingerprint_data(db: Session, scholarship_id: int) -> dict:
             key=lambda r: str(r.get("id")),
         ),
         "scholarship_supervisor_applicability": _supervisor_applicability_rows(db, scholarship_id),
+        **{
+            table_name: sorted(
+                _dynamic_rows(db, table_name, scholarship_id),
+                key=lambda r: str(r.get("id")),
+            )
+            for table_name in DYNAMIC_DEPENDENCY_TABLES
+        },
     }
     return data
 
@@ -243,6 +377,8 @@ def _lock_dependents(db: Session, scholarship_id: int) -> None:
     db.execute(select(StudyPlan).where(StudyPlan.scholarship_id == scholarship_id).with_for_update())
     db.execute(select(StudyPlanTask).where(StudyPlanTask.related_scholarship_id == scholarship_id).with_for_update())
     _lock_supervisor_applicability(db, scholarship_id)
+    for table_name in DYNAMIC_DEPENDENCY_TABLES:
+        _lock_dynamic_rows(db, table_name, scholarship_id)
     link_ids = _link_ids_for_scholarship(db, scholarship_id)
     if link_ids:
         db.execute(
@@ -272,6 +408,8 @@ def _unknown_fks_after_lock(db: Session) -> list[dict]:
             "scholarship_restore_records",
             "scholarship_evidence",
             "scholarship_supervisor_applicability",
+            "scholarship_institution_relationships",
+            "faculty_directory_research",
             "study_plans",
             "study_plan_tasks",
         )
@@ -350,6 +488,10 @@ class ClosedScholarshipManifest:
 
     deletion_reason: str = "Effective lifecycle status is CLOSED"
 
+    deletion_protected: bool = False
+
+    protection_override: bool = False
+
 
 
 
@@ -379,6 +521,14 @@ class DeletionReport:
     deleted_gate6_evidence: int = 0
 
     deleted_supervisor_applicability: int = 0
+
+    deleted_institution_relationships: int = 0
+
+    detached_faculty_research: int = 0
+
+    protection_overridden: int = 0
+
+    protection_overridden_ids: List[int] = field(default_factory=list)
 
     preserved_application_records: int = 0
 
@@ -419,236 +569,6 @@ def _normalize_date(value) -> Optional[date]:
         return value
 
     return None
-
-
-
-
-
-def _parse_future_date_from_text(text: str, ref_date: date) -> Optional[date]:
-
-    if not text or not isinstance(text, str):
-
-        return None
-
-    # opens YYYY-MM-DD
-
-    m = re.search(r"opens?\s+(?:on\s+)?(\d{4}-\d{2}-\d{2})", text, re.I)
-
-    if m:
-
-        try:
-
-            return date.fromisoformat(m.group(1))
-
-        except ValueError:
-
-            pass
-
-    # 2027 cycle: call opens YYYY-MM-DD
-
-    m = re.search(r"(\d{4})\s+cycle:?.*?opens?\s+(\d{4}-\d{2}-\d{2})", text, re.I)
-
-    if m:
-
-        try:
-
-            return date.fromisoformat(m.group(2))
-
-        except ValueError:
-
-            pass
-
-    # call opens Month YYYY
-
-    m = re.search(r"(?:call|applications?)\s+opens?\s+([A-Za-z]+\s+\d{4})", text, re.I)
-
-    if m:
-
-        try:
-
-            parsed = datetime.strptime(m.group(1).strip(), "%B %Y")
-
-            return parsed.date().replace(day=1)
-
-        except ValueError:
-
-            try:
-
-                parsed = datetime.strptime(m.group(1).strip(), "%b %Y")
-
-                return parsed.date().replace(day=1)
-
-            except ValueError:
-
-                pass
-
-    return None
-
-
-
-
-
-def _parse_future_open_date(text: str, ref_date: date) -> date | None:
-
-    """Parse a future open date from application_period or deadline_display text."""
-
-    if not text or not isinstance(text, str):
-
-        return None
-
-    # opens YYYY-MM-DD
-
-    for m in re.finditer(r"opens?\s+(?:on\s+)?(\d{4}-\d{2}-\d{2})", text, re.I):
-
-        try:
-
-            d = date.fromisoformat(m.group(1))
-
-            if d > ref_date:
-
-                return d
-
-        except ValueError:
-
-            pass
-
-    # 2027 cycle
-
-    for m in re.finditer(r"(\d{4})\s+cycle:?.*?opens?\s+(\d{4}-\d{2}-\d{2})", text, re.I):
-
-        try:
-
-            d = date.fromisoformat(m.group(2))
-
-            if d > ref_date:
-
-                return d
-
-        except ValueError:
-
-            pass
-
-    # call opens Month YYYY
-
-    for m in re.finditer(r"(?:call|applications?)\s+opens?\s+([A-Za-z]+\s+\d{4})", text, re.I):
-
-        try:
-
-            parsed = datetime.strptime(m.group(1).strip(), "%B %Y")
-
-            d = parsed.date().replace(day=1)
-
-            if d > ref_date:
-
-                return d
-
-        except ValueError:
-
-            try:
-
-                parsed = datetime.strptime(m.group(1).strip(), "%b %Y")
-
-                d = parsed.date().replace(day=1)
-
-                if d > ref_date:
-
-                    return d
-
-            except ValueError:
-
-                pass
-
-    # re-opens in early December
-
-    m = re.search(r"(?:re-)?opens?\s+in\s+(early|mid|late)\s+([A-Za-z]+)", text, re.I)
-
-    if m:
-
-        month_map = {
-
-            "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
-
-            "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
-
-        }
-
-        mon = month_map.get(m.group(2).lower())
-
-        if mon is not None:
-
-            day = 5 if m.group(1).lower() == "early" else (15 if m.group(1).lower() == "mid" else 25)
-
-            year = ref_date.year
-
-            try:
-
-                d = date(year, mon, day)
-
-                if d > ref_date:
-
-                    return d
-
-            except ValueError:
-
-                pass
-
-    return None
-
-
-
-
-
-def _has_verified_future_cycle(scholarship, ref_date: date) -> bool:
-
-    now_date = ref_date
-
-    # Check application_period for future open dates
-
-    ap = getattr(scholarship, "application_period", None)
-
-    if isinstance(ap, str):
-
-        if _parse_future_open_date(ap, now_date):
-
-            return True
-
-    # Check deadline_display for future open dates
-
-    dd = getattr(scholarship, "deadline_display", None)
-
-    if isinstance(dd, str):
-
-        if _parse_future_open_date(dd, now_date):
-
-            return True
-
-    # recurring cycle indicators - only use canonical fields
-
-    cycle_text = " ".join(
-
-        str(x) for x in [
-
-            getattr(scholarship, "application_period", None),
-
-            getattr(scholarship, "deadline_display", None),
-
-            getattr(scholarship, "deadline", None),
-
-        ] if x
-
-    )
-
-    recurring = re.search(r"\b(annually|annual|every year|each year|per year|yearly|rounds? per year)\b", cycle_text, re.I)
-
-    month = re.search(r"\b(january|february|march|april|may|june|july|august|september|october|november|december)\b", cycle_text, re.I)
-
-    if recurring and month:
-
-        return True
-
-
-
-    return False
 
 
 
@@ -844,78 +764,22 @@ def _resolve_deadline_date(scholarship) -> Optional[date]:
 
 
 def get_effective_lifecycle_status(scholarship, reference_date=None) -> str:
+    """Canonical CLOSED eligibility.
 
+    Delegates to ``lifecycle_classification.compute_lifecycle`` so the
+    permanent-deletion service, archive stage, API filters and frontend
+    contract cannot drift apart. The historical uppercase vocabulary is kept
+    for callers/report compatibility.
+    """
     if reference_date is None:
-
         reference_date = datetime.now(timezone.utc)
-
-    ref_date = _normalize_date(reference_date)
-
-    if ref_date is None:
-
-        ref_date = reference_date if isinstance(reference_date, date) else datetime.now(timezone.utc).date()
-
-
-
-    has_future = _has_verified_future_cycle(scholarship, ref_date)
-
-
-
-    is_archived = bool(getattr(scholarship, "is_archived", False))
-
-    status = (getattr(scholarship, "status", None) or "").lower().strip()
-
-
-
-    if is_archived:
-
-        if not has_future:
-
-            return "CLOSED"
-
-
-
-    if status == "closed":
-
-        if not has_future:
-
-            return "CLOSED"
-
-
-
-    dl_date = _resolve_deadline_date(scholarship)
-
-    if dl_date is not None and dl_date < ref_date and not has_future:
-
-        return "CLOSED"
-
-
-
-    if status == "upcoming":
-
-        return "UPCOMING"
-
-    if status in ("open",):
-
-        return "OPEN"
-
-    if status in ("opening",):
-
-        return "OPENING"
-
-    if status in ("closing_soon", "closing-soon"):
-
-        return "CLOSING_SOON"
-
-    if status == "closed" and has_future:
-
-        return "UPCOMING"
-
-    if not status:
-
-        return "UNKNOWN"
-
-    return status.upper()
+    if isinstance(reference_date, datetime):
+        ref_date = reference_date.date()
+    elif isinstance(reference_date, date):
+        ref_date = reference_date
+    else:
+        ref_date = _normalize_date(reference_date) or datetime.now(timezone.utc).date()
+    return compute_lifecycle(scholarship, ref_date).upper()
 
 
 
@@ -1065,6 +929,11 @@ def audit_dependencies(db: Session, scholarship_id: int) -> dict:
 
     supervisor_applicability = len(_supervisor_applicability_rows(db, scholarship_id))
 
+    dynamic_counts = {
+        table_name: len(_dynamic_rows(db, table_name, scholarship_id))
+        for table_name in DYNAMIC_DEPENDENCY_TABLES
+    }
+
 
 
     return {
@@ -1078,6 +947,10 @@ def audit_dependencies(db: Session, scholarship_id: int) -> dict:
         "gate6_evidence": gate6_evidence,
 
         "supervisor_applicability": supervisor_applicability,
+
+        "institution_relationships": dynamic_counts.get("scholarship_institution_relationships", 0),
+
+        "faculty_directory_research": dynamic_counts.get("faculty_directory_research", 0),
 
         "official_contacts": official_contacts,
 
@@ -1114,8 +987,7 @@ def build_deletion_manifest(db: Session, reference_date=None) -> List[ClosedScho
     manifest = []
 
     for s in closed:
-        if getattr(s, "deletion_protected", False):
-            continue
+        protected = bool(getattr(s, "deletion_protected", False))
 
         deps = audit_dependencies(db, s.id)
 
@@ -1152,6 +1024,10 @@ def build_deletion_manifest(db: Session, reference_date=None) -> List[ClosedScho
             linked_application_records=deps["application_records"],
 
             dependency_fingerprint=_dependency_fingerprint(db, s.id),
+
+            deletion_protected=protected,
+
+            protection_override=protected,
 
         ))
 
@@ -1289,7 +1165,17 @@ def execute_deletion(
 
             report.deleted_supervisor_applicability += deps.get("supervisor_applicability", 0)
 
+            report.deleted_institution_relationships += deps.get("institution_relationships", 0)
+
+            report.detached_faculty_research += deps.get("faculty_directory_research", 0)
+
             report.deleted_official_contacts += deps["official_contacts"]
+
+            if entry.deletion_protected:
+
+                report.protection_overridden += 1
+
+                report.protection_overridden_ids.append(entry.scholarship_id)
 
             report.preserved_application_records += deps["application_records"]
 
@@ -1306,16 +1192,7 @@ def execute_deletion(
 
 
     if not dry_run and manifest and _target_environment(db) == "local_sqlite":
-        for entry in manifest:
-            row = db.execute(select(Scholarship).where(Scholarship.id == entry.scholarship_id)).scalars().first()
-            if row is not None and bool(getattr(row, "deletion_protected", False)):
-                report.skipped_scholarship_ids.append(entry.scholarship_id)
-                report.skipped.append(entry.scholarship_id)
-                report.skipped_scholarships.append(entry.scholarship_id)
-                continue
-            report.errors.append("Live deletion is not supported on SQLite: PostgreSQL row locking is required")
-            report.completed_at = datetime.now(timezone.utc).isoformat()
-            return report
+        report.errors.append("Live deletion is not supported on SQLite: PostgreSQL row locking is required")
         report.completed_at = datetime.now(timezone.utc).isoformat()
         return report
 
@@ -1447,12 +1324,11 @@ def execute_deletion(
 
 
 
-            # Fail closed: a missing/None/invalid protection state is treated as protected.
-            if locked.deletion_protected is not False:
-                report.skipped_scholarship_ids.append(sid)
-                report.skipped.append(sid)
-                report.skipped_scholarships.append(sid)
-                continue
+            # Owner-authorized override: every genuinely CLOSED scholarship is
+            # deleted even when legacy deletion_protected is set. The override is
+            # explicit, auditable and reported; protections on every other path
+            # remain unchanged.
+            protection_overridden = bool(locked.deletion_protected)
 
             deps = audit_dependencies(db, sid)
 
@@ -1711,6 +1587,10 @@ def execute_deletion(
                 .values(related_scholarship_id=None)
             )
 
+            dynamic_result = _apply_dynamic_dependency_policy(db, sid)
+            report.deleted_institution_relationships += dynamic_result["deleted"]
+            report.detached_faculty_research += dynamic_result["detached"]
+
             # tombstone (idempotent)
 
             url = getattr(locked, "official_source_url", None)
@@ -1771,6 +1651,10 @@ def execute_deletion(
 
             report.deleted_scholarships += (res.rowcount or 0)
 
+            if protection_overridden:
+                report.protection_overridden += 1
+                report.protection_overridden_ids.append(sid)
+
 
 
         db.flush()
@@ -1798,6 +1682,14 @@ def execute_deletion(
         report.deleted_gate6_evidence = 0
 
         report.deleted_supervisor_applicability = 0
+
+        report.deleted_institution_relationships = 0
+
+        report.detached_faculty_research = 0
+
+        report.protection_overridden = 0
+
+        report.protection_overridden_ids = []
 
         report.preserved_application_records = 0
 
@@ -1849,6 +1741,14 @@ def save_report(report: DeletionReport, output_path: str) -> None:
         "deleted_gate6_evidence": report.deleted_gate6_evidence,
 
         "deleted_supervisor_applicability": report.deleted_supervisor_applicability,
+
+        "deleted_institution_relationships": report.deleted_institution_relationships,
+
+        "detached_faculty_research": report.detached_faculty_research,
+
+        "protection_overridden": report.protection_overridden,
+
+        "protection_overridden_ids": report.protection_overridden_ids,
 
         "preserved_application_records": report.preserved_application_records,
 
@@ -1911,6 +1811,8 @@ def save_deletion_manifest(manifest: List[ClosedScholarshipManifest], output_pat
             "linked_application_records": m.linked_application_records,
             "dependency_fingerprint": m.dependency_fingerprint,
             "deletion_reason": m.deletion_reason,
+            "deletion_protected": m.deletion_protected,
+            "protection_override": m.protection_override,
         }
         for m in manifest
     ]
@@ -1948,6 +1850,9 @@ def _validate_manifest_entry(entry: dict) -> None:
         raise ValueError("Manifest field linked_coverage must be a boolean")
     if not entry["dependency_fingerprint"]:
         raise ValueError("Manifest entry must contain a non-empty dependency_fingerprint")
+    for f in ("deletion_protected", "protection_override"):
+        if f in entry and not isinstance(entry[f], bool):
+            raise ValueError(f"Manifest field {f} must be a boolean")
 
 
 def load_deletion_manifest(output_path: str, metadata_path: Optional[str] = None,

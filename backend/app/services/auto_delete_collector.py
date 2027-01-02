@@ -87,12 +87,6 @@ def _rows_for(session, model, column_name: str, ids: list[int]) -> list[Any]:
     return list(session.scalars(select(model).where(column.in_(ids))).all())
 
 
-def _snapshot_row_payload(row: Any) -> dict[str, Any]:
-    from sqlalchemy import inspect as sa_inspect
-
-    return {attr.key: attr.value for attr in sa_inspect(row).attrs}
-
-
 def dependencies_for(session, ids: list[int]) -> dict[int, DependencySummary]:
     """Classify every dependent row for each id.
 
@@ -170,6 +164,8 @@ def collect(
     public = _public_ids(session)
     deps = dependencies_for(session, [row.id for row in rows])
 
+    from app.services.lifecycle_classification import compute_lifecycle
+
     decisions: list[AutoDeleteDecision] = []
     for row in rows:
         facts = RecordFacts(
@@ -183,6 +179,7 @@ def collect(
             deadline_date=row.deadline_date,
             updated_at=_aware(row.updated_at),
             deletion_protected=bool(getattr(row, "deletion_protected", False)),
+            lifecycle_status=compute_lifecycle(row, now.date()),
             dependencies=deps.get(row.id, DependencySummary()),
         )
         decisions.append(
@@ -263,6 +260,7 @@ def _revalidate(session, sid: int, *, now: datetime) -> AutoDeleteDecision | Non
     re-decision is the guarantee, and the lock only narrows the window.
     """
     from app.models import Scholarship
+    from app.services.lifecycle_classification import compute_lifecycle
 
     row = session.get(Scholarship, sid, with_for_update=True)
     if row is None:
@@ -279,59 +277,77 @@ def _revalidate(session, sid: int, *, now: datetime) -> AutoDeleteDecision | Non
         deadline_date=row.deadline_date,
         updated_at=_aware(row.updated_at),
         deletion_protected=bool(getattr(row, "deletion_protected", False)),
+        lifecycle_status=compute_lifecycle(row, now.date()),
         dependencies=deps.get(sid, DependencySummary()),
     )
     return evaluate(facts, now=now, candidate_since=_aware(row.auto_delete_candidate_since))
 
 
+_TOMBSTONE_KEYS = (
+    "deleted_at",
+    "deleted",
+    "ids",
+    "run_token",
+    "confirmed",
+    "rolled_back",
+    "contract_version",
+    "system",
+    "child_rows_removed",
+    "candidates_detached",
+    "children_counts",
+)
+
+
+def _minimal_tombstone(entry: dict[str, Any]) -> dict[str, Any]:
+    minimal: dict[str, Any] = {}
+    for key in _TOMBSTONE_KEYS:
+        if key in entry:
+            minimal[key] = entry[key]
+    minimal["ids"] = [int(i) for i in entry.get("ids", []) if isinstance(i, int)]
+    minimal["deleted"] = int(entry.get("deleted") or 0)
+    return minimal
+
+
 def _append_manifest(path: Path, entry: dict[str, Any]) -> None:
-    """Persist what is about to disappear, before it does.
+    """Persist a minimal deletion tombstone (IDs/counts only).
 
-    The existing archive already holds full snapshots of purged records, so this
-    extends that file rather than introducing a second audit trail.
-
-    Called twice per deletion: once with ``confirmed: False`` before the delete
-    commits, and once with ``confirmed: True`` afterwards. The order matters more
-    than it looks. Writing only after the commit means a process that dies
-    between the two leaves rows deleted and nothing written down - which is the
-    one outcome that cannot be recovered from. Writing first can over-report a
-    deletion that then fails, and an over-reported deletion is repaired by
-    reading the id back out of the database.
+    Full scholarship and child-row content must never be archived: the
+    canonical permanent-deletion service is the only deletion path, and its
+    audit trail is the minimal tombstone plus the database ledger. This writer
+    therefore strips any incoming payload down to the allowlisted tombstone
+    fields. The file is written before the delete commits and confirmed after,
+    exactly as before, so a crash still leaves an auditable trace.
     """
-    existing: dict[str, Any] = {"purged_at": None, "count": 0, "records": [], "batches": []}
+    tombstone = _minimal_tombstone(entry)
+    existing: dict[str, Any] = {"purged_at": None, "count": 0, "batches": []}
     if path.exists():
         try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            existing = loaded if isinstance(loaded, dict) else existing
         except (json.JSONDecodeError, OSError):
-            # A corrupt archive must not silently absorb a new manifest.
             existing = {
                 "purged_at": None,
                 "count": 0,
-                "records": [],
                 "batches": [],
                 "note": "previous archive was unreadable and has been preserved alongside",
             }
+    existing.pop("records", None)
     batches = existing.setdefault("batches", [])
-    # Replace the pending entry for this run rather than appending a second one,
-    # so confirming a deletion cannot double-count it.
     batches[:] = [
         b
         for b in batches
         if not (
-            b.get("confirmed") is False
-            and b.get("run_token") == entry.get("run_token")
-            and b.get("deleted_at") == entry.get("deleted_at")
+            isinstance(b, dict)
+            and b.get("confirmed") is False
+            and b.get("run_token") == tombstone.get("run_token")
+            and b.get("deleted_at") == tombstone.get("deleted_at")
         )
     ]
-    batches.append(entry)
-    existing["purged_at"] = entry["deleted_at"]
-    # `count` only advances once a deletion is confirmed, so an unconfirmed
-    # entry never inflates the total.
+    batches.append(tombstone)
+    existing["purged_at"] = tombstone["deleted_at"]
     existing["count"] = int(existing.get("count") or 0) + (
-        entry["deleted"] if entry.get("confirmed") else 0
+        tombstone["deleted"] if tombstone.get("confirmed") else 0
     )
-    confirmed_records = [r for b in batches for r in b.get("records", []) if b.get("confirmed")]
-    existing["records"] = confirmed_records
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(existing, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
@@ -415,31 +431,6 @@ def delete_exact(
         report["note"] = "NO SAFE DELETE TARGETS after revalidation"
         return report
 
-    # Snapshot every row that is about to disappear, parents and children alike.
-    children_snapshot: dict[str, list[dict[str, Any]]] = {}
-    for model, column in (
-        (ScholarshipReview, "scholarship_id"),
-        (ScholarshipVerificationHistory, "scholarship_id"),
-        (ScholarshipSnapshot, "scholarship_id"),
-        (ScholarshipRestoreRecord, "scholarship_id"),
-        (ScholarshipFetchAttempt, "scholarship_id"),
-        (ImageReview, "scholarship_id"),
-    ):
-        children_snapshot[model.__name__] = [
-            _snapshot_row_payload(r)
-            for r in _rows_for(session, model, column, sorted(verified))
-        ]
-    children_snapshot["DiscoveryCandidate"] = [
-        _snapshot_row_payload(r)
-        for r in _rows_for(
-            session, DiscoveryCandidate, "matched_scholarship_id", sorted(verified)
-        )
-    ]
-
-    parent_snapshot = [
-        _snapshot_row_payload(session.get(Scholarship, sid)) for sid in sorted(verified)
-    ]
-
     deleted_ids: list[int] = []
     removed = 0
     detached = 0
@@ -452,16 +443,8 @@ def delete_exact(
         "confirmed": False,
         "contract_version": CONTRACT_VERSION,
         "system": system,
-        "policy": {
-            "auto_delete_after_days": AUTO_DELETE_AFTER_DAYS,
-            "delete_grace_days": DELETE_GRACE_DAYS,
-        },
         "child_rows_removed": removed,
         "candidates_detached": detached,
-        "children_counts": {k: len(v) for k, v in children_snapshot.items()},
-        "children": children_snapshot,
-        "parents": parent_snapshot,
-        "records": [verified[sid].as_dict() for sid in sorted(verified)],
     }
 
     # Written before the delete commits. If the process dies in the next few
@@ -522,7 +505,6 @@ def delete_exact(
             "ids": deleted_ids,
             "child_rows_removed": removed,
             "candidates_detached": detached,
-            "records": [verified[sid].as_dict() for sid in deleted_ids],
             "confirmed": True,
         }
     )
