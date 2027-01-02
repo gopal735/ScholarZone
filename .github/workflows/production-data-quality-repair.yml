@@ -1,0 +1,143 @@
+name: Production data quality repair
+
+# Manual, deterministic repair of known Production data-quality defects.
+# Dry-run is the default. Execute mode requires an explicit confirmation phrase
+# and runs in the protected production environment. The workflow invokes a
+# fixed CLI only; it accepts no SQL and no arbitrary command input.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: dry-run (report only) or execute (apply repairs)"
+        required: true
+        type: choice
+        default: dry-run
+        options:
+          - dry-run
+          - execute
+      confirm_execution:
+        description: "For execute mode only: confirm Production write"
+        required: false
+        type: boolean
+        default: false
+      confirmation_phrase:
+        description: "For execute mode only: type EXECUTE DATA QUALITY REPAIR"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: production-data-quality-repair
+  cancel-in-progress: false
+
+env:
+  SCHOLARZONE_ENVIRONMENT: production
+
+jobs:
+  verify-authorization:
+    name: Verify authorization
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.auth.outputs.mode }}
+    steps:
+      - name: Verify repository, ref and confirmation
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          REPAIR_MODE: ${{ inputs.mode }}
+          CONFIRM_EXECUTION: ${{ inputs.confirm_execution }}
+          CONFIRMATION_PHRASE: ${{ inputs.confirmation_phrase }}
+        run: |
+          set -euo pipefail
+          if [ "$REPOSITORY" != "gopal735/ScholarZone" ]; then
+            echo "ERROR: unexpected repository"
+            exit 1
+          fi
+          if [ "$REF" != "refs/heads/master" ]; then
+            echo "ERROR: must run from refs/heads/master"
+            exit 1
+          fi
+          case "$REPAIR_MODE" in
+            dry-run)
+              echo "Dry-run mode selected; repair confirmation is not required"
+              ;;
+            execute)
+              if [ "$CONFIRM_EXECUTION" != "true" ]; then
+                echo "ERROR: confirm_execution must be true for execute mode"
+                exit 1
+              fi
+              if [ "$CONFIRMATION_PHRASE" != "EXECUTE DATA QUALITY REPAIR" ]; then
+                echo "ERROR: incorrect confirmation phrase for execute mode"
+                exit 1
+              fi
+              echo "Execution confirmation verified"
+              ;;
+            *)
+              echo "ERROR: mode must be either dry-run or execute"
+              exit 1
+              ;;
+          esac
+
+      - name: Export verified mode
+        id: auth
+        env:
+          REPAIR_MODE: ${{ inputs.mode }}
+        run: |
+          echo "mode=$REPAIR_MODE" >> "$GITHUB_OUTPUT"
+
+  repair:
+    name: Run Production data quality repair
+    needs: verify-authorization
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    env:
+      SCHOLARZONE_ENVIRONMENT: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run repair CLI (dry-run)
+        if: ${{ needs.verify-authorization.outputs.mode == 'dry-run' }}
+        working-directory: backend
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+        run: |
+          python -m scripts.repair_production_data_quality \
+            --report data_quality_repair_report.json
+
+      - name: Run repair CLI (execute)
+        if: ${{ needs.verify-authorization.outputs.mode == 'execute' }}
+        working-directory: backend
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+        run: |
+          python -m scripts.repair_production_data_quality \
+            --apply --confirm-production \
+            --report data_quality_repair_report.json
+
+      - name: Upload sanitized repair report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-data-quality-repair-report
+          path: backend/data_quality_repair_report.json
+          if-no-files-found: error
+          retention-days: 30
