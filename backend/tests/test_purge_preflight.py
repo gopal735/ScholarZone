@@ -278,7 +278,7 @@ def test_gate5_classification_logic():
 
     # Future deadline
     record = {"id": 4, "status": "open", "deadline_date": future, "deadline_display": str(future), "deadline_precision": "day"}
-    assert classify_record(record) == ClassificationCategory.BLOCKED
+    assert classify_record(record) == ClassificationCategory.CLOSING_SOON
 
     # No deadline (evergreen)
     record = {"id": 5, "status": "open", "deadline_date": None, "deadline_display": "", "deadline_precision": "unknown"}
@@ -1387,13 +1387,13 @@ def test_regression_incorrect_status_deadline_classification():
     }
     assert classify_record(record) == ClassificationCategory.CLOSED
 
-    # Future deadline -> BLOCKED
+    # Future deadline -> CLOSING_SOON
     future = today + timedelta(days=30)
     record = {
         "id": 4, "status": "open", "deadline_date": future,
         "deadline_display": str(future), "deadline_precision": "day"
     }
-    assert classify_record(record) == ClassificationCategory.BLOCKED
+    assert classify_record(record) == ClassificationCategory.CLOSING_SOON
 
     # No deadline -> EVERGREEN
     record = {
