@@ -3,9 +3,10 @@
 import logging
 import os
 from functools import lru_cache
-from urllib.parse import urlparse, parse_qsl
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
+
+from .database import _enforce_ssl_policy, _system_root_cert
 
 logger = logging.getLogger(__name__)
 
@@ -20,49 +21,19 @@ def _readonly_database_url() -> str:
     return url
 
 
-def _validate_production_ssl(url: str) -> None:
-    """Structurally validate sslmode in production; reject weak/ambiguous values."""
-    env = os.getenv("SCHOLARZONE_ENVIRONMENT", "").strip().lower()
-    if env != "production":
-        return
-    parsed = urlparse(url)
-    # Collect sslmode parameters preserving duplicates.
-    sslmodes = [v for (k, v) in parse_qsl(parsed.query, keep_blank_values=True)
-                if k.lower() == "sslmode"]
-    if len(sslmodes) > 1:
-        raise RuntimeError("Ambiguous duplicate sslmode parameters in production database URL.")
-    if not sslmodes:
-        # Missing is acceptable; will default to verify-full later.
-        return
-    mode = sslmodes[0].strip().lower()
-    if mode in ("disable", "allow", "prefer", "require"):
-        raise RuntimeError(
-            f"Read-only database URL uses a weak/unsupported sslmode '{mode}' in production; "
-            "verify-full (or verify-ca) is required."
-        )
-    if mode not in ("verify-ca", "verify-full"):
-        raise RuntimeError(
-            f"Read-only database URL uses an unsupported sslmode '{mode}' in production."
-        )
-
-
 @lru_cache
 def get_readonly_engine():
     database_url = _readonly_database_url()
-    _validate_production_ssl(database_url)
     env = os.getenv("SCHOLARZONE_ENVIRONMENT", "").strip().lower()
     if database_url.startswith("postgresql://"):
         database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
     connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
     if database_url.startswith("postgresql"):
         connect_args["connect_timeout"] = 10
-        # Determine if sslmode present (structurally).
-        from urllib.parse import urlparse, parse_qsl
-        parsed = urlparse(database_url)
-        sslmodes = [v for (k, v) in parse_qsl(parsed.query, keep_blank_values=True)
-                    if k.lower() == "sslmode"]
-        if not sslmodes:
-            database_url += ("&" if "?" in database_url else "?") + "sslmode=verify-full"
+        database_url = _enforce_ssl_policy(database_url, env)
+        root_cert = _system_root_cert(database_url, env)
+        if root_cert:
+            connect_args["sslrootcert"] = root_cert
     engine_kwargs = {"connect_args": connect_args, "pool_pre_ping": True}
     if database_url.startswith("postgresql"):
         engine_kwargs["pool_timeout"] = 10
