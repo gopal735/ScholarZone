@@ -126,6 +126,13 @@ def _seed_clean(session) -> None:
     session.commit()
 
 
+def _seed_single(session, overrides) -> None:
+    values = dict(fully_funded=True, tuition_coverage=True)
+    values.update(overrides)
+    session.add(_scholarship(301, **values))
+    session.commit()
+
+
 def _seed_anomalies(session) -> None:
     session.add_all(
         [
@@ -323,6 +330,50 @@ class TestMonitorExitAndReport:
             "bulk_save_objects",
         ):
             assert forbidden not in source
+
+
+class TestMalformedListColumnsNullRegression:
+    def _malformed_check(self, tmp_path, monkeypatch, overrides):
+        path = tmp_path / "list-shapes.db"
+        _seed_database(path, lambda session: _seed_single(session, overrides))
+        _point_monitor_at(monkeypatch, path)
+        engine = create_engine(f"sqlite:///{path}")
+        factory = sessionmaker(bind=engine)
+        try:
+            with factory() as session:
+                return monitor._malformed_list_columns(
+                    session, monitor._public_ids(session)
+                )
+        finally:
+            engine.dispose()
+            _clear_readonly_caches()
+
+    def test_null_list_columns_are_valid_empty_state(self, tmp_path, monkeypatch):
+        overrides = {column: None for column in monitor.LIST_COLUMNS}
+        check = self._malformed_check(tmp_path, monkeypatch, overrides)
+        assert check["passed"] is True
+        assert check["count"] == 0
+        assert check["sample_ids"] == []
+
+    def test_string_list_column_is_still_malformed(self, tmp_path, monkeypatch):
+        check = self._malformed_check(
+            tmp_path,
+            monkeypatch,
+            {"eligibility": "A researched sentence in the wrong container"},
+        )
+        assert check["passed"] is False
+        assert check["count"] == 1
+        assert check["sample_ids"] == [301]
+
+    def test_other_malformed_list_shape_is_still_malformed(self, tmp_path, monkeypatch):
+        check = self._malformed_check(
+            tmp_path,
+            monkeypatch,
+            {"benefits": {"unexpected": "object"}},
+        )
+        assert check["passed"] is False
+        assert check["count"] == 1
+        assert check["sample_ids"] == [301]
 
 
 class TestFullyFundedConsistencyRegression:

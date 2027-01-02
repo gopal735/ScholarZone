@@ -1,0 +1,179 @@
+name: Production closed-deletion schema bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: dry-run (inspect only) or apply (create tombstone table)"
+        required: true
+        type: choice
+        default: dry-run
+        options:
+          - dry-run
+          - apply
+      confirm_production:
+        description: "For apply: type APPLY deleted_closed_scholarships PRODUCTION"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-schema-bootstrap-closed-deletion
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    name: Bootstrap deleted_closed_scholarships schema
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - name: Verify repository and ref
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REPOSITORY" != "gopal735/ScholarZone" ]; then
+            echo "::error::Unexpected repository: $REPOSITORY"
+            exit 1
+          fi
+          if [ "$REF" != "refs/heads/master" ]; then
+            echo "::error::Workflow must run from refs/heads/master, got $REF"
+            exit 1
+          fi
+          echo "Repository and ref verified."
+
+      - name: Validate confirmation
+        env:
+          BOOTSTRAP_MODE: ${{ inputs.mode }}
+          CONFIRM_PRODUCTION: ${{ inputs.confirm_production }}
+        run: |
+          set -euo pipefail
+          case "$BOOTSTRAP_MODE" in
+            dry-run)
+              echo "Dry-run mode selected; no live confirmation required."
+              ;;
+            apply)
+              if [ "$CONFIRM_PRODUCTION" != "APPLY deleted_closed_scholarships PRODUCTION" ]; then
+                echo "::error::Exact production confirmation phrase is required for apply mode."
+                exit 1
+              fi
+              echo "Production apply confirmation verified."
+              ;;
+            *)
+              echo "::error::Invalid mode: $BOOTSTRAP_MODE"
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Production DB mapping preflight
+        env:
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER }}
+          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_HOST }}
+        run: python backend/scripts/require_production_db_mapping.py --kind migration
+
+      - name: Run closed-deletion schema bootstrap
+        working-directory: backend
+        env:
+          SCHOLARZONE_ENVIRONMENT: production
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+          BOOTSTRAP_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [ "$BOOTSTRAP_MODE" = "apply" ]; then
+            python scripts/bootstrap_closed_deletion_schema.py \
+              --apply \
+              --confirm-production \
+              --report closed_deletion_schema_bootstrap_report.json
+          elif [ "$BOOTSTRAP_MODE" = "dry-run" ]; then
+            python scripts/bootstrap_closed_deletion_schema.py \
+              --dry-run \
+              --report closed_deletion_schema_bootstrap_report.json
+          else
+            echo "::error::Invalid bootstrap mode"
+            exit 1
+          fi
+
+      - name: Upload sanitized bootstrap report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-schema-bootstrap-report
+          path: backend/closed_deletion_schema_bootstrap_report.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Verify sanitized bootstrap report
+        if: always()
+        working-directory: backend
+        env:
+          BOOTSTRAP_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          path = Path("closed_deletion_schema_bootstrap_report.json")
+          if not path.is_file():
+              print("::error::Bootstrap report is missing")
+              sys.exit(1)
+          report = json.loads(path.read_text(encoding="utf-8"))
+          allowed = {
+              "schema_version",
+              "operation",
+              "target_table",
+              "mode",
+              "environment",
+              "dialect",
+              "table_present_before",
+              "table_created",
+              "table_present_after",
+              "runtime_role",
+              "runtime_role_present",
+              "grants_applied",
+              "grants_would_apply",
+              "privileges",
+              "status",
+              "refusal_reason",
+              "error_type",
+          }
+          unexpected = set(report) - allowed
+          if unexpected:
+              print("::error::Bootstrap report contains unexpected fields")
+              sys.exit(1)
+          if report.get("status") != "ok":
+              print("::error::Bootstrap did not succeed")
+              sys.exit(1)
+          if report.get("mode") != os.environ.get("BOOTSTRAP_MODE"):
+              print("::error::Bootstrap report mode mismatch")
+              sys.exit(1)
+          if report.get("table_present_after") is not True:
+              print("::error::Bootstrap did not confirm the tombstone table")
+              sys.exit(1)
+          print("Sanitized bootstrap report verified.")
+          PY
