@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 def check_schema_ready(engine):
     """Read-only schema readiness check; never mutates schema."""
     from sqlalchemy import text
-    required = {"scholarships", "purge_execution_ledger"}
+    required = {"scholarships", "deleted_closed_scholarships"}
     with engine.connect() as conn:
         rows = conn.execute(
             text("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
