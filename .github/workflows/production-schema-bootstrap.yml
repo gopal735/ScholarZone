@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Run mode: dry-run (inspect only) or apply (create tombstone table)"
+        description: "Run mode: dry-run (inspect only) or apply (create tombstone + evidence tables)"
         required: true
         type: choice
         default: dry-run
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   bootstrap:
-    name: Bootstrap deleted_closed_scholarships schema
+    name: Bootstrap deleted_closed_scholarships and scholarship_evidence schema
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 15
@@ -139,18 +139,18 @@ jobs:
           allowed = {
               "schema_version",
               "operation",
-              "target_table",
+              "target_tables",
               "mode",
               "environment",
               "dialect",
-              "table_present_before",
-              "table_created",
-              "table_present_after",
+              "tables",
+              "all_tables_present_after",
               "runtime_role",
               "runtime_role_present",
               "grants_applied",
               "grants_would_apply",
               "privileges",
+              "sequence_privileges",
               "status",
               "refusal_reason",
               "error_type",
@@ -165,8 +165,35 @@ jobs:
           if report.get("mode") != os.environ.get("BOOTSTRAP_MODE"):
               print("::error::Bootstrap report mode mismatch")
               sys.exit(1)
-          if report.get("table_present_after") is not True:
-              print("::error::Bootstrap did not confirm the tombstone table")
+          required_tables = {
+              "deleted_closed_scholarships",
+              "scholarship_evidence",
+          }
+          tables = report.get("tables")
+          if not isinstance(tables, dict) or set(tables) != required_tables:
+              print("::error::Bootstrap report does not describe both target tables")
               sys.exit(1)
+          for name in required_tables:
+              entry = tables.get(name)
+              if not isinstance(entry, dict) or set(entry) != {
+                  "present_before",
+                  "created",
+                  "present_after",
+              }:
+                  print(f"::error::Bootstrap report entry invalid for {name}")
+                  sys.exit(1)
+              if not all(isinstance(entry[key], bool) for key in entry):
+                  print(f"::error::Bootstrap report flags invalid for {name}")
+                  sys.exit(1)
+          if report.get("all_tables_present_after") is not all(
+              tables[name]["present_after"] for name in required_tables
+          ):
+              print("::error::Bootstrap report aggregate presence is inconsistent")
+              sys.exit(1)
+          if report.get("mode") == "apply":
+              for name in sorted(required_tables):
+                  if tables[name]["present_after"] is not True:
+                      print(f"::error::Bootstrap did not confirm table {name}")
+                      sys.exit(1)
           print("Sanitized bootstrap report verified.")
           PY

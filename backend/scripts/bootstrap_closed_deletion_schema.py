@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Idempotently bootstrap the deleted_closed_scholarships tombstone table.
+"""Idempotently bootstrap the deleted_closed_scholarships and scholarship_evidence tables.
 
 The default mode is a read-only dry run. Live apply requires
 ``SCHOLARZONE_ENVIRONMENT=production`` and an explicit ``--confirm-production``.
-Only the ``deleted_closed_scholarships`` table (and its indexes) is created,
-using SQLAlchemy against the ORM model definition. No other table is altered.
+Only the ``deleted_closed_scholarships`` and ``scholarship_evidence`` tables
+(and their indexes) are created, using SQLAlchemy against the ORM model
+definitions. No other table is altered.
 
-On PostgreSQL, the script also grants SELECT, INSERT, UPDATE and DELETE on the
-tombstone table to ``scholarzone_runtime`` when that role exists. Report output
-contains only counts and status fields; no connection details are written.
+On PostgreSQL, the script also grants SELECT, INSERT, UPDATE and DELETE on both
+tables, plus USAGE on their serial sequences, to ``scholarzone_runtime`` when
+that role exists. Report output contains only counts and status fields; no
+connection details are written.
 """
 
 from __future__ import annotations
@@ -26,17 +28,18 @@ if str(BACKEND_DIR) not in sys.path:
 from sqlalchemy import inspect, text  # noqa: E402
 
 from app.database import get_engine  # noqa: E402
-from app.models import DeletedClosedScholarship  # noqa: E402
+from app.models import DeletedClosedScholarship, ScholarshipEvidence  # noqa: E402
 
-TARGET_TABLE = "deleted_closed_scholarships"
+TARGET_TABLES = ("deleted_closed_scholarships", "scholarship_evidence")
 RUNTIME_ROLE = "scholarzone_runtime"
 RUNTIME_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE")
+RUNTIME_SEQUENCE_PRIVILEGES = ("USAGE",)
 DEFAULT_REPORT = "closed_deletion_schema_bootstrap_report.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class BootstrapError(RuntimeError):
-    """Raised when the bootstrap cannot prove the target table exists."""
+    """Raised when the bootstrap cannot prove the target tables exist."""
 
 
 def _environment() -> str:
@@ -47,23 +50,34 @@ def _base_report(dry_run: bool, environment: str) -> dict:
     return {
         "schema_version": SCHEMA_VERSION,
         "operation": "closed_deletion_schema_bootstrap",
-        "target_table": TARGET_TABLE,
+        "target_tables": list(TARGET_TABLES),
         "mode": "dry-run" if dry_run else "apply",
         "environment": environment,
         "dialect": "unknown",
-        "table_present_before": False,
-        "table_created": False,
-        "table_present_after": False,
+        "tables": {
+            table: {
+                "present_before": False,
+                "created": False,
+                "present_after": False,
+            }
+            for table in TARGET_TABLES
+        },
+        "all_tables_present_after": False,
         "runtime_role": RUNTIME_ROLE,
         "runtime_role_present": False,
         "grants_applied": False,
         "privileges": list(RUNTIME_PRIVILEGES),
+        "sequence_privileges": list(RUNTIME_SEQUENCE_PRIVILEGES),
         "status": "refused",
     }
 
 
-def _table_exists(connection) -> bool:
-    return inspect(connection).has_table(TARGET_TABLE)
+def _table_exists(connection, table: str) -> bool:
+    return inspect(connection).has_table(table)
+
+
+def _all_tables_present(report: dict) -> bool:
+    return all(report["tables"][table]["present_after"] for table in TARGET_TABLES)
 
 
 def _runtime_role_exists(connection) -> bool:
@@ -81,9 +95,22 @@ def _apply_runtime_grants(connection) -> bool:
     if not _runtime_role_exists(connection):
         return False
     privileges = ", ".join(RUNTIME_PRIVILEGES)
-    connection.execute(
-        text(f"GRANT {privileges} ON TABLE {TARGET_TABLE} TO {RUNTIME_ROLE}")
-    )
+    sequence_privileges = ", ".join(RUNTIME_SEQUENCE_PRIVILEGES)
+    for table in TARGET_TABLES:
+        connection.execute(
+            text(f"GRANT {privileges} ON TABLE {table} TO {RUNTIME_ROLE}")
+        )
+        sequence = connection.execute(
+            text("SELECT pg_get_serial_sequence(:table, 'id')"),
+            {"table": table},
+        ).scalar()
+        if sequence:
+            connection.execute(
+                text(
+                    f"GRANT {sequence_privileges} ON SEQUENCE "
+                    f"{sequence} TO {RUNTIME_ROLE}"
+                )
+            )
     return True
 
 
@@ -93,10 +120,12 @@ def bootstrap_closed_deletion_schema(engine, *, dry_run: bool = True) -> dict:
 
     if dry_run:
         with engine.connect() as connection:
-            table_exists = _table_exists(connection)
-            report["table_present_before"] = table_exists
-            report["table_present_after"] = table_exists
             report["runtime_role_present"] = _runtime_role_exists(connection)
+            for table in TARGET_TABLES:
+                table_exists = _table_exists(connection, table)
+                report["tables"][table]["present_before"] = table_exists
+                report["tables"][table]["present_after"] = table_exists
+            report["all_tables_present_after"] = _all_tables_present(report)
             report["grants_would_apply"] = bool(
                 report["runtime_role_present"] and engine.dialect.name == "postgresql"
             )
@@ -104,13 +133,20 @@ def bootstrap_closed_deletion_schema(engine, *, dry_run: bool = True) -> dict:
         return report
 
     with engine.begin() as connection:
-        report["table_present_before"] = _table_exists(connection)
+        for table in TARGET_TABLES:
+            report["tables"][table]["present_before"] = _table_exists(connection, table)
         report["runtime_role_present"] = _runtime_role_exists(connection)
         DeletedClosedScholarship.__table__.create(bind=connection, checkfirst=True)
-        report["table_present_after"] = _table_exists(connection)
-        if not report["table_present_after"]:
-            raise BootstrapError(f"{TARGET_TABLE} was not created")
-        report["table_created"] = not report["table_present_before"]
+        ScholarshipEvidence.__table__.create(bind=connection, checkfirst=True)
+        for table in TARGET_TABLES:
+            table_present_after = _table_exists(connection, table)
+            report["tables"][table]["present_after"] = table_present_after
+            if not table_present_after:
+                raise BootstrapError(f"{table} was not created")
+            report["tables"][table]["created"] = not report["tables"][table][
+                "present_before"
+            ]
+        report["all_tables_present_after"] = _all_tables_present(report)
         report["grants_applied"] = _apply_runtime_grants(connection)
         report["status"] = "ok"
     return report
@@ -143,7 +179,7 @@ def main(argv: list[str] | None = None, *, engine=None) -> int:
     mode.add_argument(
         "--apply",
         action="store_true",
-        help="Create the tombstone table and apply role grants.",
+        help="Create the tombstone and evidence tables and apply role grants.",
     )
     parser.add_argument(
         "--confirm-production",
@@ -191,10 +227,14 @@ def main(argv: list[str] | None = None, *, engine=None) -> int:
 
     report["environment"] = environment
     _write_report(Path(args.report), report)
+    table_summary = " ".join(
+        f"{table}_created={report['tables'][table]['created']}"
+        for table in TARGET_TABLES
+    )
     print(
         "CLOSED DELETION SCHEMA BOOTSTRAP "
         f"mode={report['mode']} status={report['status']} "
-        f"table_created={report['table_created']} "
+        f"{table_summary} "
         f"grants_applied={report['grants_applied']}"
     )
     return 0
