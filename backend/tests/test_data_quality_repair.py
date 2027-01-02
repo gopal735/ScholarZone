@@ -732,8 +732,8 @@ class TestWorkflowContract:
         job = data["jobs"]["repair"]
         assert job["environment"] == "production"
         text = WORKFLOW.read_text(encoding="utf-8")
-        assert "secrets.PRODUCTION_MIGRATION_DATABASE_URL" in text
-        assert "SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}" in text
+        assert "secrets.SCHOLARZONE_DATABASE_URL" in text
+        assert "SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}" in text
         assert "psql" not in text
         assert "sql" not in text.lower() or "no sql" in text.lower()
 

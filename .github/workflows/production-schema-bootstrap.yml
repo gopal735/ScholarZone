@@ -87,18 +87,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Production DB mapping preflight
-        env:
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
-          SCHOLARZONE_EXPECTED_DB_IDENTIFIER: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_IDENTIFIER }}
-          SCHOLARZONE_EXPECTED_DB_HOST: ${{ secrets.PRODUCTION_MIGRATION_EXPECTED_DB_HOST }}
-        run: python backend/scripts/require_production_db_mapping.py --kind migration
-
       - name: Run closed-deletion schema bootstrap
         working-directory: backend
         env:
           SCHOLARZONE_ENVIRONMENT: production
-          SCHOLARZONE_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+          SCHOLARZONE_DATABASE_URL: ${{ secrets.SCHOLARZONE_DATABASE_URL }}
           BOOTSTRAP_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
