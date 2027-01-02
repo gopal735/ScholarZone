@@ -272,6 +272,8 @@ def _malformed_list_columns(session, public_ids: set[int]) -> dict:
         for row in rows:
             for column in LIST_COLUMNS:
                 stored = getattr(row, column, None)
+                if stored is None:
+                    continue
                 try:
                     _, changed = normalize_list_column(stored, field=column)
                 except ListColumnShapeError:
