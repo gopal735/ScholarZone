@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -97,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
             session.scalars(select(Scholarship).order_by(Scholarship.id)).all()
         )
         rows_by_id = {row.id: row for row in rows}
-        plans = repair_service.plan_repairs(rows)
+        reference_date = datetime.now(timezone.utc).date()
+        plans = repair_service.plan_repairs(rows, reference_date=reference_date)
 
         if args.apply:
             for plan in plans:

@@ -15,7 +15,10 @@ The repair contract is deliberately narrow:
   ``needs_review`` records;
 * five authoritative provider labels backfilled only for the named verified
   records and only when the stored source URL already matches the authoritative
-  URL.
+  URL;
+* missing or non-canonical lifecycle statuses replaced by the existing
+  ``compute_lifecycle`` classifier output;
+* missing ``image_kind`` values derived only from the existing image fields.
 
 Reports emitted by this module carry per-category counts and row IDs only -
 never titles, URLs, descriptions, or any other scholarship content.
@@ -24,9 +27,11 @@ never titles, URLs, descriptions, or any other scholarship content.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from urllib.parse import urlsplit
 
+from app.schemas import ScholarshipStatus
+from app.services.lifecycle_classification import compute_lifecycle
 from app.verification_contract import (
     UNCERTAIN_VERIFICATION_STATUS,
     public_verified_from_status,
@@ -37,6 +42,8 @@ CATEGORY_URL_SPACES = "url_space_encoding"
 CATEGORY_TRACEBACK = "traceback_entry_removal"
 CATEGORY_VERIFICATION_FLAG = "verification_flag_reconciliation"
 CATEGORY_PROVIDER_LABEL = "official_source_label_fill"
+CATEGORY_STATUS_NORMALIZATION = "status_lifecycle_normalization"
+CATEGORY_IMAGE_KIND = "image_kind_backfill"
 
 CATEGORY_ORDER = (
     CATEGORY_MOJIBAKE,
@@ -44,6 +51,12 @@ CATEGORY_ORDER = (
     CATEGORY_TRACEBACK,
     CATEGORY_VERIFICATION_FLAG,
     CATEGORY_PROVIDER_LABEL,
+    CATEGORY_STATUS_NORMALIZATION,
+    CATEGORY_IMAGE_KIND,
+)
+
+VALID_SCHOLARSHIP_STATUSES = frozenset(
+    member.value for member in ScholarshipStatus
 )
 
 STRING_COLUMNS = (
@@ -162,7 +175,33 @@ def _missing_label(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def plan_row_repairs(row: object) -> RepairPlan:
+def _lifecycle_status(row: object, reference_date: date | None) -> str:
+    inputs = {
+        "status": getattr(row, "status", None),
+        "is_archived": getattr(row, "is_archived", None),
+        "deadline_date": getattr(row, "deadline_date", None),
+        "deadline_display": getattr(row, "deadline_display", None),
+        "deadline_precision": getattr(row, "deadline_precision", None),
+        "application_period": getattr(row, "application_period", None),
+    }
+    return compute_lifecycle(inputs, reference_date)
+
+
+def _image_kind_from_fields(row: object) -> str:
+    parts: list[str] = []
+    for column in ("image_url", "image_alt_text", "image_source_url"):
+        value = getattr(row, column, None)
+        if isinstance(value, str):
+            parts.append(value.lower())
+    haystack = " ".join(parts)
+    if any(marker in haystack for marker in ("logo", "icon", "favicon")):
+        return "official_logo"
+    return "official_media"
+
+
+def plan_row_repairs(
+    row: object, reference_date: date | None = None
+) -> RepairPlan:
     """Compute every applicable repair for one row without mutating it."""
     raw_id = getattr(row, "id", None)
     if not isinstance(raw_id, int):
@@ -230,6 +269,25 @@ def plan_row_repairs(row: object) -> RepairPlan:
             updates["official_source"] = label
             categories.add(CATEGORY_PROVIDER_LABEL)
 
+    current_status = getattr(row, "status", None)
+    if not isinstance(current_status, str) or (
+        current_status not in VALID_SCHOLARSHIP_STATUSES
+    ):
+        computed_status = _lifecycle_status(row, reference_date)
+        if computed_status != current_status:
+            updates["status"] = computed_status
+            categories.add(CATEGORY_STATUS_NORMALIZATION)
+
+    current_kind = getattr(row, "image_kind", None)
+    image_url = getattr(row, "image_url", None)
+    if (
+        isinstance(image_url, str)
+        and image_url.strip()
+        and _missing_label(current_kind)
+    ):
+        updates["image_kind"] = _image_kind_from_fields(row)
+        categories.add(CATEGORY_IMAGE_KIND)
+
     return RepairPlan(
         scholarship_id=scholarship_id,
         updates=updates,
@@ -237,9 +295,12 @@ def plan_row_repairs(row: object) -> RepairPlan:
     )
 
 
-def plan_repairs(rows: list[object] | tuple[object, ...]) -> list[RepairPlan]:
+def plan_repairs(
+    rows: list[object] | tuple[object, ...],
+    reference_date: date | None = None,
+) -> list[RepairPlan]:
     """Plan repairs for all rows, returning only rows that would change."""
-    plans = [plan_row_repairs(row) for row in rows]
+    plans = [plan_row_repairs(row, reference_date) for row in rows]
     changed = [plan for plan in plans if plan.changed]
     changed.sort(key=lambda plan: plan.scholarship_id)
     return changed

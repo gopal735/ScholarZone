@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -13,8 +14,10 @@ from sqlalchemy.orm import Session
 from app.models import Base, Scholarship
 from app.services import data_quality_repair as repair
 from app.services.data_quality_repair import (
+    CATEGORY_IMAGE_KIND,
     CATEGORY_MOJIBAKE,
     CATEGORY_PROVIDER_LABEL,
+    CATEGORY_STATUS_NORMALIZATION,
     CATEGORY_TRACEBACK,
     CATEGORY_URL_SPACES,
     CATEGORY_VERIFICATION_FLAG,
@@ -30,6 +33,7 @@ from scripts import repair_production_data_quality as cli
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "production-data-quality-repair.yml"
+REFERENCE_DATE = date(2027, 1, 2)
 
 
 def corrupt(text: str) -> str:
@@ -333,6 +337,120 @@ class TestProviderLabelBackfill:
         assert "official_source" not in plan.updates
 
 
+class TestStatusNormalization:
+    def test_null_status_is_set_from_canonical_lifecycle(self):
+        row = scholarship(301, status=None, is_archived=True)
+        plan = plan_row_repairs(row, reference_date=REFERENCE_DATE)
+        assert plan.updates["status"] == "closed"
+        assert CATEGORY_STATUS_NORMALIZATION in plan.categories
+
+    def test_non_canonical_status_is_set_from_canonical_lifecycle(self):
+        row = scholarship(
+            302,
+            status="retired",
+            deadline_date=date(2027, 1, 1),
+            deadline_precision="day",
+        )
+        plan = plan_row_repairs(row, reference_date=REFERENCE_DATE)
+        assert plan.updates["status"] == "closed"
+        assert CATEGORY_STATUS_NORMALIZATION in plan.categories
+
+    def test_closing_soon_uses_classifier_output(self):
+        row = scholarship(
+            303,
+            status="retired",
+            deadline_date=date(2027, 1, 12),
+            deadline_precision="day",
+        )
+        plan = plan_row_repairs(row, reference_date=REFERENCE_DATE)
+        assert plan.updates["status"] == "closing_soon"
+
+    @pytest.mark.parametrize(
+        "status",
+        ["opening", "open", "upcoming", "closing-soon", "closed", "unknown"],
+    )
+    def test_already_valid_statuses_are_never_modified(self, status):
+        row = scholarship(
+            304,
+            status=status,
+            deadline_date=date(2000, 1, 1),
+            is_archived=True,
+        )
+        plan = plan_row_repairs(row, reference_date=REFERENCE_DATE)
+        assert "status" not in plan.updates
+
+    def test_status_normalization_is_idempotent(self):
+        row = scholarship(
+            305,
+            status="retired",
+            deadline_date=date(2027, 1, 12),
+            deadline_precision="day",
+        )
+        first = plan_row_repairs(row, reference_date=REFERENCE_DATE)
+        apply_plan(row, first)
+        second = plan_row_repairs(row, reference_date=REFERENCE_DATE)
+        assert second.changed is False
+
+
+class TestImageKindBackfill:
+    @pytest.mark.parametrize(
+        "overrides,expected",
+        [
+            ({"image_url": "https://example.org/logo.png"}, "official_logo"),
+            (
+                {
+                    "image_url": "https://example.org/campus.jpg",
+                    "image_alt_text": "University Icon",
+                },
+                "official_logo",
+            ),
+            (
+                {
+                    "image_url": "https://example.org/campus.jpg",
+                    "image_source_url": "https://example.org/favicon.ico",
+                },
+                "official_logo",
+            ),
+            ({"image_url": "https://example.org/campus.jpg"}, "official_media"),
+        ],
+    )
+    def test_missing_kind_is_populated(self, overrides, expected):
+        row = scholarship(401, image_kind=None, **overrides)
+        plan = plan_row_repairs(row)
+        assert plan.updates["image_kind"] == expected
+        assert CATEGORY_IMAGE_KIND in plan.categories
+
+    @pytest.mark.parametrize(
+        "existing", ["official_banner", "program_image", "official_logo"]
+    )
+    def test_existing_kind_is_never_overwritten(self, existing):
+        row = scholarship(
+            402,
+            image_url="https://example.org/logo.png",
+            image_kind=existing,
+        )
+        plan = plan_row_repairs(row)
+        assert "image_kind" not in plan.updates
+
+    @pytest.mark.parametrize("image_url", [None, "", "   "])
+    def test_missing_image_url_does_not_get_a_kind(self, image_url):
+        row = scholarship(403, image_url=image_url, image_kind=None)
+        plan = plan_row_repairs(row)
+        assert "image_kind" not in plan.updates
+
+    def test_image_kind_backfill_is_idempotent(self):
+        row = scholarship(
+            404,
+            image_url="https://example.org/logo.svg",
+            image_kind=None,
+        )
+        first = plan_row_repairs(row)
+        apply_plan(row, first)
+        assert row.image_kind == "official_logo"
+        second = plan_row_repairs(row)
+        assert second.changed is False
+
+
 class TestIdempotencyAndReport:
     def test_plan_apply_replan_is_idempotent(self):
         row = scholarship(
@@ -401,6 +519,24 @@ def _seed_database(path: Path) -> None:
                     official_source=None,
                     official_source_url="https://example.org/not-authoritative",
                 ),
+                scholarship(
+                    203,
+                    status="retired",
+                    deadline_date=date(2000, 1, 1),
+                    deadline_precision="day",
+                ),
+                scholarship(
+                    204,
+                    status="open",
+                    image_url="https://example.org/logo.png",
+                    image_kind=None,
+                ),
+                scholarship(
+                    205,
+                    status="open",
+                    image_url="https://example.org/campus.jpg",
+                    image_kind=None,
+                ),
             ]
         )
         session.commit()
@@ -419,6 +555,8 @@ def _snapshot(path: Path) -> dict[int, dict]:
         "deadline_date",
         "fully_funded",
         "tuition_coverage",
+        "image_url",
+        "image_kind",
     )
     try:
         with Session(engine) as session:
@@ -455,12 +593,14 @@ class TestCli:
         assert report["mode"] == "dry-run"
         assert report["applied"] is False
         assert report["committed"] is False
-        assert report["changed_rows"] == 4
+        assert report["changed_rows"] == 7
         assert report["categories"][CATEGORY_MOJIBAKE]["ids"] == [1]
         assert report["categories"][CATEGORY_URL_SPACES]["ids"] == [1]
         assert report["categories"][CATEGORY_TRACEBACK]["ids"] == [536]
         assert report["categories"][CATEGORY_VERIFICATION_FLAG]["ids"] == [202]
         assert report["categories"][CATEGORY_PROVIDER_LABEL]["ids"] == [31]
+        assert report["categories"][CATEGORY_STATUS_NORMALIZATION]["ids"] == [203]
+        assert report["categories"][CATEGORY_IMAGE_KIND]["ids"] == [204, 205]
         assert _snapshot(path) == before
         text = report_path.read_text(encoding="utf-8")
         assert "Grundförderung" not in text
@@ -495,7 +635,7 @@ class TestCli:
         assert data["mode"] == "apply"
         assert data["applied"] is True
         assert data["committed"] is True
-        assert data["changed_rows"] == 4
+        assert data["changed_rows"] == 7
         rows = _snapshot(path)
         assert rows[1]["title"] == "Grundförderung für Ausländer:innen"
         assert rows[1]["official_source_url"] == "https://example.org/a%20b"
@@ -503,6 +643,9 @@ class TestCli:
         assert rows[202]["is_verified"] is False
         assert rows[31]["official_source"] == AUTHORITATIVE_PROVIDER_LABELS[31][0]
         assert rows[32]["official_source"] is None
+        assert rows[203]["status"] == "closed"
+        assert rows[204]["image_kind"] == "official_logo"
+        assert rows[205]["image_kind"] == "official_media"
 
         second_report = tmp_path / "second.json"
         code = cli.main(["--report", str(second_report)])
