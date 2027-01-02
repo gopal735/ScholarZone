@@ -17,8 +17,11 @@ The repair contract is deliberately narrow:
   records and only when the stored source URL already matches the authoritative
   URL;
 * missing or non-canonical lifecycle statuses replaced by the existing
-  ``compute_lifecycle`` classifier output;
-* missing ``image_kind`` values derived only from the existing image fields.
+  ``compute_lifecycle`` classifier output, mapped to the canonical stored
+  enum values (e.g. ``closing_soon`` becomes ``closing-soon``);
+* missing ``image_kind`` values derived only from the existing image fields;
+* stale image metadata cleared from rows that have no ``image_url`` so a
+  no-image row never claims a verified image.
 
 Reports emitted by this module carry per-category counts and row IDs only -
 never titles, URLs, descriptions, or any other scholarship content.
@@ -44,6 +47,7 @@ CATEGORY_VERIFICATION_FLAG = "verification_flag_reconciliation"
 CATEGORY_PROVIDER_LABEL = "official_source_label_fill"
 CATEGORY_STATUS_NORMALIZATION = "status_lifecycle_normalization"
 CATEGORY_IMAGE_KIND = "image_kind_backfill"
+CATEGORY_IMAGE_METADATA_CLEANUP = "stale_image_metadata_cleanup"
 
 CATEGORY_ORDER = (
     CATEGORY_MOJIBAKE,
@@ -53,6 +57,7 @@ CATEGORY_ORDER = (
     CATEGORY_PROVIDER_LABEL,
     CATEGORY_STATUS_NORMALIZATION,
     CATEGORY_IMAGE_KIND,
+    CATEGORY_IMAGE_METADATA_CLEANUP,
 )
 
 VALID_SCHOLARSHIP_STATUSES = frozenset(
@@ -93,6 +98,16 @@ URL_COLUMNS = (
     "application_link",
     "image_url",
     "image_source_url",
+)
+
+IMAGE_METADATA_COLUMNS = (
+    "image_verified_at",
+    "image_source_url",
+    "image_source_type",
+    "image_kind",
+    "image_alt_text",
+    "image_evaluation_status",
+    "image_evaluated_at",
 )
 
 TRACEBACK_MARKER = "Traceback (most recent call last)"
@@ -187,6 +202,16 @@ def _lifecycle_status(row: object, reference_date: date | None) -> str:
     return compute_lifecycle(inputs, reference_date)
 
 
+def _canonical_lifecycle_status(value: object) -> object:
+    """Map classifier output onto the canonical stored enum values."""
+    if not isinstance(value, str) or value in VALID_SCHOLARSHIP_STATUSES:
+        return value
+    hyphenated = value.replace("_", "-")
+    if hyphenated in VALID_SCHOLARSHIP_STATUSES:
+        return hyphenated
+    return value
+
+
 def _image_kind_from_fields(row: object) -> str:
     parts: list[str] = []
     for column in ("image_url", "image_alt_text", "image_source_url"):
@@ -273,20 +298,27 @@ def plan_row_repairs(
     if not isinstance(current_status, str) or (
         current_status not in VALID_SCHOLARSHIP_STATUSES
     ):
-        computed_status = _lifecycle_status(row, reference_date)
+        computed_status = _canonical_lifecycle_status(
+            _lifecycle_status(row, reference_date)
+        )
         if computed_status != current_status:
             updates["status"] = computed_status
             categories.add(CATEGORY_STATUS_NORMALIZATION)
 
     current_kind = getattr(row, "image_kind", None)
     image_url = getattr(row, "image_url", None)
-    if (
-        isinstance(image_url, str)
-        and image_url.strip()
-        and _missing_label(current_kind)
-    ):
+    has_image = isinstance(image_url, str) and bool(image_url.strip())
+    if has_image and _missing_label(current_kind):
         updates["image_kind"] = _image_kind_from_fields(row)
         categories.add(CATEGORY_IMAGE_KIND)
+
+    if not has_image:
+        for column in IMAGE_METADATA_COLUMNS:
+            if not hasattr(row, column):
+                continue
+            if getattr(row, column) is not None:
+                updates[column] = None
+                categories.add(CATEGORY_IMAGE_METADATA_CLEANUP)
 
     return RepairPlan(
         scholarship_id=scholarship_id,

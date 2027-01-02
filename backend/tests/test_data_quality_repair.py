@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,6 +16,7 @@ from app.models import Base, Scholarship
 from app.services import data_quality_repair as repair
 from app.services.data_quality_repair import (
     CATEGORY_IMAGE_KIND,
+    CATEGORY_IMAGE_METADATA_CLEANUP,
     CATEGORY_MOJIBAKE,
     CATEGORY_PROVIDER_LABEL,
     CATEGORY_STATUS_NORMALIZATION,
@@ -198,7 +200,10 @@ class TestUrlSpaceRepair:
         ],
     )
     def test_all_url_columns_are_encoded(self, column):
-        row = scholarship(1, **{column: "https://example.org/a b"})
+        overrides = {column: "https://example.org/a b"}
+        if column == "image_source_url":
+            overrides["image_url"] = "https://example.org/current.png"
+        row = scholarship(1, **overrides)
         plan = plan_row_repairs(row)
         assert plan.updates[column] == "https://example.org/a%20b"
         assert CATEGORY_URL_SPACES in plan.categories
@@ -355,7 +360,7 @@ class TestStatusNormalization:
         assert plan.updates["status"] == "closed"
         assert CATEGORY_STATUS_NORMALIZATION in plan.categories
 
-    def test_closing_soon_uses_classifier_output(self):
+    def test_closing_soon_uses_canonical_stored_enum_value(self):
         row = scholarship(
             303,
             status="retired",
@@ -363,7 +368,19 @@ class TestStatusNormalization:
             deadline_precision="day",
         )
         plan = plan_row_repairs(row, reference_date=REFERENCE_DATE)
-        assert plan.updates["status"] == "closing_soon"
+        assert plan.updates["status"] == "closing-soon"
+        assert CATEGORY_STATUS_NORMALIZATION in plan.categories
+
+    def test_legacy_underscore_status_is_canonicalized(self):
+        row = scholarship(
+            306,
+            status="closing_soon",
+            deadline_date=date(2027, 1, 12),
+            deadline_precision="day",
+        )
+        plan = plan_row_repairs(row, reference_date=REFERENCE_DATE)
+        assert plan.updates["status"] == "closing-soon"
+        assert CATEGORY_STATUS_NORMALIZATION in plan.categories
 
     @pytest.mark.parametrize(
         "status",
@@ -449,6 +466,102 @@ class TestImageKindBackfill:
         assert row.image_kind == "official_logo"
         second = plan_row_repairs(row)
         assert second.changed is False
+
+
+class TestImageMetadataCleanup:
+    def test_stale_metadata_is_cleared_when_image_url_is_missing(self):
+        row = scholarship(
+            501,
+            image_url=None,
+            image_verified_at="2026-01-01T00:00:00Z",
+            image_source_url="https://example.org/old.png",
+            image_source_type="official_university",
+            image_kind="official_logo",
+            image_alt_text="Old image",
+            image_evaluation_status="verified",
+            image_evaluated_at="2026-01-01T00:00:00Z",
+        )
+        plan = plan_row_repairs(row)
+        for column in repair.IMAGE_METADATA_COLUMNS:
+            assert plan.updates[column] is None
+        assert CATEGORY_IMAGE_METADATA_CLEANUP in plan.categories
+        assert "image_url" not in plan.updates
+
+    @pytest.mark.parametrize("image_url", [None, "", "   "])
+    def test_blank_image_url_is_cleared(self, image_url):
+        row = scholarship(
+            502,
+            image_url=image_url,
+            image_verified_at="2026-01-01T00:00:00Z",
+            image_kind="official_logo",
+        )
+        plan = plan_row_repairs(row)
+        assert plan.updates["image_verified_at"] is None
+        assert plan.updates["image_kind"] is None
+        assert CATEGORY_IMAGE_METADATA_CLEANUP in plan.categories
+
+    def test_present_image_metadata_is_never_cleared(self):
+        row = scholarship(
+            503,
+            image_url="https://example.org/current.png",
+            image_verified_at="2026-01-01T00:00:00Z",
+            image_source_url="https://example.org/current.png",
+            image_source_type="official_university",
+            image_kind="official_logo",
+            image_alt_text="Current image",
+            image_evaluation_status="verified",
+            image_evaluated_at="2026-01-01T00:00:00Z",
+        )
+        plan = plan_row_repairs(row)
+        assert plan.changed is False
+        assert CATEGORY_IMAGE_METADATA_CLEANUP not in plan.categories
+        for column in repair.IMAGE_METADATA_COLUMNS:
+            assert column not in plan.updates
+
+    def test_missing_metadata_columns_are_skipped(self):
+        row = SimpleNamespace(
+            id=504,
+            status="open",
+            image_url=None,
+            image_verified_at="2026-01-01T00:00:00Z",
+            image_kind="official_logo",
+        )
+        plan = plan_row_repairs(row)
+        assert plan.updates["image_verified_at"] is None
+        assert plan.updates["image_kind"] is None
+        assert "image_evaluation_status" not in plan.updates
+        assert CATEGORY_IMAGE_METADATA_CLEANUP in plan.categories
+
+    def test_cleanup_is_idempotent(self):
+        row = scholarship(
+            505,
+            image_url=None,
+            image_verified_at="2026-01-01T00:00:00Z",
+            image_kind="official_logo",
+        )
+        first = plan_row_repairs(row)
+        apply_plan(row, first)
+        assert row.image_verified_at is None
+        assert row.image_kind is None
+        second = plan_row_repairs(row)
+        assert second.changed is False
+
+    def test_report_emits_sanitized_cleanup_count(self):
+        row = scholarship(
+            506,
+            image_url=None,
+            image_verified_at="2026-01-01T00:00:00Z",
+            image_source_url="https://example.org/secret.png",
+            image_kind="official_logo",
+        )
+        plans = plan_repairs([row])
+        report = build_report(plans, mode="dry-run", applied=False, committed=False)
+        category = report["categories"][CATEGORY_IMAGE_METADATA_CLEANUP]
+        assert category["count"] == 1
+        assert category["ids"] == [506]
+        text = json.dumps(report)
+        assert "secret.png" not in text
+        assert "Official Provider" not in text
 
 
 class TestIdempotencyAndReport:
